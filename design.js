@@ -33,7 +33,7 @@ function dLocked(kind,rec,k){
   if(kind==='drawing'&&rec)return true;
   if((kind==='issue'||kind==='comment')&&dP().external)return !(k==='response'||(k==='status'&&dP().role==='외부 설계사'));
   return false}
-const D_EXT=['pdf','dwg','dxf','zip','png','jpg','jpeg','xlsx','xls','csv','docx','pptx'],D_MAX=300*1024*1024;
+const D_EXT=['pdf','dwg','dxf','zip','png','jpg','jpeg','xlsx','xls','csv','docx','pptx'],D_MAX=2*1024*1024*1024,D_DIRECT_CHUNK=32*1024*1024,D_VIEW_MAX=60*1024*1024;
 const D_ISSUE_ST=['미조치','설계사 확인','수정 예정','부분반영','재검토','종결','재발'],D_DESIGNER_ST=['설계사 확인','수정 예정','부분반영'];
 const D_CERT=['확인된 불일치','오류 의심','설계사 확인 필요'],D_PRI={A:'A · 중대 영향',B:'B · 설계 조정',C:'C · 치수·표기'};
 const D_SCOPES=['기둥·전단벽','보·슬래브','계단·코어·승강기','주차장·램프','레벨·단차','개구부','평면·단면·입면'];
@@ -321,21 +321,39 @@ function dCheckFile(file){
   const ext=(file.name.split('.').pop()||'').toLowerCase();
   if(D_EXT.indexOf(ext)<0)throw new Error('PDF, CAD(DWG·DXF), ZIP, 이미지, Excel·Word·PowerPoint, CSV 파일을 올릴 수 있습니다.');
   if(!file.size)throw new Error('빈 파일은 올릴 수 없습니다.');
-  if(file.size>D_MAX)throw new Error('파일당 300MB까지 올릴 수 있습니다. 더 큰 도서는 분할하거나 원본 링크로 등록합니다.');
+  if(file.size>D_MAX)throw new Error('파일당 2GB까지 올릴 수 있습니다. 더 큰 도서는 "드라이브에서 가져오기"나 원본 링크로 등록합니다.');
 }
-/** 4MB씩 나눠 드라이브 이어올리기. 끊기면 같은 조각을 두 번까지 다시 보낸다. */
+/** 드라이브에 직접 한 조각 보내기 (XHR: 진행률 표시) */
+function dPut(url,blob,start,total,type,onp){return new Promise((ok,no)=>{
+  const x=new XMLHttpRequest();x.open('PUT',url);x.setRequestHeader('Content-Range','bytes '+start+'-'+(start+blob.size-1)+'/'+total);
+  x.upload.onprogress=e=>{if(onp)onp((start+e.loaded)/total)};
+  x.onload=()=>ok(x);x.onerror=()=>{const e=new Error('드라이브 직접 연결이 막혔습니다.');e.net=true;no(e)};x.send(blob)})}
+/** 1순위: 브라우저 → 드라이브 직접 (32MB 조각, 중계 없음). 막히면 2순위: Apps Script 중계 (8MB 조각, 300MB까지) */
 async function dUpload(site,file,onp){
   dCheckFile(file);
-  const st=await api('d_up_start',{project:site,name:file.name,size:file.size});
-  let pos=0;onp&&onp(0);
+  const st=await api('d_up_start',{project:site,name:file.name,size:file.size,origin:location.origin});
+  let pos=0,direct=!!st.url&&location.protocol==='https:';onp&&onp(0,direct?'직접':'중계');
+  while(direct&&pos<file.size){
+    const end=Math.min(file.size,pos+D_DIRECT_CHUNK);let x;
+    for(let t=0;;t++){try{x=await dPut(st.url,file.slice(pos,end),pos,file.size,file.type,p=>onp&&onp(p,'직접'));break}
+      catch(e){if(pos===0&&t===0){direct=false;break}if(t>=2)throw new Error('올리는 중 연결이 끊겼습니다. 다시 시도하세요.');await new Promise(z=>setTimeout(z,2000*(t+1)))}}
+    if(!direct)break;
+    if(x.status===200||x.status===201){const f=JSON.parse(x.responseText||'{}');onp&&onp(1,'직접');
+      return {done:true,fileKey:'drive:'+f.id,fileName:f.name||file.name,size:Number(f.size||file.size),fileType:f.mimeType||file.type}}
+    if(x.status!==308)throw new Error('드라이브가 거절했습니다 ('+x.status+').');
+    const m=/bytes=0-(\d+)/.exec(x.getResponseHeader('Range')||'');pos=m?Number(m[1])+1:end;
+  }
+  if(file.size>(st.relayMax||300*1048576))throw new Error('이 브라우저에서는 드라이브 직접 올리기가 막혀 300MB까지만 올릴 수 있습니다. 큰 파일은 "드라이브에서 가져오기"로 등록하세요.');
+  pos=0;
   for(;;){
     const end=Math.min(file.size,pos+st.chunk),b64=await dB64(file.slice(pos,end));let r;
     for(let t=0;;t++){try{r=await api('d_up_chunk',{upload:st.upload,start:pos,data:b64});break}
-      catch(e){if(t>=2||/세션|권한|위치|조각/.test(e.message))throw e;await new Promise(z=>setTimeout(z,1500*(t+1)))}}
-    if(r.done){onp&&onp(1);return r}
-    pos=typeof r.next==='number'&&r.next>0?r.next:end;onp&&onp(pos/file.size);
+      catch(e){if(t>=2||/세션|권한|위치|조각|300MB/.test(e.message))throw e;await new Promise(z=>setTimeout(z,1500*(t+1)))}}
+    if(r.done){onp&&onp(1,'중계');return r}
+    pos=typeof r.next==='number'&&r.next>0?r.next:end;onp&&onp(pos/file.size,'중계');
   }
 }
+const dDriveView=r=>dHasFile(r)?'https://drive.google.com/file/d/'+r.data.fileKey.slice(6)+'/view':'';
 async function dFetchFile(rec,onp){
   if(DFILES[rec.id])return DFILES[rec.id];
   const parts=[];let pos=0,total=1;
@@ -385,8 +403,8 @@ function dListTab(box,s,c){
 /* ---------- 도면 · 기준본 ---------- */
 function dDrawings(box,s){
   const legacy=dBy(s.id,'drawing').filter(dLegacy).length;
-  dListTab(box,s,{key:'drw',kind:'drawing',add:'+ 도면 등록',ph:'도면명·번호·공종·층 검색',
-    banner:['새 Revision은 별도로 등록합니다. 이전 도면은 덮어쓰지 않습니다.','PDF·이미지는 바로 열람, CAD·ZIP은 원본 보관 및 내려받기 · 파일당 300MB · 더 큰 도서는 분할하거나 원본 링크로 등록'+(legacy?' · 이전 앱에서 옮긴 도면 '+legacy+'건은 원본 파일 이관 필요':'')],
+  dListTab(box,s,{key:'drw',kind:'drawing',add:'+ 도면 등록',ph:'도면명·번호·공종·층 검색',extra:dStaff()?[dBtn('드라이브에서 가져오기','',()=>dDriveImport(s.id))]:null,
+    banner:['새 Revision은 별도로 등록합니다. 이전 도면은 덮어쓰지 않습니다.','파일당 2GB · 이미 드라이브에 있는 도서는 "드라이브에서 가져오기"로 올리지 않고 바로 등록 · PDF·이미지는 바로 열람, CAD·ZIP은 보관 및 내려받기'+(legacy?' · 이전 앱에서 옮긴 도면 '+legacy+'건은 원본 파일 이관 필요':'')],
     filters:['전체'].concat(D_DISC,['파일 이관 필요']),
     match:(r,f)=>f==='전체'||(f==='파일 이관 필요'?dLegacy(r):r.data.discipline===f),
     text:r=>[r.data.title,r.data.number,r.data.discipline,r.data.stage,r.data.floor,r.data.tower,r.data.fileName],
@@ -396,6 +414,52 @@ function dDrawings(box,s){
     row:r=>{const d=r.data,base=s.data.baselineDrawing===r.id;const t=el('div','',esc(d.title));if(base)t.append(document.createTextNode(' '),dTag('기준본','ok'));
       return [[d.discipline,d.number||'번호 미확인'],[t,dFileCell(r)],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.stage+' · '+d.revision],[d.date||'-',d.dateNote==='도면 발행일'?'':d.dateNote]]},
     empty:['첫 기준도면을 등록합니다','건축도면과 구조도면을 공종·단계·Revision별로 구분합니다.']});
+}
+
+/** 드라이브에서 가져오기: 올리지 않고 드라이브 안에서 복사·등록 */
+function dDriveImport(site){
+  let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
+  dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dimp-t');
+  const h=el('div','dsec');const t=el('h2','','드라이브에서 가져오기');t.id='dimp-t';h.append(t,el('span','grow'),dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
+  dlg.append(el('div','dbox note','파일을 다시 올리지 않습니다. 드라이브 안에서 현장 폴더로 복사한 뒤 도면으로 등록하므로 수백 MB도 몇 초면 끝납니다. '+
+    '다른 계정의 폴더는 먼저 vinacmteam@gmail.com에 "뷰어"로 공유하세요. 링크를 비우면 이 현장 폴더에 직접 넣어 둔 파일 중 미등록 파일을 보여 줍니다.'));
+  const row=el('div','dfilter');const li=el('input');li.type='url';li.placeholder='드라이브 폴더 또는 파일 링크 (비우면 현장 폴더)';li.setAttribute('aria-label','드라이브 링크');li.style.flex='1 1 420px';
+  const go=dBtn('목록 불러오기','primary',()=>load());row.append(li,go);dlg.append(row);
+  const com=el('div','dfm');const C={};
+  const fld=(k,l,node)=>{const w=el('label','dff');w.append(el('span','dfl',esc(l)),node);com.append(w);C[k]=node};
+  const sel=(a,v)=>{const se=el('select');a.forEach(x=>{const o=el('option');o.value=x;o.textContent=x;se.append(o)});se.value=v;return se};
+  const pj=dRec(site);
+  fld('discipline','공종 (공통)',sel(D_DISC,'ARCH'));fld('stage','설계단계 (공통)',sel(D_DRAW_STAGE,pj&&D_DRAW_STAGE.indexOf(pj.data.baselineStage)>=0?pj.data.baselineStage:'TD'));
+  const rv=el('input');rv.value='미확인';fld('revision','Revision (공통)',rv);
+  const dt=el('input');dt.type='date';fld('date','도면 발행일 / 접수일 (공통)',dt);
+  fld('dateNote','날짜 구분',sel(['도면 발행일','접수일 (발행일 미확인)'],'접수일 (발행일 미확인)'));
+  const tw=el('div');const msg=el('div','why');msg.setAttribute('role','status');
+  const foot=el('div','rowx');foot.append(el('span','grow'));const run=dBtn('선택한 파일 등록','primary',()=>doImport());run.disabled=true;foot.append(run);
+  dlg.append(tw,com,msg,foot);
+  let files=[];
+  async function load(){msg.textContent='목록을 불러오는 중';tw.innerHTML='';go.disabled=true;
+    try{const r=await api('d_drive_list',{project:site,link:li.value.trim()});files=r.files;msg.textContent='';
+      const hd=el('div','note');hd.append(document.createTextNode(esc(r.source)+' · 미등록 파일 '+files.length+'개'+(r.limited?' (최대 300개까지 표시)':'')+' · '));
+      const a=el('a','','현장 폴더 열기');a.href=r.siteUrl;a.target='_blank';a.rel='noopener';hd.append(a);tw.append(hd);
+      if(!files.length){tw.append(el('div','dbox note','가져올 파일이 없습니다. 이미 등록된 파일은 목록에서 빠집니다.'));run.disabled=true;return}
+      const t=el('table','dt');const th=el('tr');['','파일','크기 / 수정일','도면 / 도서명 (등록 이름)'].forEach(x=>th.append(el('th','',esc(x))));const thd=el('thead');thd.append(th);t.append(thd);
+      const tb=el('tbody');files.forEach((f,i)=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',f.name);f.chk=c;
+        const nm=el('input');nm.value=f.name.replace(/\.[^.]+$/,'');nm.setAttribute('aria-label','등록 이름');nm.style.width='100%';f.nm=nm;
+        const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)),el('small','',esc(f.path||'')));const td2=el('td');td2.append(el('div','',esc(dSize(f.size))),el('small','',esc(f.modified)));
+        const td3=el('td');td3.append(nm);f.st=el('small');td3.append(f.st);tr.append(td0,td1,td2,td3);tb.append(tr)});
+      t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);tw.append(w);run.disabled=false}
+    catch(e){msg.textContent=e.message}finally{go.disabled=false}}
+  async function doImport(){
+    if(!C.date.value){msg.textContent='도면 발행일 / 접수일을 입력하세요.';return}
+    const pick=files.filter(f=>f.chk.checked&&!f.done);if(!pick.length){msg.textContent='등록할 파일을 고르세요.';return}
+    run.disabled=true;let ok=0,bad=0;
+    for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
+      try{const r=await api('d_drive_import',{project:site,item:{id:f.id,title:f.nm.value.trim(),discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value}});
+        DS.recs.push(r.record);f.done=true;f.chk.disabled=true;f.st.textContent='등록됨 '+r.record.id;f.st.className='ok';ok++}
+      catch(e){f.st.textContent=e.message;f.st.className='warn';bad++}}
+    msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건 (줄 아래 사유 확인)':'')+'. 닫으면 도면 목록에 반영됩니다.';run.disabled=false;
+    setSave('드라이브에서 도면 '+ok+'건을 등록했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
+  if(!dlg.open)dlg.showModal();load();
 }
 
 /* ---------- 건축 · 구조 비교 + 층별 검토표 ---------- */
@@ -410,6 +474,7 @@ function dCompare(box,s){
     draws.forEach(r=>{const o=el('option');o.value=r.id;o.textContent=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
   fb.append(mk('L','왼쪽 (건축)'),mk('R','오른쪽 (구조 또는 수정본)'));
   const view=el('div','dcmp');
+  if(!dP().external){const ml=el('label','note');const mc=el('input');mc.type='checkbox';mc.checked=DS.cmpDrive!==false;mc.onchange=()=>{DS.cmpDrive=mc.checked};ml.append(mc,document.createTextNode(' 드라이브 미리보기로 열기 (큰 파일 빠름)'));fb.append(ml)}
   fb.append(dBtn('나란히 열기','primary',()=>show()));
   const preset=()=>{const a=dRec(C.L),b=dRec(C.R);const P={};[a,b].forEach(r=>{if(!r)return;if(r.data.discipline==='ARCH'&&!P.archId)P.archId=r.id;if(r.data.discipline==='STR'&&!P.strId)P.strId=r.id});P.floor=(a&&a.data.floor)||(b&&b.data.floor)||'';P.tower=(a&&a.data.tower)||(b&&b.data.tower)||'';return P};
   if(dStaff())fb.append(dBtn('이 비교를 검토표에 기록','',()=>dForm('coverage',null,s.id,preset())));
@@ -421,11 +486,14 @@ function dCompare(box,s){
     const body=el('div','dempty');p.append(body);
     if(!dHasFile(r)){body.textContent=r.data.sourceUrl?'외부 링크는 원본 열기로 검토합니다.':dLegacy(r)?'원본 파일 이관 필요':'연결된 파일이 없습니다.';return p}
     if(!dViewable(r)){body.textContent='CAD·ZIP 등은 화면에서 볼 수 없습니다. 원본 열기로 내려받아 확인합니다.';return p}
+    if(!dP().external&&DS.cmpDrive!==false){const fr=el('iframe','dframe');fr.src='https://drive.google.com/file/d/'+r.data.fileKey.slice(6)+'/preview';fr.title=r.data.title;fr.allow='autoplay';body.replaceWith(fr);return p}
+    if((r.data.size||0)>D_VIEW_MAX){body.textContent='';body.append(el('div','',esc('파일이 '+dSize(r.data.size)+'라 앱으로 받는 데 시간이 걸립니다.')),dBtn('그래도 불러오기','',async()=>{const q=el('div','dempty');p.replaceChild(q,body);await load(q)}));return p}
+    await load(body);return p;
+    async function load(body){
     body.textContent='원본을 불러오는 중';
     try{const f=await dFetchFile(r,x=>{body.textContent='원본을 불러오는 중 '+Math.round(x*100)+'%'});
       const fr=el(/pdf/.test(r.data.fileType||'')||/\.pdf$/i.test(r.data.fileName||'')?'iframe':'img','dframe');fr.src=f.url;fr.title=r.data.title;if(fr.tagName==='IMG')fr.alt=r.data.title;body.replaceWith(fr)}
-    catch(e){body.textContent=e.message}
-    return p}
+    catch(e){body.textContent=e.message}}}
   async function show(){view.innerHTML='';const a=el('div','dpane'),b=el('div','dpane');view.append(a,b);a.replaceWith(await pane(C.L));view.children[1].replaceWith(await pane(C.R))}
   view.append(el('div','note dfoot','두 도면을 고른 뒤 "나란히 열기"를 누릅니다. 두 파일을 선택한 사실만으로 검토 완료 처리하지 않습니다.'));
   // 층별 검토표
@@ -488,7 +556,7 @@ function dSpec(kind){
     {k:'title',l:'도면 / 도서명',req:1,wide:1},{k:'discipline',l:'공종',opts:opt(D_DISC),req:1},{k:'stage',l:'설계단계',opts:opt(D_DRAW_STAGE),req:1},
     {k:'number',l:'도면번호',help:'종합도서는 목록·도면번호를 추후 별도 등록합니다.'},{k:'revision',l:'Revision',req:1,help:'확인되지 않으면 "미확인"으로 기록합니다.'},
     {k:'date',l:'도면 발행일 / 접수일',t:'date',req:1},{k:'dateNote',l:'날짜 구분',opts:opt(['도면 발행일','접수일 (발행일 미확인)']),req:1},{k:'tower',l:'동 / 구역'},{k:'floor',l:'층 / 층 범위'},
-    {k:'file',l:'원본 파일',t:'file',wide:1,help:'파일당 300MB · PDF·이미지는 바로 열람 · CAD·ZIP은 보관 및 내려받기. 외부 링크만 등록해도 됩니다.'},
+    {k:'file',l:'원본 파일',t:'file',wide:1,help:'파일당 2GB · 이미 드라이브에 있는 파일은 닫고 "드라이브에서 가져오기"가 훨씬 빠릅니다. 외부 링크만 등록해도 됩니다.'},
     {k:'sourceUrl',l:'원본 자료 링크 (NAS·드라이브 등)',t:'url',wide:1},{k:'notes',l:'도면목록 / 판독 한계 / 관리 메모',area:1,wide:1}];
   if(kind==='issue'||kind==='comment')return [
     {k:'title',l:'검토 제목',req:1,wide:1},{k:'priority',l:'중요도',opts:opt(Object.keys(D_PRI).map(x=>[x,D_PRI[x]])),req:1},{k:'certainty',l:'확인 상태',opts:opt(D_CERT),req:1},
@@ -587,6 +655,7 @@ function dForm(kind,rec,site,preset){
   const foot=el('div','rowx');
   if(rec)foot.append(dBtn('변경 이력','',async()=>{err.textContent='';hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}}));
   if(ro){
+    if(dHasFile(rec)&&!P.external)foot.append(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
     if(dHasFile(rec)||rec.data.sourceUrl){foot.append(dBtn(dViewable(rec)||!dHasFile(rec)?'원본 열기':'원본 내려받기','',()=>dOpen(rec).catch(e=>{err.textContent=e.message})));
       if(dHasFile(rec)&&dViewable(rec))foot.append(dBtn('내려받기','',()=>dOpen(rec,true).catch(e=>{err.textContent=e.message})))}
     const pj=dRec(site);
@@ -616,7 +685,7 @@ function dForm(kind,rec,site,preset){
     sv.disabled=true;sv.textContent='저장 중';
     try{
       if(file){dCheckFile(file);
-        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,p=>{sv.textContent='올리는 중 '+Math.round(p*100)+'%'});upDone={f:file,up:up};
+        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{sv.textContent='올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':'')});upDone={f:file,up:up};
         Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});sv.textContent='저장 중'}
       const r=await api('d_save',{record:{id:rec?rec.id:(kind==='project'?site:''),project:site,kind:kind,data:nd}});
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);

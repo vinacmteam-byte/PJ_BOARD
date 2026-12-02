@@ -114,6 +114,9 @@ dialog#dform h2{margin:0;font-size:20px}
 .dhrow{display:grid;grid-template-columns:52px 170px 140px 1fr;gap:8px;padding:5px 0;border-top:1px solid var(--rule);font-size:13.5px}
 .dsecgap{margin-top:22px}
 .dikwrap{margin:0 0 12px}
+.dimplist{max-height:42vh;overflow:auto;margin:8px 0;border:1px solid var(--rule);border-radius:6px}
+.dimplist small.ok{color:var(--done)} .dimplist small.warn{color:var(--push)}
+.dimplist input[type=checkbox]{width:18px;height:18px}
 .dpick{display:flex;flex-direction:column;gap:4px;flex:1 1 320px;min-width:0}
 .dpick select{width:100%;padding:6px 8px}
 .dcmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:8px}
