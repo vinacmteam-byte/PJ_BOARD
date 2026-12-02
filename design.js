@@ -154,11 +154,13 @@ function dSite(box){
   const ht=el('div');ht.append(el('div','deyebrow','DESIGN COORDINATION / '+esc(s.id)),el('h2','',esc(d.name||s.id)),el('div','note',esc([d.subtitle,d.focus].filter(Boolean).join(' · '))));
   const bs=el('div','dbase');const bd=d.baselineDrawing&&dRec(d.baselineDrawing);
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준도서 연결 필요')));
+  if(!EXTERNAL&&typeof siteOf==='function'){const pj=(typeof PROJECTS!=='undefined'?PROJECTS:[]).filter(p=>siteOf(p)===s.id);
+    if(pj.length){const lk=el('div','dpmlink');lk.append(el('span','note','프로젝트 관리'));pj.forEach(p=>lk.append(dBtn(p+' 일정표 ↗','icon',()=>openCard(p))));ht.append(lk)}}
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   const tg=el('div','tabs dsub');
   const cnt=k=>dBy(s.id,k).length;
   [['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')'],['drawing','도면·기준본 ('+x.draw.length+')'],['compare','건축·구조 비교'],
-   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')']].forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.setAttribute('aria-pressed',String(DS.sub===k));tg.append(b)});
+   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')'],['req','AI 검토 요청']].forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.setAttribute('aria-pressed',String(DS.sub===k));tg.append(b)});
   tg.append(dBtn('인쇄','',()=>window.print(),'현장 종합현황 인쇄'));
   box.append(tg);
   if(DS.sub==='permit')return dLedger(box,s,'permit');
@@ -168,6 +170,7 @@ function dSite(box){
   if(DS.sub==='issue')return dIssues(box,s);
   if(DS.sub==='change')return dChanges(box,s);
   if(DS.sub==='ovw')return dOverviewItems(box,s);
+  if(DS.sub==='req')return dReview(box,s);
   dOverview(box,s,x);
 }
 function dOverview(box,s,x){
@@ -628,6 +631,101 @@ function dOverviewItems(box,s){
     cols:['항목','도면 확인 값','동 · 층 / 타입','근거','Revision'],
     row:r=>{const d=r.data;return [[d.metric],[el('b','mono',esc((d.value||'')+(d.unit?' '+d.unit:'')))],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.source,d.notes],[d.revision||'-']]},
     empty:['설계개요를 도면 근거와 함께 정리합니다','현재 기준도면에서 확인한 값과 출처를 등록합니다. 참고 수치는 자동 입력하지 않습니다.']});
+}
+
+/* ---------- AI 검토 요청서 + 결과 가져오기 ---------- */
+const D_REQ_SCOPE=[['pair','건축·구조 정합성'],['change','설계개요·변경 추적'],['follow','기존 의견 반영 확인']];
+function dReqText(s,opt){
+  const d=s.data,bd=d.baselineDrawing&&dRec(d.baselineDrawing);
+  const draws=dBy(s.id,'drawing').sort((a,b)=>(a.data.date||'')<(b.data.date||'')?1:-1);
+  const open=dBy(s.id,'issue').concat(dBy(s.id,'comment')).filter(r=>r.data.status!=='종결').sort((a,b)=>(a.data.priority||'Z')<(b.data.priority||'Z')?-1:a.id<b.id?-1:1);
+  const cov=dBy(s.id,'coverage'),done=cov.filter(r=>r.data.status==='검토 완료').length;
+  const L=[];
+  L.push('너는 DECV 설계파트의 도면 품질관리 및 변경관리 담당자다.');
+  L.push('현장: '+s.id+(d.name&&d.name!==s.id?' '+d.name:'')+(d.subtitle?' ('+d.subtitle+')':''));
+  L.push('지정 기준본: '+(d.baselineStage||'미설정')+(d.baselineDate?' '+d.baselineDate:'')+' · '+(bd?bd.data.title+' '+bd.data.revision:'기준 파일 미연결'));
+  L.push('첨부한 도면과 아래 관리대장을 실제로 읽고 다음 업무를 수행하라. 첨부 파일을 모두 읽지 못했다면 그 한계를 먼저 밝히고 가능한 범위부터 검토하라.');
+  L.push('');L.push('[검토 범위]');let n=1;
+  if(opt.pair)L.push((n++)+'. 건축·구조 정합성: 도면번호·공종·층·Grid·Revision·발행일과 건축·구조 대응 관계를 먼저 정리하라. 동일 층, Grid, 기준레벨, 축척, 방향을 확인한 뒤 대조하라. 기둥·전단벽, 보·슬래브, 계단·코어·승강기, 주차장·램프, 레벨·단차, 개구부를 검토하라. 평면·단면·입면, 상세도와 인허가 승인조건도 대조하라. 마감선과 구조체선의 차이를 오류로 단정하지 마라.');
+  if(opt.change)L.push((n++)+'. 설계개요·변경 추적: 기준본과 이전 Revision 대비 설계개요(면적, 층수, 세대수, 주차, 층고 등)와 변경사항을 추적하라. 이전 값, 변경 값, 영향 범위, 관련 도면과 위치를 기록하라.');
+  if(opt.follow)L.push((n++)+'. 기존 의견 반영 확인: 아래 미해결 항목의 ID를 그대로 유지하고 미반영·부분반영·재발 여부를 확인하라. 설계사 회신만으로 종결하지 마라. 수정도면, 확인 Revision, 반영 근거가 있을 때만 반영 확인으로 본다.');
+  if(opt.extra)L.push((n++)+'. 추가 요청: '+opt.extra);
+  L.push('');L.push('[판정 기준]');
+  L.push('- 확인 상태를 확인된 불일치 / 오류 의심 / 설계사 확인 필요로 구분하라.');
+  L.push('- 중요도: A(안전·시공 중대 영향 가능), B(공간·주차·층고·간섭 조정), C(치수·표기).');
+  L.push('- 구조 안전성 판단과 수정은 담당 구조설계자 확인 사항이다.');
+  L.push('- 대표층만 보고 전체를 완료했다고 하지 마라. 층·부재별 실제 검토 범위, 미검토, 자료 부족을 밝혀라.');
+  L.push('- 도면번호, 수치, Grid, 오류를 지어내지 마라. 근거는 도면번호·Revision·쪽·위치로 적어라.');
+  L.push('');L.push('[관리대장 요약]');
+  L.push('등록 도면 '+draws.length+'건'+(draws.length>60?' (최근 60건만 표시)':'')+':');
+  draws.slice(0,60).forEach(r=>{const x=r.data;L.push('- '+[x.discipline,x.stage,x.revision,x.number||'번호 미확인'].join(' · ')+' · '+x.title+(x.floor?' ('+x.floor+')':'')+(dIsBundle(r)?' [묶음 '+x.files.length+'개: '+x.files.slice(0,8).map(f=>f.name).join(', ')+(x.files.length>8?' 외':'')+']':''))});
+  L.push('미해결 오류·의견 '+open.length+'건'+(open.length>80?' (중요도 순 80건만 표시)':'')+':');
+  open.slice(0,80).forEach(r=>{const x=r.data;L.push('- '+r.id+' ['+(x.priority||'-')+'] '+x.title+' · '+x.status+([x.tower,x.floor,x.grid].filter(Boolean).length?' · '+[x.tower,x.floor,x.grid&&'Grid '+x.grid].filter(Boolean).join(' '):''))});
+  L.push('층별 검토표: 완료 '+done+' / 등록 '+cov.length+(cov.length?'':' (검토 범위 미등록)'));
+  L.push('');L.push('[출력 형식]');
+  L.push('1) 한국어 검토 요약: 실제 검토한 범위, 미검토 범위, 주요 발견, 기존 ID 항목의 상태 변화.');
+  L.push('2) 새로 발견한 항목만 아래 형식의 JSON 배열로 ```json 코드 블록 하나에 담아라. 기존 ID 항목은 JSON에 넣지 말고 요약에 글로 적어라.');
+  L.push('```json');
+  L.push('[{"kind":"issue","title":"","priority":"B","certainty":"오류 의심","tower":"","floor":"","grid":"","archRef":"건축 도면번호·Rev·쪽","strRef":"구조 도면번호·Rev·쪽","archValue":"","strValue":"","commentKo":"","commentEn":"","impact":""}]');
+  L.push('```');
+  L.push('kind는 오류면 "issue", 일반 검토의견이면 "comment"로 적어라.');
+  return L.join('\n');
+}
+/** AI 답변에서 JSON 배열을 찾아 검토의견 형식으로 바꾼다 */
+function dParseAi(text){
+  const m=/```(?:json)?\s*([\s\S]*?)```/i.exec(text);let raw=m?m[1]:text;
+  const a=raw.indexOf('['),b=raw.lastIndexOf(']');if(a<0||b<a)throw new Error('JSON 배열을 찾지 못했습니다. AI 답변의 ```json 블록 전체를 붙여 넣으세요.');
+  let arr;try{arr=JSON.parse(raw.slice(a,b+1))}catch(e){throw new Error('JSON 형식이 깨져 있습니다: '+e.message)}
+  if(!Array.isArray(arr))throw new Error('배열 형식이 아닙니다.');
+  const S=x=>typeof x==='string'?x.trim():x==null?'':String(x);
+  return arr.filter(o=>o&&typeof o==='object'&&S(o.title)).slice(0,200).map(o=>({
+    kind:S(o.kind)==='comment'?'comment':'issue',title:S(o.title).slice(0,200),priority:['A','B','C'].indexOf(S(o.priority).toUpperCase().charAt(0))>=0?S(o.priority).toUpperCase().charAt(0):'B',
+    certainty:D_CERT.indexOf(S(o.certainty))>=0?S(o.certainty):'오류 의심',tower:S(o.tower),floor:S(o.floor),grid:S(o.grid),
+    archValue:(S(o.archRef)?'['+S(o.archRef)+'] ':'')+S(o.archValue),strValue:(S(o.strRef)?'['+S(o.strRef)+'] ':'')+S(o.strValue),
+    commentKo:S(o.commentKo),commentEn:S(o.commentEn),impact:S(o.impact),dup:S(o.id)}));
+}
+function dReview(box,s){
+  const P=dP(),draws=dBy(s.id,'drawing').length,open=dBy(s.id,'issue').concat(dBy(s.id,'comment')).filter(r=>r.data.status!=='종결').length;
+  const steps=el('div','dsteps');
+  [['1','자료 준비','등록 도면 '+draws+'건 · 미해결 '+open+'건. 검토할 원본 PDF를 내려받아 둡니다.'],['2','요청서와 원본을 AI에 제공','아래 요청서를 복사해 Claude 등 AI에 붙여 넣고, 실제 도면 파일도 함께 올립니다.'],['3','결과 가져오기','AI 답변의 JSON 블록을 아래에 붙여 넣으면 오류·의견으로 등록합니다. 사람이 확인하기 전에는 종결하지 않습니다.']]
+    .forEach(([n,t,d])=>{const c=el('div','dstep');c.append(el('b','dstepn',n),el('div','',' <b>'+esc(t)+'</b><br><span class="note">'+esc(d)+'</span>'));steps.append(c)});
+  box.append(steps);
+  const sec=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','','검토 요청서'),el('span','grow'));sec.append(hd);
+  const opt=DS.reqOpt||(DS.reqOpt={pair:true,change:true,follow:true,extra:''});
+  const ob=el('div','dfilter');D_REQ_SCOPE.forEach(([k,l])=>{const w=el('label','note');const c=el('input');c.type='checkbox';c.checked=!!opt[k];c.onchange=()=>{opt[k]=c.checked;upd()};w.append(c,document.createTextNode(' '+l));ob.append(w)});
+  const ex=el('input');ex.placeholder='추가 요청 (예: B동 3~5층만, 주차 램프 중점)';ex.value=opt.extra;ex.setAttribute('aria-label','추가 요청');ex.style.flex='1 1 320px';ex.oninput=()=>{opt.extra=ex.value.trim();upd()};ob.append(ex);sec.append(ob);
+  const ta=el('textarea','dreq');ta.rows=16;ta.setAttribute('aria-label','검토 요청서');sec.append(ta);
+  const upd=()=>{ta.value=dReqText(s,opt)};upd();
+  const bar=el('div','rowx');
+  bar.append(dBtn('요청서 복사','primary',()=>dCopy(ta.value,'검토 요청서를 복사했습니다. AI 대화창에 붙여 넣고 도면 파일을 함께 올리세요.')));
+  bar.append(dBtn('요청서 파일로 받기','',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ta.value],{type:'text/plain;charset=utf-8'}));a.download=s.id+'_검토요청_'+dToday()+'.txt';document.body.append(a);a.click();a.remove()}));
+  bar.append(dBtn('관리대장 JSON 받기','',()=>{const recs=(DS.recs||[]).filter(r=>r.project===s.id).map(r=>({id:r.id,kind:r.kind,data:r.data}));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({site:s.id,exported:dToday(),records:recs},null,1)],{type:'application/json'}));a.download=s.id+'_관리대장_'+dToday()+'.json';document.body.append(a);a.click();a.remove()},'AI에 함께 올리면 기존 ID와 이력을 정확히 참고합니다'));
+  bar.append(el('small','note','요청서는 고쳐서 써도 됩니다. 파일이 크면 검토할 동·층 도면만 골라 올리세요.'));
+  sec.append(bar);box.append(sec);
+  // 결과 가져오기
+  const im=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','검토 결과 가져오기'),el('span','note','AI가 찾은 항목은 "사람 확인 전" 상태로 등록됩니다'));im.append(ih);
+  if(P.external){im.append(el('div','note','외부 사용자는 검토 결과를 등록할 수 없습니다. 결과는 설계파트에 전달해 주세요.'));box.append(im);return}
+  const pa=el('textarea','dreq');pa.rows=8;pa.placeholder='AI 답변 전체 또는 ```json ... ``` 블록을 붙여 넣으세요.';pa.setAttribute('aria-label','AI 검토 결과');im.append(pa);
+  const msg=el('div','why');msg.setAttribute('role','status');
+  const pv=el('div');const b2=el('div','rowx');const run=dBtn('선택한 항목 등록','primary',()=>doImp());run.disabled=true;
+  b2.append(dBtn('내용 확인','',()=>{msg.textContent='';pv.innerHTML='';run.disabled=true;
+    let L;try{L=dParseAi(pa.value)}catch(e){msg.textContent=e.message;return}
+    if(!L.length){msg.textContent='등록할 항목이 없습니다.';return}
+    const t=el('table','dt');const th=el('tr');['','종류','제목','중요도 · 확인 상태','위치','검토의견'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
+    L.forEach(it=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;it.st=el('small');
+      const td0=el('td');td0.append(c);const td2=el('td');td2.append(el('div','',esc(it.title)),it.st);
+      tr.append(td0,el('td','',it.kind==='issue'?'오류':'의견'),td2,el('td','',esc(D_PRI[it.priority])+'<br><small>'+esc(it.certainty)+'</small>'),el('td','',esc([it.tower,it.floor,it.grid&&'Grid '+it.grid].filter(Boolean).join(' ')||'-')),el('td','',esc((it.commentKo||'').slice(0,120))));tb.append(tr)});
+    t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);pv.append(w);pv.items=L;run.disabled=false;msg.textContent=L.length+'건을 읽었습니다. 확인 후 등록하세요.'}),run);
+  im.append(b2,msg,pv);box.append(im);
+  async function doImp(){const L=(pv.items||[]).filter(it=>it.chk.checked&&!it.done);if(!L.length){msg.textContent='등록할 항목을 고르세요.';return}
+    run.disabled=true;let ok=0,bad=0;
+    for(let i=0;i<L.length;i++){const it=L[i];msg.textContent=(i+1)+' / '+L.length+' 등록 중';
+      const data={title:it.title,priority:it.priority,certainty:it.certainty,tower:it.tower,floor:it.floor,grid:it.grid,archValue:it.archValue,strValue:it.strValue,
+        commentKo:it.commentKo,commentEn:it.commentEn,impact:it.impact,status:'미조치',assignee:'',reviewSource:'AI 검토 '+dToday()+' · '+(P.name||'')+' 가져옴 · 사람 확인 전'};
+      try{const r=await api('d_save',{record:{id:'',project:s.id,kind:it.kind,data:data}});DS.recs.push(r.record);it.done=true;it.chk.disabled=true;it.st.textContent='등록됨 '+r.record.id;it.st.className='ok';ok++}
+      catch(e){it.st.textContent=e.message;it.st.className='warn';bad++}}
+    msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건':'')+'. "오류·검토의견" 탭에서 확인하세요.';run.disabled=false;setSave('AI 검토 결과 '+ok+'건을 등록했습니다.')}
 }
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
