@@ -354,10 +354,15 @@ async function dUpload(site,file,onp){
   }
 }
 const dDriveView=r=>dHasFile(r)?'https://drive.google.com/file/d/'+r.data.fileKey.slice(6)+'/view':'';
+const dIsBundle=r=>!!r&&Array.isArray(r.data.files)&&r.data.files.length>0;
+/** 묶음 안 파일 하나를 도면처럼 다루기 */
+function dFileRec(rec,i){const f=rec.data.files[i];return {id:rec.id+'#'+i,_rid:rec.id,_i:i,project:rec.project,kind:'drawing',
+  data:{title:rec.data.title+' › '+f.name.replace(/\.[^.]+$/,''),fileKey:'drive:'+f.id,fileName:f.name,size:f.size,fileType:f.type,discipline:rec.data.discipline,stage:rec.data.stage,revision:rec.data.revision,floor:rec.data.floor,tower:rec.data.tower}}}
+function dAnyRec(id){if(!id)return null;const k=String(id).split('#');const r=dRec(k[0]);if(!r)return null;return k.length>1&&dIsBundle(r)&&r.data.files[+k[1]]?dFileRec(r,+k[1]):r}
 async function dFetchFile(rec,onp){
   if(DFILES[rec.id])return DFILES[rec.id];
   const parts=[];let pos=0,total=1;
-  for(;;){const r=await api('d_dl',{record:rec.id,start:pos});total=r.total||1;
+  for(;;){const r=await api('d_dl',{record:rec._rid||rec.id,file:rec._i,start:pos});total=r.total||1;
     if(r.data){const bin=atob(r.data),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);parts.push(u);pos+=u.length}
     onp&&onp(Math.min(1,pos/total));if(r.done||!r.data)break}
   const blob=new Blob(parts,{type:rec.data.fileType||'application/octet-stream'});
@@ -374,12 +379,26 @@ async function dOpen(rec,save){
   catch(e){if(w)w.close();setSave(e.message,true);throw e}
 }
 function dFileCell(r){
+  if(dIsBundle(r))return el('small','',esc('도서 묶음 · 파일 '+r.data.files.length+'개 · '+dSize(r.data.files.reduce((a,f)=>a+(f.size||0),0))));
   if(dHasFile(r))return el('small','',esc((r.data.fileName||'원본 파일')+' · '+dSize(r.data.size)));
   if(dLegacy(r))return el('small','warn','원본 파일 이관 필요');
   if(r.data.sourceUrl)return el('small','','외부 원본 링크');
   return el('small','warn','파일 미연결');
 }
 const dDrawLabel=id=>{const r=dRec(id);return r?r.data.title+' · '+r.data.revision:''};
+
+/* ---------- 삭제 (설계파트) ---------- */
+async function dDeleteMany(ids,done){
+  if(!ids.length)return;
+  const names=ids.slice(0,5).map(id=>{const r=dRec(id);return '· '+(r?dRecName(r.kind,r.data)||id:id)}).join('\n');
+  if(!window.confirm(ids.length+'건을 삭제합니다.\n'+names+(ids.length>5?'\n외 '+(ids.length-5)+'건':'')+'\n\n삭제 이력은 남고, 앱이 올리거나 복사한 파일은 드라이브 휴지통으로 이동합니다(30일 안 복구 가능).\n다른 기록이 연결한 도면은 삭제되지 않습니다.'))return;
+  setSave(ids.length+'건 삭제 중');
+  try{const r=await api('d_delete',{ids:ids});const gone=new Set(r.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));
+    setSave('삭제 '+r.deleted.length+'건'+(r.trashed?' · 파일 '+r.trashed+'개 휴지통':'')+(r.blocked.length?' · 삭제 안 됨 '+r.blocked.length+'건':''),!!r.blocked.length);
+    if(r.blocked.length)window.alert('삭제하지 못한 항목\n\n'+r.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n'));
+    done&&done()}
+  catch(e){setSave(e.message,true)}
+}
 
 /* ---------- 공용 목록 화면 ---------- */
 function dListTab(box,s,c){
@@ -391,12 +410,21 @@ function dListTab(box,s,c){
   if(c.extra)c.extra.forEach(b=>fb.append(b));
   if(c.csv)fb.append(dBtn('CSV','',()=>dCsv(s.id+'_'+c.csv[0]+'_'+dToday()+'.csv',c.csv[1],list().map(c.csv[2]))));
   if(c.add&&dCan(c.kind))fb.append(dBtn(c.add,'primary',()=>dForm(c.kind,null,s.id)));
-  box.append(fb);const tw=el('div');box.append(tw);
+  box.append(fb);
+  const canDel=dStaff()&&c.kind!=='project',picked=new Set();let selBar=null,selAll=null,delBtn=null;
+  if(canDel){selBar=el('div','dselbar');const l=el('label','note');selAll=el('input');selAll.type='checkbox';l.append(selAll,document.createTextNode(' 보이는 항목 전체 선택'));
+    delBtn=dBtn('선택 삭제','danger',()=>dDeleteMany([...picked],()=>{picked.clear();renderDesign()}));delBtn.disabled=true;selBar.append(l,delBtn);box.append(selBar);
+    selAll.onchange=()=>{list().forEach(r=>selAll.checked?picked.add(r.id):picked.delete(r.id));draw()}}
+  const upd=()=>{if(!canDel)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제'};
+  const tw=el('div');box.append(tw);
   function list(){const qq=st.q.trim().toLowerCase();
     return dBy(s.id,c.kind).filter(r=>(!c.match||c.match(r,st.f))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sort||((a,b)=>a.created<b.created?1:-1))}
   function draw(){tw.innerHTML='';const L=list();
     if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length)e.append(el('div','note','검색 조건에 맞는 항목이 없습니다.'));else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
-    tw.append(dTable(c.cols,L.map(r=>({rec:r,cells:c.row(r)})),r=>dForm(c.kind,r,s.id)));if(c.foot)tw.append(el('div','note dfoot',esc(c.foot)))}
+    const ck=r=>{const x=el('input');x.type='checkbox';x.checked=picked.has(r.id);x.setAttribute('aria-label',r.id+' 선택');x.onclick=e=>e.stopPropagation();x.onkeydown=e=>e.stopPropagation();x.onchange=()=>{x.checked?picked.add(r.id):picked.delete(r.id);upd()};return x};
+    tw.append(dTable((canDel?['']:[]).concat(c.cols),L.map(r=>({rec:r,cells:(canDel?[[ck(r)]]:[]).concat(c.row(r))})),r=>dForm(c.kind,r,s.id)));
+    if(canDel){selAll.checked=L.length>0&&L.every(r=>picked.has(r.id));upd()}
+    if(c.foot)tw.append(el('div','note dfoot',esc(c.foot)))}
   q.oninput=()=>{st.q=q.value;draw()};if(sel)sel.onchange=()=>{st.f=sel.value;draw()};draw();
 }
 
@@ -425,7 +453,13 @@ function dDriveImport(site){
     '다른 계정의 폴더는 먼저 vinacmteam@gmail.com에 "뷰어"로 공유하세요. 링크를 비우면 이 현장 폴더에 직접 넣어 둔 파일 중 미등록 파일을 보여 줍니다.'));
   const row=el('div','dfilter');const li=el('input');li.type='url';li.placeholder='드라이브 폴더 또는 파일 링크 (비우면 현장 폴더)';li.setAttribute('aria-label','드라이브 링크');li.style.flex='1 1 420px';
   const go=dBtn('목록 불러오기','primary',()=>load());row.append(li,go);dlg.append(row);
-  const com=el('div','dfm');const C={};
+  const mode=el('div','dmode');let M='bundle';
+  [['bundle','도서 묶음 1건으로 등록 (추천)','폴더를 도서 1권처럼 등록하고, 안의 파일은 기록 안에서 목록으로 보고 받습니다.'],['each','파일마다 도면 1건씩 등록','도면 한 장씩 Revision을 따로 관리할 때만 씁니다.']].forEach(([v,l,d])=>{
+    const w=el('label','dmodeopt');const r=el('input');r.type='radio';r.name='dimpmode';r.value=v;r.checked=v===M;r.onchange=()=>{M=v;bt.disabled=M!=='bundle';bw.style.display=M==='bundle'?'':'none';[...tw.querySelectorAll('.dimpname')].forEach(x=>x.disabled=M==='bundle')};
+    w.append(r,el('span','',' <b>'+esc(l)+'</b><br><small class="note">'+esc(d)+'</small>'));mode.append(w)});
+  const bw=el('label','dff wide');const bt=el('input');bt.setAttribute('aria-label','묶음 이름');bw.append(el('span','dfl','묶음 이름 (도서명) <i>*</i>'),bt);
+  dlg.append(mode);
+  const com=el('div','dfm');com.append(bw);const C={};
   const fld=(k,l,node)=>{const w=el('label','dff');w.append(el('span','dfl',esc(l)),node);com.append(w);C[k]=node};
   const sel=(a,v)=>{const se=el('select');a.forEach(x=>{const o=el('option');o.value=x;o.textContent=x;se.append(o)});se.value=v;return se};
   const pj=dRec(site);
@@ -438,13 +472,13 @@ function dDriveImport(site){
   dlg.append(tw,com,msg,foot);
   let files=[];
   async function load(){msg.textContent='목록을 불러오는 중';tw.innerHTML='';go.disabled=true;
-    try{const r=await api('d_drive_list',{project:site,link:li.value.trim()});files=r.files;msg.textContent='';
+    try{const r=await api('d_drive_list',{project:site,link:li.value.trim()});files=r.files;msg.textContent='';if(!bt.value||bt.dataset.auto){bt.value=r.folderName||'';bt.dataset.auto='1'}
       const hd=el('div','note');hd.append(document.createTextNode(esc(r.source)+' · 미등록 파일 '+files.length+'개'+(r.limited?' (최대 300개까지 표시)':'')+' · '));
       const a=el('a','','현장 폴더 열기');a.href=r.siteUrl;a.target='_blank';a.rel='noopener';hd.append(a);tw.append(hd);
       if(!files.length){tw.append(el('div','dbox note','가져올 파일이 없습니다. 이미 등록된 파일은 목록에서 빠집니다.'));run.disabled=true;return}
-      const t=el('table','dt');const th=el('tr');['','파일','크기 / 수정일','도면 / 도서명 (등록 이름)'].forEach(x=>th.append(el('th','',esc(x))));const thd=el('thead');thd.append(th);t.append(thd);
+      const t=el('table','dt');const th=el('tr');['','파일','크기 / 수정일','등록 이름 (파일마다 등록할 때)'].forEach(x=>th.append(el('th','',esc(x))));const thd=el('thead');thd.append(th);t.append(thd);
       const tb=el('tbody');files.forEach((f,i)=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',f.name);f.chk=c;
-        const nm=el('input');nm.value=f.name.replace(/\.[^.]+$/,'');nm.setAttribute('aria-label','등록 이름');nm.style.width='100%';f.nm=nm;
+        const nm=el('input','dimpname');nm.value=f.name.replace(/\.[^.]+$/,'');nm.setAttribute('aria-label','등록 이름 (파일마다 등록할 때)');nm.style.width='100%';nm.disabled=M==='bundle';f.nm=nm;
         const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)),el('small','',esc(f.path||'')));const td2=el('td');td2.append(el('div','',esc(dSize(f.size))),el('small','',esc(f.modified)));
         const td3=el('td');td3.append(nm);f.st=el('small');td3.append(f.st);tr.append(td0,td1,td2,td3);tb.append(tr)});
       t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);tw.append(w);run.disabled=false}
@@ -452,6 +486,7 @@ function dDriveImport(site){
   async function doImport(){
     if(!C.date.value){msg.textContent='도면 발행일 / 접수일을 입력하세요.';return}
     const pick=files.filter(f=>f.chk.checked&&!f.done);if(!pick.length){msg.textContent='등록할 파일을 고르세요.';return}
+    if(M==='bundle')return doBundle(pick);
     run.disabled=true;let ok=0,bad=0;
     for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
       try{const r=await api('d_drive_import',{project:site,item:{id:f.id,title:f.nm.value.trim(),discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value}});
@@ -459,6 +494,28 @@ function dDriveImport(site){
       catch(e){f.st.textContent=e.message;f.st.className='warn';bad++}}
     msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건 (줄 아래 사유 확인)':'')+'. 닫으면 도면 목록에 반영됩니다.';run.disabled=false;
     setSave('드라이브에서 도면 '+ok+'건을 등록했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
+  bt.oninput=()=>{delete bt.dataset.auto};
+  /** 묶음: 폴더 만들기 → 파일마다 드라이브 안에서 복사 → 기록 1건 저장 */
+  async function doBundle(pick){
+    const title=bt.value.trim();if(!title){msg.textContent='묶음 이름을 입력하세요.';bt.focus();return}
+    run.disabled=true;const got=[];let folderId='',bad=0;
+    try{
+      for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent='드라이브 안에서 복사 '+(i+1)+' / '+pick.length+': '+f.name;f.st.textContent='복사 중';f.st.className='';
+        try{if(f.inSite){got.push({id:f.id,name:f.name,size:f.size,type:f.type,path:f.path||''});f.st.textContent='현장 폴더 파일 그대로 사용'}
+          else{if(!folderId){const b=await api('d_bundle_folder',{project:site,title:title});folderId=b.folderId}
+            const r=await api('d_bundle_copy',{project:site,folderId:folderId,id:f.id,path:f.path||''});got.push(r.file);f.st.textContent='복사됨'}
+          f.st.className='ok'}
+        catch(e){f.st.textContent=e.message;f.st.className='warn';bad++}}
+      if(!got.length)throw new Error('복사된 파일이 없어 등록하지 않았습니다.');
+      msg.textContent='묶음 기록 저장 중';
+      const data={title:title,discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value,files:got,notes:'드라이브에서 가져옴 · 파일 '+got.length+'개'+(bad?' (실패 '+bad+'개 제외)':'')};
+      if(folderId)data.folderId=folderId;
+      const r=await api('d_save',{record:{id:'',project:site,kind:'drawing',data:data}});DS.recs.push(r.record);
+      pick.forEach(f=>{if(f.st.className==='ok'){f.done=true;f.chk.disabled=true}});
+      msg.textContent='도서 묶음 1건 등록 (파일 '+got.length+'개'+(bad?', 실패 '+bad+'개':'')+'). 닫으면 도면 목록에 반영됩니다.';
+      setSave('도서 묶음 "'+title+'"을(를) 등록했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
+    catch(e){msg.textContent=e.message}
+    finally{run.disabled=false}}
   if(!dlg.open)dlg.showModal();load();
 }
 
@@ -471,16 +528,17 @@ function dCompare(box,s){
     el('div','note','동일 층·Grid·축척·기준레벨을 먼저 확인합니다. 두 화면을 각각 이동·확대하며 대조합니다. 자동 CAD 중첩·치수 추출·AI 오류 검출은 하지 않습니다.'));box.append(ban);
   const fb=el('div','dfilter');
   const mk=(side,label)=>{const w=el('label','dpick');w.append(el('span','dfl',esc(label)));const se=el('select');const o0=el('option');o0.value='';o0.textContent='비교할 도면을 선택합니다';se.append(o0);
-    draws.forEach(r=>{const o=el('option');o.value=r.id;o.textContent=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
+    draws.forEach(r=>{if(dIsBundle(r)){const g=el('optgroup');g.label=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+' (묶음)';r.data.files.forEach((f,i)=>{const o=el('option');o.value=r.id+'#'+i;o.textContent=f.name;g.append(o)});se.append(g);return}
+      const o=el('option');o.value=r.id;o.textContent=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
   fb.append(mk('L','왼쪽 (건축)'),mk('R','오른쪽 (구조 또는 수정본)'));
   const view=el('div','dcmp');
   if(!dP().external){const ml=el('label','note');const mc=el('input');mc.type='checkbox';mc.checked=DS.cmpDrive!==false;mc.onchange=()=>{DS.cmpDrive=mc.checked};ml.append(mc,document.createTextNode(' 드라이브 미리보기로 열기 (큰 파일 빠름)'));fb.append(ml)}
   fb.append(dBtn('나란히 열기','primary',()=>show()));
-  const preset=()=>{const a=dRec(C.L),b=dRec(C.R);const P={};[a,b].forEach(r=>{if(!r)return;if(r.data.discipline==='ARCH'&&!P.archId)P.archId=r.id;if(r.data.discipline==='STR'&&!P.strId)P.strId=r.id});P.floor=(a&&a.data.floor)||(b&&b.data.floor)||'';P.tower=(a&&a.data.tower)||(b&&b.data.tower)||'';return P};
+  const preset=()=>{const a=dRec(String(C.L).split('#')[0]),b=dRec(String(C.R).split('#')[0]);const P={};[a,b].forEach(r=>{if(!r)return;if(r.data.discipline==='ARCH'&&!P.archId)P.archId=r.id;if(r.data.discipline==='STR'&&!P.strId)P.strId=r.id});P.floor=(a&&a.data.floor)||(b&&b.data.floor)||'';P.tower=(a&&a.data.tower)||(b&&b.data.tower)||'';return P};
   if(dStaff())fb.append(dBtn('이 비교를 검토표에 기록','',()=>dForm('coverage',null,s.id,preset())));
   if(dCan('issue'))fb.append(dBtn('불일치 기록','',()=>dForm('issue',null,s.id,preset())));
   box.append(fb,view);
-  async function pane(id){const p=el('div','dpane');const r=dRec(id);
+  async function pane(id){const p=el('div','dpane');const r=dAnyRec(id);
     if(!r){p.append(el('div','dempty','비교할 도면을 선택합니다.'));return p}
     const h=el('div','dpanehead');h.append(el('b','',esc(r.data.title)),el('span','note',esc(r.data.discipline+' · '+r.data.stage+' · '+r.data.revision+' · '+(r.data.floor||'층 미지정'))),el('span','grow'),dBtn('원본 열기','icon',()=>dOpen(r).catch(()=>{})));p.append(h);
     const body=el('div','dempty');p.append(body);
@@ -649,13 +707,31 @@ function dForm(kind,rec,site,preset){
   });
   dlg.append(f);
   // 등록된 도면: 파일 정보와 바로가기
-  if(ro){const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
+  if(ro&&dIsBundle(rec)){const fi=el('div','dbox');const files=rec.data.files;
+    const hd=el('div','dsec');hd.append(el('b','',esc('도서 묶음 · 파일 '+files.length+'개 · '+dSize(files.reduce((a,f)=>a+(f.size||0),0)))),el('span','grow'));
+    if(rec.data.folderId&&!P.external){const a=el('a','','드라이브 폴더 열기');a.href='https://drive.google.com/drive/folders/'+rec.data.folderId;a.target='_blank';a.rel='noopener';hd.append(a)}
+    fi.append(hd);const q=el('input');q.type='search';q.placeholder='파일 이름 검색';q.setAttribute('aria-label','묶음 안 파일 검색');q.className='dbq';fi.append(q);
+    const wrap=el('div','dtwrap dimplist');fi.append(wrap);const pick=new Set();
+    const bar=el('div','rowx');const getSel=dBtn('선택 받기','',async()=>{const list=[...pick];for(let k=0;k<list.length;k++){err.textContent=(k+1)+' / '+list.length+' 받는 중';try{await dOpen(dFileRec(rec,list[k]),true)}catch(e){err.textContent=e.message;return}}err.textContent='받기를 마쳤습니다.'});getSel.disabled=true;
+    bar.append(getSel,el('small','note','PDF·이미지는 "열기"로 바로 보고, 여러 파일은 골라서 차례로 받습니다.'));fi.append(bar);
+    const drawF=()=>{wrap.innerHTML='';const t=el('table','dt');const th=el('tr');['','파일','크기',''].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
+      const qq=q.value.trim().toLowerCase();
+      files.forEach((f,i)=>{if(qq&&!(f.name+' '+(f.path||'')).toLowerCase().includes(qq))return;const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=pick.has(i);c.setAttribute('aria-label',f.name);c.onchange=()=>{c.checked?pick.add(i):pick.delete(i);getSel.disabled=!pick.size;getSel.textContent=pick.size?'선택 받기 ('+pick.size+')':'선택 받기'};
+        const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)));if(f.path)td1.append(el('small','',esc(f.path)));
+        const td3=el('td');const fr=dFileRec(rec,i);
+        if(dViewable(fr))td3.append(dBtn('열기','icon',()=>dOpen(fr).catch(e=>{err.textContent=e.message}),f.size>D_VIEW_MAX?'큰 파일이라 시간이 걸립니다':''));
+        td3.append(dBtn('받기','icon',()=>dOpen(fr,true).catch(e=>{err.textContent=e.message})));
+        if(!P.external)td3.append(dBtn('드라이브','icon',()=>window.open('https://drive.google.com/file/d/'+f.id+'/view','_blank','noopener')));
+        tr.append(td0,td1,el('td','',esc(dSize(f.size))),td3);tb.append(tr)});
+      t.append(tb);wrap.append(t)};
+    q.oninput=drawF;drawF();dlg.insertBefore(fi,f)}
+  else if(ro){const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
     if(rec.data.legacyFileKey)fi.append(el('small','note','이전 파일키: '+esc(rec.data.legacyFileKey)));dlg.append(fi)}
   const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
   const foot=el('div','rowx');
   if(rec)foot.append(dBtn('변경 이력','',async()=>{err.textContent='';hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}}));
   if(ro){
-    if(dHasFile(rec)&&!P.external)foot.append(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
+    if(dHasFile(rec)&&!P.external&&!dIsBundle(rec))foot.append(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
     if(dHasFile(rec)||rec.data.sourceUrl){foot.append(dBtn(dViewable(rec)||!dHasFile(rec)?'원본 열기':'원본 내려받기','',()=>dOpen(rec).catch(e=>{err.textContent=e.message})));
       if(dHasFile(rec)&&dViewable(rec))foot.append(dBtn('내려받기','',()=>dOpen(rec,true).catch(e=>{err.textContent=e.message})))}
     const pj=dRec(site);
@@ -663,7 +739,7 @@ function dForm(kind,rec,site,preset){
       try{const nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});const r=await api('d_save',{record:{id:site,project:site,kind:'project',data:nd}});
         DS.recs[DS.recs.indexOf(pj)]=r.record;dlg.close();setSave('"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.');renderDesign()}catch(e){err.textContent=e.message}}));
     if(dCan('drawing'))foot.append(dBtn('새 Revision 등록','',()=>{const d=rec.data;dForm('drawing',null,site,{title:d.title,discipline:d.discipline,stage:d.stage,number:d.number,tower:d.tower,floor:d.floor})}));
-    if(dStaff()&&!dHasFile(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');
+    if(dStaff()&&!dHasFile(rec)&&!dIsBundle(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');
       const go=dBtn('원본 파일 연결','primary',async()=>{const file=fin.files&&fin.files[0];if(!file){err.textContent='연결할 파일을 고르세요.';return}
         go.disabled=true;err.textContent='';
         try{const up=await dUpload(site,file,p=>{err.textContent='올리는 중 '+Math.round(p*100)+'%'});
@@ -673,6 +749,7 @@ function dForm(kind,rec,site,preset){
         catch(e){err.textContent=e.message;go.disabled=false}});
       const box2=el('div','rowx dattach');box2.append(fin,go);dlg.insertBefore(box2,err)}
   }
+  if(rec&&dStaff()&&kind!=='project')foot.append(dBtn('삭제','danger',()=>dDeleteMany([rec.id],()=>{dlg.close();renderDesign()})));
   foot.append(el('span','grow'));
   let upDone=null;
   if(can&&!ro){const sv=dBtn(rec?'저장':'등록','primary',async()=>{

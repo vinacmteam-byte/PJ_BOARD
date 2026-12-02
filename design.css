@@ -114,6 +114,13 @@ dialog#dform h2{margin:0;font-size:20px}
 .dhrow{display:grid;grid-template-columns:52px 170px 140px 1fr;gap:8px;padding:5px 0;border-top:1px solid var(--rule);font-size:13.5px}
 .dsecgap{margin-top:22px}
 .dikwrap{margin:0 0 12px}
+.dselbar{display:flex;align-items:center;gap:12px;margin:-4px 0 8px}
+.dselbar input,table.dt td input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+.dmode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:4px 0 10px}
+@media (max-width:640px){.dmode{grid-template-columns:1fr}}
+.dmodeopt{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--rule);border-radius:8px;padding:10px 12px;cursor:pointer}
+.dmodeopt:has(input:checked){border-color:var(--accent);background:var(--bg)}
+.dbq{width:100%;box-sizing:border-box;padding:6px 8px;margin:8px 0 0}
 .dimplist{max-height:42vh;overflow:auto;margin:8px 0;border:1px solid var(--rule);border-radius:6px}
 .dimplist small.ok{color:var(--done)} .dimplist small.warn{color:var(--push)}
 .dimplist input[type=checkbox]{width:18px;height:18px}
