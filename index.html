@@ -296,6 +296,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
+<link rel="stylesheet" href="design.css">
 </head>
 <body class="home">
 <div class="top">
@@ -1355,69 +1356,7 @@ $('pickdel').onclick=deletePicked;
 $('pickst').onchange=ev=>{const v=ev.target.value;ev.target.value='';if(!v)return;let n=0;multi.forEach(i=>{if(!T[i]||!canEdit(T[i]))return;const nv=isMs(T[i])?(v==='done'?'done':'todo'):v;if(T[i].status!==nv){T[i].status=nv;n++}});setSave(n+'건의 상태를 바꿨습니다. 저장을 눌러야 반영됩니다.',true);changed()};
 
 
-/* ===== 설계도서 관리 (1단계: 이전과 권한 확인) ===== */
-let EXTERNAL=false,DREC=null,DPERM=null,DERR='';
-const D_ORDER=['MP','CONCEPT','EP_ER','BD','TD','ED'];
-async function loadDesign(){
-  DERR='';$('design').innerHTML='<div class="dbox">설계도서를 불러오는 중</div>';
-  try{const d=await api('d_data');DREC=d.records;DPERM=d.perm}catch(e){DREC=null;DERR=e.message}
-}
-async function showDesign(){
-  view='design';document.body.classList.remove('home');document.body.classList.add('design');setTabs();
-  if(!DREC)await loadDesign();renderDesign();
-}
-function renderDesign(){
-  const box=$('design');box.innerHTML='';
-  const hd=el('div','dhead');hd.append(el('h2','','설계도서 관리'));
-  const P=DPERM||PERMS||{};
-  hd.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · 역할: '+(P.role||'-')+' · 현장: '+((P.sites||[]).indexOf('*')>=0?'전체':(P.sites||[]).join(', ')||'배정 없음'))));
-  box.append(hd);
-  if(DERR){const e=el('div','dbox');e.append(el('div','why',esc(DERR)));if(/준비/.test(DERR)&&PERMS&&PERMS.all)e.append(el('div','note','구글 시트를 열고 위쪽 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));
-    const rb=el('button','','다시 불러오기');rb.onclick=async()=>{await loadDesign();renderDesign()};e.append(rb);box.append(e);return}
-  const recs=DREC||[];
-  box.append(el('div','dbox note','1단계 화면입니다. 기존 도면검토실 데이터가 ID와 연결 관계 그대로 옮겨졌는지, 열쇠별로 보이는 현장이 맞는지 확인하는 용도입니다. 현장 종합현황, 설계단계 Tracker, 인허가, 검토의견 세부 화면은 다음 단계에서 들어갑니다.'));
-  if(P.all){
-    const ib=el('div','dbox');ib.append(el('b','',recs.length?'데이터 추가 가져오기':'기존 도면검토실 데이터 가져오기'));
-    ib.append(el('div','note',recs.length?'이미 있는 ID는 건너뛰고 새 기록만 추가합니다.':'인계 자료의 02_data/records_20261202.json 파일을 고르세요. ID와 연결 관계를 그대로 가져오고, 가져온 기록마다 이력이 남습니다.'));
-    const fi=el('input');fi.type='file';fi.accept='.json,application/json';fi.setAttribute('aria-label','가져올 JSON 파일');
-    const go=el('button',recs.length?'':'primary','가져오기');const out=el('div','note');out.setAttribute('role','status');
-    go.onclick=async()=>{const f=fi.files&&fi.files[0];if(!f){out.textContent='파일을 고르세요.';return}
-      let list;try{const j=JSON.parse(await f.text());list=Array.isArray(j)?j:j.records}catch(e){out.textContent='JSON 파일을 읽지 못했습니다.';return}
-      if(!Array.isArray(list)){out.textContent='records 목록이 없는 파일입니다.';return}
-      go.disabled=true;out.textContent=list.length+'건을 보내는 중';
-      try{const r=await api('d_import',{records:list});await loadDesign();renderDesign();setSave('가져오기: 새로 '+r.added+'건, 건너뜀 '+r.skipped+'건 (전체 '+r.total+'건)')}
-      catch(e){go.disabled=false;out.textContent='가져오지 못했습니다: '+e.message}};
-    const row=el('div','rowx');row.append(fi,go);ib.append(row,out);box.append(ib);
-  }
-  const sites=recs.filter(r=>r.kind==='project').sort((a,b)=>a.id<b.id?-1:1);
-  const kinds={};recs.forEach(r=>{kinds[r.kind]=(kinds[r.kind]||0)+1});
-  box.append(el('div','note',esc('보이는 기록 '+recs.length+'건: '+Object.keys(kinds).sort().map(k=>({project:'현장',stage:'설계단계',permit:'인허가',submission:'제출도서',issue:'검토의견',comment:'의견',drawing:'도면',overview:'개요',change:'변경',coverage:'검토범위'}[k]||k)+' '+kinds[k]).join(' · '))));
-  if(!sites.length){box.append(el('div','dbox note',recs.length?'볼 수 있는 현장이 없습니다.':'아직 데이터가 없습니다.'));return}
-  const g=el('div','dgrid');
-  sites.forEach(sr=>{
-    const p=sr.id,mine=recs.filter(r=>r.project===p),by=k=>mine.filter(r=>r.kind===k);
-    const st=by('stage'),done=st.filter(r=>r.data.finalCompletedDate);
-    const cur=D_ORDER.filter(s=>st.some(r=>r.data.stage===s&&r.data.finalCompletedDate)).pop()||'미확인';
-    const nx=st.filter(r=>!r.data.finalCompletedDate&&r.data.finalTargetDate).sort((a,b)=>a.data.finalTargetDate<b.data.finalTargetDate?-1:1)[0];
-    const pm=by('permit'),ok=pm.filter(r=>r.data.status==='승인').length;
-    const open=by('issue').concat(by('comment')).filter(r=>r.data.status!=='종결').length;
-    const diff=st.filter(r=>r.data.issueTargetPeriod&&r.data.finalTargetDate&&r.data.issueTargetPeriod!==r.data.finalTargetDate.slice(0,7)).length;
-    const c=el('div','dcard');
-    const h3=el('h3');h3.append(document.createTextNode(sr.data.name||p),el('span','mono',esc(p)));c.append(h3);
-    if(sr.data.description)c.append(el('div','note',esc(String(sr.data.description).slice(0,80))));
-    const kv=el('div','dkv');
-    const k=(label,val,cls)=>{const d=el('div',cls||'');d.append(document.createTextNode(label),el('b','',esc(String(val))));kv.append(d)};
-    k('현재 단계',cur);k('단계 완료',done.length+' / '+st.length);k('도면',by('drawing').length);
-    k('인허가 승인',ok+' / '+pm.length);k('제출도서',by('submission').length);k('미종결 의견',open,open?'warn':'');
-    c.append(kv);
-    c.append(el('div','note',esc(nx?'다음 목표: '+nx.data.stage+' '+nx.data.finalTargetDate:'다음 목표일 미등록')));
-    if(diff)c.append(el('div','dflag',esc('출도 시점과 최종 목표가 다른 단계 '+diff+'건 · 확인 필요')));
-    g.append(c);
-  });
-  box.append(g);
-}
-$('tabPM').onclick=()=>{if(EXTERNAL)return;if(view==='design'){showHome()}};
-$('tabDS').onclick=()=>{if(view!=='design')showDesign()};
+/* 설계도서 관리 화면은 design.js */
 
 $('helpbtn').onclick=()=>{helpOpen=!helpOpen;if(helpOpen)sel=null;render()};
 $('addproj').onclick=()=>{adding=!adding;renderHome();if(adding){const n=$('np-name');if(n)n.focus()}};
@@ -1438,6 +1377,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 load();
 </script>
+<script src="design.js"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>
