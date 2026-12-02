@@ -114,7 +114,17 @@ dialog#dform h2{margin:0;font-size:20px}
 .dhrow{display:grid;grid-template-columns:52px 170px 140px 1fr;gap:8px;padding:5px 0;border-top:1px solid var(--rule);font-size:13.5px}
 .dsecgap{margin-top:22px}
 .dikwrap{margin:0 0 12px}
-.dselbar{display:flex;align-items:center;gap:12px;margin:-4px 0 8px}
+.dsitechk{max-height:220px}
+.dkeyout{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.dkeyout textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px}
+.dselbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:-4px 0 8px}
+.dselhint{flex:1 1 300px}
+table.dt td.dckc{padding:0;width:46px}
+.dck{display:flex;align-items:flex-start;justify-content:center;padding:12px 10px;min-height:100%;cursor:pointer;user-select:none;touch-action:none}
+.dck:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+table.dt tbody tr.dpk,table.dt tbody tr.dpk:hover{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.dpicking table.dt tbody tr{cursor:cell}
+body.ddrag,body.ddrag *{user-select:none!important;cursor:ns-resize!important}
 .dselbar input,table.dt td input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
 .dmode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:4px 0 10px}
 @media (max-width:640px){.dmode{grid-template-columns:1fr}}

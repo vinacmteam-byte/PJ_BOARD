@@ -71,6 +71,7 @@ function renderDesign(){
   const t1=dBtn('현장 목록','',()=>dGo('list',null));t1.setAttribute('aria-pressed',String(DS.page==='list'));
   const t2=dBtn('단계 Tracker','',()=>dGo('track',null));t2.setAttribute('aria-pressed',String(DS.page==='track'));
   const tg=el('div','tabs dtabs');tg.append(t1,t2);
+  if(P.all){const t4=dBtn('열쇠 관리','',()=>dGo('keys',null));t4.setAttribute('aria-pressed',String(DS.page==='keys'));tg.append(t4)}
   if(DS.page==='site'&&DS.site){const s=dRec(DS.site);const t3=dBtn((s&&s.data.name)||DS.site,'',()=>{});t3.setAttribute('aria-pressed','true');tg.append(t3)}
   nav.append(tg,el('span','grow'),el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||'')+' · 현장: '+((P.sites||[]).indexOf('*')>=0?'전체':(P.sites||[]).join(', ')||'배정 없음'))));
   nav.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
@@ -78,6 +79,7 @@ function renderDesign(){
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
     if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','구글 시트 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));box.append(e);return}
   if(!(DS.recs||[]).length){box.append(dImportBox(true));return}
+  if(DS.page==='keys'&&P.all)return dKeysPage(box);
   if(DS.page==='track')dTrack(box);
   else if(DS.page==='site'&&dRec(DS.site))dSite(box);
   else{DS.page='list';dList(box)}
@@ -221,7 +223,7 @@ function dOverview(box,s,x){
 /** 표: cells의 각 칸은 [첫 줄, 둘째 줄] (문자열 또는 요소) */
 function dTable(head,rows,onOpen){
   const w=el('div','dtwrap');const t=el('table','dt');const th=el('thead');const tr=el('tr');head.forEach(h=>tr.append(el('th','',esc(h))));th.append(tr);t.append(th);
-  const tb=el('tbody');rows.forEach(r=>{const row=el('tr');if(onOpen){row.tabIndex=0;row.onclick=()=>onOpen(r.rec);row.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();onOpen(r.rec)}}}
+  const tb=el('tbody');rows.forEach(r=>{const row=el('tr');if(onOpen){row.tabIndex=0;row.onclick=e=>onOpen(r.rec,e);row.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();onOpen(r.rec,e)}}}
     r.cells.forEach(c=>{const td=el('td');(Array.isArray(c)?c:[c]).forEach((v,i)=>{if(v==null||v==='')return;if(typeof v==='string'||typeof v==='number')td.append(el(i?'small':'div','',esc(String(v))));else td.append(v)});row.append(td)});tb.append(row)});
   t.append(tb);w.append(t);return w;
 }
@@ -416,18 +418,35 @@ function dListTab(box,s,c){
   if(c.add&&dCan(c.kind))fb.append(dBtn(c.add,'primary',()=>dForm(c.kind,null,s.id)));
   box.append(fb);
   const canDel=dStaff()&&c.kind!=='project',picked=new Set();let selBar=null,selAll=null,delBtn=null;
+  let anchor=-1,clr=null;
   if(canDel){selBar=el('div','dselbar');const l=el('label','note');selAll=el('input');selAll.type='checkbox';l.append(selAll,document.createTextNode(' 보이는 항목 전체 선택'));
-    delBtn=dBtn('선택 삭제','danger',()=>dDeleteMany([...picked],()=>{picked.clear();renderDesign()}));delBtn.disabled=true;selBar.append(l,delBtn);box.append(selBar);
+    delBtn=dBtn('선택 삭제','danger',()=>dDeleteMany([...picked],()=>{picked.clear();renderDesign()}));delBtn.disabled=true;
+    clr=dBtn('선택 해제','',()=>{picked.clear();draw()});clr.hidden=true;
+    selBar.append(l,delBtn,clr,el('small','note dselhint','체크 칸을 누른 채 위아래로 끌면 여러 줄 선택 · Shift+클릭은 범위 선택 · 선택 중에는 줄을 눌러도 열리지 않고 선택만 바뀝니다'));box.append(selBar);
     selAll.onchange=()=>{list().forEach(r=>selAll.checked?picked.add(r.id):picked.delete(r.id));draw()}}
-  const upd=()=>{if(!canDel)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제'};
+  const upd=()=>{if(!canDel)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제';clr.hidden=!picked.size;tw.classList.toggle('dpicking',picked.size>0);
+    const L=list();selAll.checked=L.length>0&&L.every(r=>picked.has(r.id))};
   const tw=el('div');box.append(tw);
   function list(){const qq=st.q.trim().toLowerCase();
     return dBy(s.id,c.kind).filter(r=>(!c.match||c.match(r,st.f))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sort||((a,b)=>a.created<b.created?1:-1))}
   function draw(){tw.innerHTML='';const L=list();
     if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length)e.append(el('div','note','검색 조건에 맞는 항목이 없습니다.'));else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
-    const ck=r=>{const x=el('input');x.type='checkbox';x.checked=picked.has(r.id);x.setAttribute('aria-label',r.id+' 선택');x.onclick=e=>e.stopPropagation();x.onkeydown=e=>e.stopPropagation();x.onchange=()=>{x.checked?picked.add(r.id):picked.delete(r.id);upd()};return x};
-    tw.append(dTable((canDel?['']:[]).concat(c.cols),L.map(r=>({rec:r,cells:(canDel?[[ck(r)]]:[]).concat(c.row(r))})),r=>dForm(c.kind,r,s.id)));
-    if(canDel){selAll.checked=L.length>0&&L.every(r=>picked.has(r.id));upd()}
+    const boxes={},trs={};
+    const setPick=(id,on)=>{on?picked.add(id):picked.delete(id);if(boxes[id])boxes[id].checked=on;if(trs[id])trs[id].classList.toggle('dpk',on)};
+    const range=(a,b,on)=>{for(let i=Math.min(a,b);i<=Math.max(a,b);i++)setPick(L[i].id,on)};
+    const ck=(r,i)=>{const lb=el('label','dck');const x=el('input');x.type='checkbox';x.checked=picked.has(r.id);x.setAttribute('aria-label',r.id+' 선택');boxes[r.id]=x;lb.append(x);
+      x.onkeydown=e=>e.stopPropagation();x.onchange=()=>{setPick(r.id,x.checked);anchor=i;upd()};
+      lb.onclick=e=>{e.stopPropagation();if(e.detail)e.preventDefault()};   // 마우스는 아래 pointerdown이 처리, 키보드(Space)는 그대로
+      lb.onpointerdown=e=>{if(e.button)return;e.preventDefault();
+        if(e.shiftKey&&anchor>=0){range(anchor,i,picked.has(L[anchor].id));upd();return}
+        const on=!picked.has(r.id);setPick(r.id,on);anchor=i;upd();let last=i;document.body.classList.add('ddrag');
+        const mv=ev=>{const n=document.elementFromPoint(ev.clientX,ev.clientY);const tr=n&&n.closest('tr[data-i]');if(!tr||!tw.contains(tr))return;const k=+tr.dataset.i;if(k===last)return;range(i,k,on);last=k;upd()};
+        const up=()=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);document.body.classList.remove('ddrag')};
+        document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up)};
+      return lb};
+    const open=(rec,e)=>{if(canDel&&picked.size){const i=L.indexOf(rec);if(e&&e.shiftKey&&anchor>=0)range(anchor,i,true);else{setPick(rec.id,!picked.has(rec.id));anchor=i}upd();return}dForm(c.kind,rec,s.id)};
+    tw.append(dTable((canDel?['']:[]).concat(c.cols),L.map((r,i)=>({rec:r,cells:(canDel?[[ck(r,i)]]:[]).concat(c.row(r))})),open));
+    if(canDel){[...tw.querySelectorAll('tbody tr')].forEach((tr,i)=>{tr.dataset.i=i;trs[L[i].id]=tr;tr.classList.toggle('dpk',picked.has(L[i].id));const td=tr.firstChild;if(td)td.classList.add('dckc')});upd()}
     if(c.foot)tw.append(el('div','note dfoot',esc(c.foot)))}
   q.oninput=()=>{st.q=q.value;draw()};if(sel)sel.onchange=()=>{st.f=sel.value;draw()};draw();
 }
@@ -609,6 +628,100 @@ function dOverviewItems(box,s){
     cols:['항목','도면 확인 값','동 · 층 / 타입','근거','Revision'],
     row:r=>{const d=r.data;return [[d.metric],[el('b','mono',esc((d.value||'')+(d.unit?' '+d.unit:'')))],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.source,d.notes],[d.revision||'-']]},
     empty:['설계개요를 도면 근거와 함께 정리합니다','현재 기준도면에서 확인한 값과 출처를 등록합니다. 참고 수치는 자동 입력하지 않습니다.']});
+}
+
+/* ---------- 열쇠 관리 (관리자) ---------- */
+const D_ROLES_IN=['관리자','설계파트','사내 담당','견적팀'],D_ROLES_EX=['외부 설계사','외부 협력사'];
+const D_ROLE_HELP={'관리자':'모든 화면 편집, 열쇠 관리, 데이터 가져오기','설계파트':'설계도서 전체 등록·승인·종결·삭제. 프로젝트 관리는 고른 파트만 편집',
+  '사내 담당':'설계도서 열람과 오류·의견 등록. 프로젝트 관리는 고른 파트만 편집','견적팀':'사내 담당과 같음 (적산 담당 표시용)',
+  '외부 설계사':'고른 현장만: 도면 등록·파일 올리기, 제출도서, 의견 회신과 상태(설계사 확인·수정 예정·부분반영)','외부 협력사':'고른 현장만: 열람, 파일 받기, 의견 회신'};
+async function dCopy(text,okMsg){try{await navigator.clipboard.writeText(text)}catch(e){const t=el('textarea');t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}setSave(okMsg||'복사했습니다.')}
+const dKeyState=(k,today)=>k.status==='중지'?'중지':k.expiry&&k.expiry<today?'만료':'사용';
+const dKeyMsg=(k,url)=>'[DECV 설계도서] '+k.name+'님 접속 주소입니다.\n'+url+'\n\n이 주소가 곧 열쇠이니 다른 사람과 공유하지 마세요.'+(k.expiry?'\n사용 기간: '+k.expiry+'까지':'')+((k.sites&&k.sites!=='전체')?'\n볼 수 있는 현장: '+k.sites:'');
+async function dKeysPage(box){
+  const head=el('div','dbox dban');head.append(el('b','','열쇠 = 접속 주소입니다. 사람마다 하나씩 발급하고, 외부는 현장과 만료일을 꼭 정합니다.'),
+    el('div','note','중지하거나 만료일이 지나면 바로 접속이 막힙니다. 주소가 새어 나갔으면 "열쇠 교체"로 새 주소를 만들면 이전 주소는 즉시 무효가 됩니다.'));box.append(head);
+  const wrap=el('div');wrap.textContent='열쇠 목록을 불러오는 중';box.append(wrap);
+  let K;try{K=await api('d_keys')}catch(e){wrap.textContent=e.message;return}
+  DS.keys=K;wrap.innerHTML='';
+  if(!K.boardUrl)wrap.append(el('div','why','화면 주소가 등록되지 않아 접속 주소를 만들 수 없습니다. 구글 시트 메뉴 "2. 화면 주소 등록"을 먼저 실행하세요.'));
+  const fb=el('div','dfilter');const st=DS.kf||(DS.kf={q:'',f:'전체'});
+  const q=el('input');q.type='search';q.placeholder='이름·소속·현장 검색';q.value=st.q;q.setAttribute('aria-label','열쇠 검색');
+  const sel=el('select');sel.setAttribute('aria-label','열쇠 필터');['전체','외부','사내','사용','중지·만료'].forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;
+  fb.append(q,sel,el('span','grow'),dBtn('+ 사내 열쇠 발급','',()=>dKeyForm(null,false)),dBtn('+ 외부 열쇠 발급','primary',()=>dKeyForm(null,true)));wrap.append(fb);
+  const tw=el('div');wrap.append(tw);
+  const draw=()=>{tw.innerHTML='';const qq=st.q.trim().toLowerCase();
+    const L=K.keys.filter(k=>{const ext=k.role.indexOf('외부')===0,ks=dKeyState(k,K.today);
+      if(st.f==='외부'&&!ext||st.f==='사내'&&ext||st.f==='사용'&&ks!=='사용'||st.f==='중지·만료'&&ks==='사용')return false;
+      return !qq||[k.name,k.org,k.sites,k.role,k.parts].join(' ').toLowerCase().includes(qq)})
+      .sort((a,b)=>(a.role.indexOf('외부')===0)-(b.role.indexOf('외부')===0)||(a.name<b.name?-1:1));
+    if(!L.length){tw.append(el('div','dbox note','조건에 맞는 열쇠가 없습니다.'));return}
+    tw.append(dTable(['이름 / 소속','역할','도서 현장','편집 파트 (프로젝트 관리)','만료일','상태','최근 접속',''],L.map(k=>{const ks=dKeyState(k,K.today);
+      const act=el('div','rowx');act.append(dBtn('주소 복사','icon',e=>{e.stopPropagation();dCopy(dKeyMsg(k,k.url),k.name+'님 안내 문구와 주소를 복사했습니다.')}));
+      return {rec:k,cells:[[k.name+(k.me?' (나)':''),k.org||(k.role.indexOf('외부')===0?'외부':'사내')],[k.role],[k.sites||(k.role.indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':k.parts||'-'],
+        [k.expiry||'-'],[dTag(ks,ks==='사용'?'ok':'warn')],[k.last||'접속 기록 없음'],[act]]}}),k=>dKeyForm(k,k.role.indexOf('외부')===0)));
+    tw.append(el('div','note dfoot','줄을 누르면 수정·중지·열쇠 교체를 할 수 있습니다. "주소 복사"는 상대에게 보낼 안내 문구까지 함께 복사합니다.'))};
+  q.oninput=()=>{st.q=q.value;draw()};sel.onchange=()=>{st.f=sel.value;draw()};draw();
+}
+function dKeyForm(k,ext){
+  let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
+  dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dkey-t');dlg.onclose=null;
+  const K=DS.keys,today=K.today,me=k&&k.me;
+  const h=el('div','dsec');const t=el('h2','',k?'열쇠 · '+esc(k.name):(ext?'외부 열쇠 발급':'사내 열쇠 발급'));t.id='dkey-t';h.append(t,el('span','grow'),dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
+  if(me)dlg.append(el('div','dbox note','지금 쓰고 있는 관리자 열쇠입니다. 역할·상태·만료일은 바꿀 수 없고, 이름 수정과 열쇠 교체만 됩니다.'));
+  const f=el('div','dfm');const F={};
+  const fld=(key,l,node,wide,help)=>{const w=el('label','dff'+(wide?' wide':''));w.append(el('span','dfl',l),node);if(help){const hh=el('small','note');hh.textContent=help;w.append(hh)}f.append(w);F[key]=node;return w};
+  const nm=el('input');nm.value=k?k.name:'';fld('name','이름 <i>*</i>',nm);
+  const og=el('input');og.value=k?k.org:'';og.placeholder=ext?'예: A건축':'예: CM팀';fld('org','소속',og);
+  const rl=el('select');(ext?D_ROLES_EX:D_ROLES_IN).forEach(r=>{const o=el('option');o.value=o.textContent=r;rl.append(o)});rl.value=k?k.role:(ext?'외부 설계사':'사내 담당');rl.disabled=!!me;
+  const rh=fld('role','역할 <i>*</i>',rl,false,D_ROLE_HELP[rl.value]);rl.onchange=()=>{rh.querySelector('small').textContent=D_ROLE_HELP[rl.value];pw.style.display=rl.value==='관리자'?'none':''};
+  const ex=el('input');ex.type='date';ex.disabled=!!me;
+  if(k)ex.value=k.expiry;else if(ext){const d=new Date(day(today)*864e5);d.setUTCMonth(d.getUTCMonth()+6);ex.value=d.toISOString().slice(0,10)}
+  fld('expiry','만료일'+(ext?' <i>*</i>':''),ex,false,ext?'기본 6개월. 계약 기간에 맞추세요.':'비우면 기한 없음');
+  // 현장
+  const cur=new Set(String(k?k.sites:'').split(',').map(x=>x.trim()).filter(Boolean));
+  const sb=el('div','dchk dsitechk');const sites=dSites();
+  if(!ext){const l=el('label');const c=el('input');c.type='checkbox';c.value='전체';c.checked=!k||!cur.size||cur.has('전체');l.append(c,document.createTextNode(' 전체 현장'));sb.append(l);
+    c.onchange=()=>sb.querySelectorAll('input:not([value="전체"])').forEach(x=>{x.disabled=c.checked})}
+  sites.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=cur.has(r.id);l.append(c,document.createTextNode(' '+r.id+' · '+(r.data.name||'')));sb.append(l)});
+  if(!ext&&(!k||!cur.size||cur.has('전체')))sb.querySelectorAll('input:not([value="전체"])').forEach(x=>{x.disabled=true});
+  fld('sites','도서 현장'+(ext?' <i>*</i>':''),sb,true,ext?'이 사람이 볼 수 있는 현장만 고릅니다.':'설계도서 탭에서 볼 현장');
+  // 프로젝트 관리 편집 파트 (사내)
+  let pw=el('span');
+  if(!ext){const pb=el('div','dchk');const curP=new Set(String(k?k.parts:'').split(',').map(x=>x.trim()).filter(Boolean));
+    (typeof PARTDEF!=='undefined'?PARTDEF:[]).forEach(p=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=p.name;c.checked=curP.has(p.name);l.append(c,document.createTextNode(' '+p.name));pb.append(l)});
+    if(!pb.children.length)pb.append(el('small','note','등록된 파트가 없습니다.'));
+    pw=fld('parts','편집 파트 (프로젝트 관리)',pb,true,'고른 파트의 업무만 고칠 수 있고, 나머지는 보기만 합니다.');if(rl.value==='관리자')pw.style.display='none'}
+  const ss=el('select');['사용','중지'].forEach(v=>{const o=el('option');o.value=o.textContent=v;ss.append(o)});ss.value=k?k.status:'사용';ss.disabled=!!me;fld('status','상태',ss);
+  dlg.append(f);
+  const out=el('div');dlg.append(out);
+  const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
+  const showUrl=(item,url,title)=>{out.innerHTML='';const b=el('div','dbox dkeyout');b.append(el('b','',esc(title)));const ta=el('textarea');ta.rows=5;ta.readOnly=true;ta.value=dKeyMsg(item,url);ta.setAttribute('aria-label','보낼 안내 문구');b.append(ta);
+    b.append(dBtn('안내 문구 복사','primary',()=>dCopy(ta.value,'안내 문구와 주소를 복사했습니다. 메일이나 메신저로 보내세요.')));out.append(b)};
+  const foot=el('div','rowx');
+  if(k){foot.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
+    foot.append(dBtn('열쇠 교체','danger',async()=>{
+      if(!window.confirm(k.name+'님의 열쇠를 새로 만듭니다.\n지금 주소는 바로 막히고, 새 주소를 다시 보내야 합니다.'+(me?'\n\n지금 쓰고 있는 열쇠라 교체 후 새 주소로 다시 열립니다.':'')+'\n계속할까요?'))return;
+      err.textContent='';try{const r=await api('d_key_renew',{row:k.row,key:k.key});
+        if(r.me){if(r.url){window.alert('새 주소로 다시 엽니다. 즐겨찾기를 이 주소로 바꾸세요.');location.href=r.url}else{window.alert('새 열쇠: '+r.key+'\n화면 주소 뒤에 ?k='+r.key+' 를 붙여 다시 여세요.')}return}
+        k.key=r.key;k.url=r.url;showUrl(k,r.url,'새 주소를 만들었습니다. 아래 문구를 '+k.name+'님께 보내세요.');setSave(k.name+'님 열쇠를 교체했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
+      catch(e){err.textContent=e.message}}))}
+  foot.append(el('span','grow'));
+  const sv=dBtn(k?'저장':'발급','primary',async()=>{err.textContent='';
+    let sites=[...sb.querySelectorAll('input:checked')].map(x=>x.value);if(sites.indexOf('전체')>=0)sites=['전체'];
+    const parts=F.parts?[...F.parts.querySelectorAll('input:checked')].map(x=>x.value).join(', '):'';
+    const item={row:k?k.row:0,key:k?k.key:'',name:nm.value.trim(),org:og.value.trim(),role:rl.value,expiry:ex.value,status:ss.value,sites:sites,parts:parts};
+    if(!item.name){err.textContent='이름을 입력하세요.';return}
+    if(ext&&!sites.length){err.textContent='볼 수 있는 현장을 하나 이상 고르세요.';return}
+    if(ext&&!item.expiry){err.textContent='만료일을 정하세요.';return}
+    sv.disabled=true;
+    try{const r=await api('d_key_save',{item:item});const view=Object.assign({},item,{sites:sites.join(', ')});
+      if(r.created){showUrl(view,r.url,'발급했습니다. 아래 문구를 '+item.name+'님께 보내세요.');sv.hidden=true;setSave(item.name+'님 열쇠를 발급했습니다.')}
+      else{setSave(item.name+'님 열쇠 정보를 저장했습니다.');dlg.close()}
+      dlg.onclose=()=>{dlg.onclose=null;renderDesign()};if(!r.created)renderDesign()}
+    catch(e){err.textContent=e.message;sv.disabled=false}});
+  foot.append(sv);dlg.append(foot);
+  if(!dlg.open)dlg.showModal();
 }
 
 /* ---------- 입력 양식 ---------- */

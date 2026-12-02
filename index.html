@@ -116,6 +116,12 @@ body.colresizing{cursor:col-resize;user-select:none}
 .cal-row{display:grid;grid-template-columns:130px 1fr 88px 1fr auto;gap:6px;align-items:center;padding:4px 0;border-top:1px solid var(--rule)}
 .cal-row input,.cal-row select{min-width:0;width:100%}
 .cal-wd{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 4px}
+dialog#tpl{border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(560px,94vw)}
+dialog#tpl::backdrop{background:rgba(0,0,0,.35)}
+dialog#tpl h2{margin:0 0 4px;font-size:17px}
+dialog#tpl .tplf{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:12px 0}
+dialog#tpl label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+dialog#tpl ol{margin:6px 0 0;padding-left:20px;font-size:13px;line-height:1.7}
 dialog#cal{border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(760px,94vw);max-height:88vh}
 dialog#cal::backdrop{background:rgba(0,0,0,.35)}
 dialog#cal h2{margin:0 0 4px;font-size:17px}
@@ -319,6 +325,8 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
         <hr>
         <button id="calbtn" type="button" role="menuitem">휴일 관리</button>
         <button id="partbtn" type="button" role="menuitem">파트 관리</button>
+        <hr>
+        <button id="tplbtn" type="button" role="menuitem" title="T0 상품 확정부터 현장 비딩 가능까지 일정 틀을 넣습니다">특화도서 일정 틀 넣기</button>
       </div>
     </div>
     <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
@@ -746,6 +754,7 @@ function updateTools(){
   $('baseset').style.display=PERMS.all?'':'none';$('baseset').disabled=busy;
   $('partbtn').style.display=PERMS.all?'':'none';$('partbtn').disabled=busy;
   $('calbtn').style.display=PERMS.all?'':'none';$('calbtn').disabled=busy;
+  $('tplbtn').disabled=busy||!project||!PARTS.some(canPart);
   {const m=document.querySelector('#filter [data-v="mine"]');if(m)m.style.display=PERMS.all?'none':''}
   if(!busy&&!saving&&dirty())setSave('저장하지 않은 변경 '+undoStack.length+'건',true);
   else if(saving&&lastSnap!==savedSnap)setSave('저장하는 중 · 계속 편집해도 됩니다');
@@ -995,6 +1004,47 @@ function addTask(part){
   msg=id+' 업무를 추가했습니다.'+(pred?' 바로 위 '+pred+' '+T[pred].name+'와(과) FS로 연결했습니다. 필요 없으면 선행 업무에서 × 로 지우세요.':'');
   if(e>END-10)setRange();
   changed();
+}
+/* 특화도서 일정 틀 (설계파트 기준안 2026.11.18)
+ * T0 상품 확정 → T0+3~4개월 견적도서 납품 D0 → D0+2개월 적산 → D0+6개월 이내 현장 비딩 가능 */
+function addMonthsDay(n,m){const x=new Date(n*864e5);const d=x.getUTCDate();x.setUTCDate(1);x.setUTCMonth(x.getUTCMonth()+m);
+  const last=new Date(Date.UTC(x.getUTCFullYear(),x.getUTCMonth()+1,0)).getUTCDate();x.setUTCDate(Math.min(d,last));return Math.floor(x.getTime()/864e5)}
+function openTpl(){
+  let dlg=$('tpl');if(!dlg){dlg=el('dialog');dlg.id='tpl';dlg.setAttribute('aria-labelledby','tpl-t');document.body.append(dlg)}
+  dlg.innerHTML='';const parts=PARTS.filter(canPart);
+  const h=el('h2','','특화도서 일정 틀 넣기');h.id='tpl-t';dlg.append(h,el('div','note','T0(모델하우스 건립 후 상품 확정일)만 넣으면 아래 6개 업무가 그룹으로 들어가고 FS로 이어집니다. 넣은 뒤 날짜와 이름은 자유롭게 고치면 됩니다.'));
+  const f=el('div','tplf');
+  const mk=(lab,node)=>{const l=el('label');l.append(document.createTextNode(lab),node);f.append(l);return node};
+  const ps=mk('넣을 파트',el('select'));parts.forEach(p=>{const o=el('option');o.value=o.textContent=p;ps.append(o)});
+  const t0=mk('T0 상품 확정일',el('input'));t0.type='date';t0.value=iso(C.next(TODAY));
+  const mo=mk('견적도서 작성 기간',el('select'));[['3','3개월'],['4','4개월']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;mo.append(o)});mo.value='4';
+  const ow=mk('담당',el('input'));ow.value=PERMS.name||'';
+  dlg.append(f);
+  const pv=el('ol');dlg.append(pv);
+  const plan=()=>{const T0=C.next(day(t0.value)),m=+mo.value,D0=C.prev(addMonthsDay(T0,m)),E4=C.prev(addMonthsDay(D0,2)),E5=C.prev(addMonthsDay(D0,6));
+    return [{n:'T0 상품 확정 (모델하우스 기준 사양·범위 확정)',s:T0,e:T0,ms:1},
+      {n:'견적용 특화도서 작성 (평면·천장·입면·상세도, 마감재 사양표)',s:C.add(T0,1),e:D0},
+      {n:'D0 견적도서 납품·견적팀 송부',s:D0,e:D0,ms:1},
+      {n:'적산·견적 검토 (질의·수량·사양 보완, 2개월)',s:C.add(D0,1),e:E4},
+      {n:'입찰 준비 (적산 결과·보완도서 입찰도서 반영)',s:C.add(E4,1),e:E5},
+      {n:'현장 비딩 가능 (D0+6개월 이내)',s:E5,e:E5,ms:1}]};
+  const show=()=>{pv.innerHTML='';if(isNaN(day(t0.value)))return;plan().forEach(x=>pv.append(el('li','',(x.ms?'◆ ':'')+esc(x.n)+' · '+(x.ms?iso(x.s):iso(x.s)+' ~ '+iso(x.e)))))};
+  t0.oninput=show;mo.onchange=show;show();
+  const row=el('div','rowx');row.style.marginTop='14px';row.append(el('span','grow'));
+  const cancel=el('button','','닫기');cancel.type='button';cancel.onclick=()=>dlg.close();
+  const go=el('button','primary','일정 틀 넣기');go.type='button';
+  go.onclick=()=>{if(isNaN(day(t0.value)))return;const part=ps.value;if(!canPart(part))return;
+    const P=plan(),gid=nextId(part);
+    T[gid]={id:gid,part:part,p:'',name:'특화도서 (T0 '+iso(P[0].s)+')',owner:ow.value.trim(),s:P[0].s,e:P[5].e,status:'todo',delay:0,move:0,deps:[],ms:[]};
+    let at=ORDER.length;for(let i=ORDER.length-1;i>=0;i--){if(T[ORDER[i]]&&T[ORDER[i]].part===part){at=i+1;break}}
+    ORDER.splice(at++,0,gid);let prev=null;
+    P.forEach(x=>{const id=nextId(part);T[id]={id:id,part:part,p:gid,name:x.n,owner:ow.value.trim(),s:x.s,e:x.e,status:'todo',delay:0,move:0,deps:prev?[{id:prev,type:'FS'}]:[],ms:[],kind:x.ms?'ms':''};
+      if(!x.ms)delete T[id].kind;ORDER.splice(at++,0,id);prev=id});
+    folded[part]=false;folded['g:'+gid]=false;sel=gid;dlg.close();
+    msg='특화도서 일정 틀을 "'+part+'"에 넣었습니다. T0부터 현장 비딩 가능까지 FS로 이어져 있습니다. 저장을 눌러 확정하세요.';
+    if(P[5].e>END-10)setRange();changed()};
+  row.append(cancel,go);dlg.append(row);
+  if(!dlg.open)dlg.showModal();
 }
 function deleteTask(id){
   const t=T[id];if(!t||!canEdit(t))return;
@@ -1315,7 +1365,7 @@ $('proj').onchange=ev=>{
 };
 $('undo').onclick=undo;$('redo').onclick=redo;$('savebtn').onclick=save;
 $('reload').onclick=()=>{if(saving)return;if(dirty()&&!window.confirm('저장하지 않은 변경을 버리고 마지막 저장본을 불러올까요?'))return;load()};
-$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('partbtn').onclick=openParts;$('calbtn').onclick=openCal;
+$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('partbtn').onclick=openParts;$('calbtn').onclick=openCal;$('tplbtn').onclick=openTpl;
 function setFilter(v){filter=v;document.querySelectorAll('#filter button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));render()}
 document.querySelectorAll('#filter button').forEach(b=>b.onclick=()=>setFilter(filter===b.dataset.v&&v0(b)?'all':b.dataset.v));
 function v0(b){return b.dataset.v!=='all'}
