@@ -169,8 +169,11 @@ function dOverview(box,s,x){
   const ms=el('section','dbox');const mh=el('div','dsec');mh.append(el('h3','','인허가 마일스톤'),el('span','note','계획과 실제 승인일 구분'),el('span','grow'),dBtn('전체 '+x.pm.length+'건','icon',()=>dGo('site',s.id,'permit')));ms.append(mh);
   const pl=x.pm.slice().sort((a,b)=>(dLimit(a.data)||'9')<(dLimit(b.data)||'9')?-1:1);
   if(!pl.length)ms.append(el('div','note','인허가 목표 일정 등록 필요'));
-  else{const tl=el('div','dtl');pl.slice(0,8).forEach(r=>{const p=r.data,it=el('button','dtli');it.type='button';it.onclick=()=>dForm('permit',r,s.id);
-    it.append(el('i',dStCls(p.status)),el('b','',esc(p.approvedDate||(p.targetDate||dPeriodLabel(p.targetPeriod)))),el('span','',esc(p.title)),dTag(p.status,dStCls(p.status)),el('small','',esc(p.approvedDate?'승인 '+p.approvedDate:'승인일 미확인')));tl.append(it)});ms.append(tl)}
+  else{const tl=el('ol','dtl');pl.slice(0,8).forEach(r=>{const p=r.data,li=el('li','dtli '+dStCls(p.status)),it=el('button');it.type='button';it.onclick=()=>dForm('permit',r,s.id);
+    const when=p.approvedDate||p.targetDate||(p.targetPeriod?dPeriodLabel(p.targetPeriod):'');
+    it.append(el('span','dtwhen'+(when?'':' none'),esc(when||'일정 미설정')),el('span','dttitle',esc(p.title)));
+    const ft=el('span','dtfoot');ft.append(dTag(p.status,dStCls(p.status)),el('small','',esc(p.approvedDate?'승인 '+p.approvedDate:'승인일 미확인')));it.append(ft);
+    li.append(el('i','dtdot'),it);tl.append(li)});ms.append(tl)}
   R.append(ms);
   // 인허가 현안
   const is=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','인허가 현안 및 조치사항'),el('span','grow'));if(dCan('permit'))ih.append(dBtn('항목 추가','icon',()=>dForm('permit',null,s.id)));is.append(ih);
