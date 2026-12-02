@@ -55,7 +55,7 @@ function dCsv(name,head,rows){
 /* ---------- 불러오기와 전환 ---------- */
 async function loadDesign(){
   DS.err='';$('design').innerHTML='<div class="dbox">설계도서를 불러오는 중</div>';
-  try{const d=await api('d_data');DS.recs=d.records;DS.perm=d.perm}catch(e){DS.recs=null;DS.err=e.message}
+  try{const d=await api('d_data');DS.recs=d.records;DS.perm=d.perm;DS.ver=d.version||'이전 버전'}catch(e){DS.recs=null;DS.err=e.message}
 }
 async function showDesign(){
   view='design';document.body.classList.remove('home');document.body.classList.add('design');setTabs();
@@ -73,7 +73,7 @@ function renderDesign(){
   const tg=el('div','tabs dtabs');tg.append(t1,t2);
   if(DS.page==='site'&&DS.site){const s=dRec(DS.site);const t3=dBtn((s&&s.data.name)||DS.site,'',()=>{});t3.setAttribute('aria-pressed','true');tg.append(t3)}
   nav.append(tg,el('span','grow'),el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||'')+' · 현장: '+((P.sites||[]).indexOf('*')>=0?'전체':(P.sites||[]).join(', ')||'배정 없음'))));
-  nav.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()}));
+  nav.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
   box.append(nav);
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
     if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','구글 시트 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));box.append(e);return}
@@ -392,13 +392,17 @@ async function dDeleteMany(ids,done){
   if(!ids.length)return;
   const names=ids.slice(0,5).map(id=>{const r=dRec(id);return '· '+(r?dRecName(r.kind,r.data)||id:id)}).join('\n');
   if(!window.confirm(ids.length+'건을 삭제합니다.\n'+names+(ids.length>5?'\n외 '+(ids.length-5)+'건':'')+'\n\n삭제 이력은 남고, 앱이 올리거나 복사한 파일은 드라이브 휴지통으로 이동합니다(30일 안 복구 가능).\n다른 기록이 연결한 도면은 삭제되지 않습니다.'))return;
-  setSave(ids.length+'건 삭제 중');
-  try{const r=await api('d_delete',{ids:ids});const gone=new Set(r.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));
-    setSave('삭제 '+r.deleted.length+'건'+(r.trashed?' · 파일 '+r.trashed+'개 휴지통':'')+(r.blocked.length?' · 삭제 안 됨 '+r.blocked.length+'건':''),!!r.blocked.length);
-    if(r.blocked.length)window.alert('삭제하지 못한 항목\n\n'+r.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n'));
-    done&&done()}
-  catch(e){setSave(e.message,true)}
+  // 15건씩 나눠 보내고 진행을 보여 준다
+  const all={deleted:[],blocked:[],trashed:0};
+  try{for(let i=0;i<ids.length;i+=15){setSave('삭제 중 '+Math.min(ids.length,i+15)+' / '+ids.length);
+      const r=await api('d_delete',{ids:ids.slice(i,i+15)});all.deleted.push(...r.deleted);all.blocked.push(...r.blocked);all.trashed+=r.trashed}}
+  catch(e){setSave(dErrMsg(e),true)}
+  const gone=new Set(all.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));
+  if(all.deleted.length||all.blocked.length)setSave('삭제 '+all.deleted.length+'건'+(all.trashed?' · 파일 '+all.trashed+'개 휴지통':'')+(all.blocked.length?' · 삭제 안 됨 '+all.blocked.length+'건':''),!!all.blocked.length);
+  if(all.blocked.length)window.alert('삭제하지 못한 항목\n\n'+all.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n'));
+  if(all.deleted.length)done&&done();
 }
+const dErrMsg=e=>/알 수 없는 설계도서 요청/.test(e.message)&&!/서버 버전/.test(e.message)?'서버(Apps Script)가 이 기능이 없는 이전 버전입니다. 배포 관리 → 연필 → 새 버전 → 배포를 확인하세요.':e.message;
 
 /* ---------- 공용 목록 화면 ---------- */
 function dListTab(box,s,c){
