@@ -24,13 +24,27 @@ const dCurStage=rows=>D_ORDER.filter(s=>rows.some(r=>r.data.stage===s&&r.data.fi
 const dStageName=id=>{const s=D_STAGE_LIST.find(x=>x[0]===id);return s?s[1]:id};
 const dP=()=>DS.perm||PERMS||{};
 const dStaff=()=>['관리자','설계파트'].indexOf(dP().role)>=0;
-function dCan(kind){if(dStaff())return true;return (kind==='submission'||kind==='drawing')&&dP().role==='외부 설계사'}
+function dCan(kind,rec){const P=dP();if(dStaff())return true;
+  if(kind==='drawing'||kind==='submission')return P.role==='외부 설계사';
+  if(kind==='issue'||kind==='comment')return P.external?!!rec:true;
+  return false}
+/** 칸 단위 잠금: 등록된 도면은 덮어쓰지 않고, 외부 사용자는 회신만 */
+function dLocked(kind,rec,k){
+  if(kind==='drawing'&&rec)return true;
+  if((kind==='issue'||kind==='comment')&&dP().external)return !(k==='response'||(k==='status'&&dP().role==='외부 설계사'));
+  return false}
+const D_EXT=['pdf','dwg','dxf','zip','png','jpg','jpeg','xlsx','xls','csv','docx','pptx'],D_MAX=300*1024*1024;
+const D_ISSUE_ST=['미조치','설계사 확인','수정 예정','부분반영','재검토','종결','재발'],D_DESIGNER_ST=['설계사 확인','수정 예정','부분반영'];
+const D_CERT=['확인된 불일치','오류 의심','설계사 확인 필요'],D_PRI={A:'A · 중대 영향',B:'B · 설계 조정',C:'C · 치수·표기'};
+const D_SCOPES=['기둥·전단벽','보·슬래브','계단·코어·승강기','주차장·램프','레벨·단차','개구부','평면·단면·입면'];
+const D_DRAW_STAGE=['미등록','MP','CD','BD','TD','ED','인허가 승인본','착공용','변경설계','준공'];
+const D_DISC=['ARCH','STR','MEP','PCCC','OTHER'];
 const dBy=(site,kind)=>(DS.recs||[]).filter(r=>r.project===site&&r.kind===kind);
 const dRec=id=>(DS.recs||[]).find(r=>r.id===id);
 const dSites=()=>(DS.recs||[]).filter(r=>r.kind==='project').sort((a,b)=>(a.data.referenceOnly?1:0)-(b.data.referenceOnly?1:0)||(a.id<b.id?-1:1));
 const dImg=src=>!src?'':String(src).replace(/^\//,'');
 function dTag(text,cls){return el('span','dtag '+(cls||''),esc(text))}
-function dStCls(s){return s==='승인'||s==='검토 완료'||s==='종결'?'ok':['보완 요청','재접수','재제출','재발'].indexOf(s)>=0?'warn':s==='확인 필요'?'chk':s==='해당 없음'?'na':''}
+function dStCls(s){return s==='승인'||s==='검토 완료'||s==='종결'?'ok':['보완 요청','재접수','재제출','재발','A'].indexOf(s)>=0?'warn':['확인 필요','진행 중','부분반영','설계사 확인','수정 예정'].indexOf(s)>=0?'chk':s==='해당 없음'||s==='자료 부족'?'na':''}
 function dBtn(text,cls,fn,title){const b=el('button',cls||'',esc(text));b.type='button';if(title)b.title=title;b.onclick=fn;return b}
 function dCsv(name,head,rows){
   const q=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
@@ -140,11 +154,18 @@ function dSite(box){
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준도서 연결 필요')));
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   const tg=el('div','tabs dsub');
-  [['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')']].forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.setAttribute('aria-pressed',String(DS.sub===k));tg.append(b)});
+  const cnt=k=>dBy(s.id,k).length;
+  [['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')'],['drawing','도면·기준본 ('+x.draw.length+')'],['compare','건축·구조 비교'],
+   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')']].forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.setAttribute('aria-pressed',String(DS.sub===k));tg.append(b)});
   tg.append(dBtn('인쇄','',()=>window.print(),'현장 종합현황 인쇄'));
   box.append(tg);
   if(DS.sub==='permit')return dLedger(box,s,'permit');
   if(DS.sub==='submission')return dLedger(box,s,'submission');
+  if(DS.sub==='drawing')return dDrawings(box,s);
+  if(DS.sub==='compare')return dCompare(box,s);
+  if(DS.sub==='issue')return dIssues(box,s);
+  if(DS.sub==='change')return dChanges(box,s);
+  if(DS.sub==='ovw')return dOverviewItems(box,s);
   dOverview(box,s,x);
 }
 function dOverview(box,s,x){
@@ -164,7 +185,7 @@ function dOverview(box,s,x){
   const R=el('div','dright');
   R.append(el('h3','dsech','설계·인허가 핵심 현황'));
   R.append(dKpis([['확인된 인허가 승인',x.ok+'건','승인서·승인번호 확인',''],['미해결 인허가 보완',x.supp+'건','접수·보완 회신 추적',x.supp?'warn':''],
-    ['도서 검토 대기',x.wait+'건','등록된 제출 관리 단위',''],['미해결 오류·의견',x.open+'건','수정도면 확인 후 종결',x.open?'warn':'']]));
+    ['도서 검토 대기',x.wait+'건','등록된 제출 관리 단위',''],['미해결 오류·의견',x.open+'건','수정도면 확인 후 종결',x.open?'warn':'',()=>dGo('site',s.id,'issue')]]));
   // 인허가 마일스톤
   const ms=el('section','dbox');const mh=el('div','dsec');mh.append(el('h3','','인허가 마일스톤'),el('span','note','계획과 실제 승인일 구분'),el('span','grow'),dBtn('전체 '+x.pm.length+'건','icon',()=>dGo('site',s.id,'permit')));ms.append(mh);
   const pl=x.pm.slice().sort((a,b)=>(dLimit(a.data)||'9')<(dLimit(b.data)||'9')?-1:1);
@@ -289,9 +310,202 @@ function dTrack(box){
   }
 }
 
+/* ---------- 파일 올리기 · 받기 ---------- */
+const DFILES={};
+const dHasFile=r=>String(r.data.fileKey||'').indexOf('drive:')===0;
+const dLegacy=r=>!!r.data.fileKey&&!dHasFile(r);
+const dViewable=r=>/pdf|image/.test(r.data.fileType||'')||/\.(pdf|png|jpe?g)$/i.test(r.data.fileName||'');
+const dSize=n=>!n?'':n>=1048576?(n/1048576).toFixed(1)+'MB':Math.max(1,Math.round(n/1024))+'KB';
+function dB64(blob){return new Promise((ok,no)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]||'');fr.onerror=()=>no(new Error('파일을 읽지 못했습니다.'));fr.readAsDataURL(blob)})}
+function dCheckFile(file){
+  const ext=(file.name.split('.').pop()||'').toLowerCase();
+  if(D_EXT.indexOf(ext)<0)throw new Error('PDF, CAD(DWG·DXF), ZIP, 이미지, Excel·Word·PowerPoint, CSV 파일을 올릴 수 있습니다.');
+  if(!file.size)throw new Error('빈 파일은 올릴 수 없습니다.');
+  if(file.size>D_MAX)throw new Error('파일당 300MB까지 올릴 수 있습니다. 더 큰 도서는 분할하거나 원본 링크로 등록합니다.');
+}
+/** 4MB씩 나눠 드라이브 이어올리기. 끊기면 같은 조각을 두 번까지 다시 보낸다. */
+async function dUpload(site,file,onp){
+  dCheckFile(file);
+  const st=await api('d_up_start',{project:site,name:file.name,size:file.size});
+  let pos=0;onp&&onp(0);
+  for(;;){
+    const end=Math.min(file.size,pos+st.chunk),b64=await dB64(file.slice(pos,end));let r;
+    for(let t=0;;t++){try{r=await api('d_up_chunk',{upload:st.upload,start:pos,data:b64});break}
+      catch(e){if(t>=2||/세션|권한|위치|조각/.test(e.message))throw e;await new Promise(z=>setTimeout(z,1500*(t+1)))}}
+    if(r.done){onp&&onp(1);return r}
+    pos=typeof r.next==='number'&&r.next>0?r.next:end;onp&&onp(pos/file.size);
+  }
+}
+async function dFetchFile(rec,onp){
+  if(DFILES[rec.id])return DFILES[rec.id];
+  const parts=[];let pos=0,total=1;
+  for(;;){const r=await api('d_dl',{record:rec.id,start:pos});total=r.total||1;
+    if(r.data){const bin=atob(r.data),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);parts.push(u);pos+=u.length}
+    onp&&onp(Math.min(1,pos/total));if(r.done||!r.data)break}
+  const blob=new Blob(parts,{type:rec.data.fileType||'application/octet-stream'});
+  return DFILES[rec.id]={url:URL.createObjectURL(blob),name:rec.data.fileName||rec.id,blob:blob};
+}
+/** 원본 열기(PDF·이미지는 새 탭) 또는 내려받기 */
+async function dOpen(rec,save){
+  if(!dHasFile(rec)){if(rec.data.sourceUrl){window.open(rec.data.sourceUrl,'_blank','noopener');return}
+    throw new Error(dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다. 설계파트가 파일을 연결해야 합니다.':'연결된 원본 파일이 없습니다.')}
+  const w=!save&&dViewable(rec)?window.open('','_blank'):null;
+  if(w)w.document.write('<p style="font:16px sans-serif;padding:24px">원본을 불러오는 중입니다.</p>');
+  try{const f=await dFetchFile(rec,p=>setSave('원본 받는 중 '+Math.round(p*100)+'%'));setSave('원본을 불러왔습니다.');
+    if(w)w.location.href=f.url;else{const a=document.createElement('a');a.href=f.url;a.download=f.name;document.body.append(a);a.click();a.remove()}}
+  catch(e){if(w)w.close();setSave(e.message,true);throw e}
+}
+function dFileCell(r){
+  if(dHasFile(r))return el('small','',esc((r.data.fileName||'원본 파일')+' · '+dSize(r.data.size)));
+  if(dLegacy(r))return el('small','warn','원본 파일 이관 필요');
+  if(r.data.sourceUrl)return el('small','','외부 원본 링크');
+  return el('small','warn','파일 미연결');
+}
+const dDrawLabel=id=>{const r=dRec(id);return r?r.data.title+' · '+r.data.revision:''};
+
+/* ---------- 공용 목록 화면 ---------- */
+function dListTab(box,s,c){
+  if(c.banner){const b=el('div','dbox dban');b.append(el('b','',esc(c.banner[0])));if(c.banner[1])b.append(el('div','note',esc(c.banner[1])));box.append(b)}
+  const fb=el('div','dfilter');const st=DS['f_'+c.key]||(DS['f_'+c.key]={q:'',f:'전체'});
+  const q=el('input');q.type='search';q.placeholder=c.ph;q.value=st.q;q.setAttribute('aria-label',c.ph);fb.append(q);
+  let sel=null;if(c.filters){sel=el('select');sel.setAttribute('aria-label','필터');c.filters.forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;fb.append(sel)}
+  fb.append(el('span','grow'));
+  if(c.extra)c.extra.forEach(b=>fb.append(b));
+  if(c.csv)fb.append(dBtn('CSV','',()=>dCsv(s.id+'_'+c.csv[0]+'_'+dToday()+'.csv',c.csv[1],list().map(c.csv[2]))));
+  if(c.add&&dCan(c.kind))fb.append(dBtn(c.add,'primary',()=>dForm(c.kind,null,s.id)));
+  box.append(fb);const tw=el('div');box.append(tw);
+  function list(){const qq=st.q.trim().toLowerCase();
+    return dBy(s.id,c.kind).filter(r=>(!c.match||c.match(r,st.f))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sort||((a,b)=>a.created<b.created?1:-1))}
+  function draw(){tw.innerHTML='';const L=list();
+    if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length)e.append(el('div','note','검색 조건에 맞는 항목이 없습니다.'));else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
+    tw.append(dTable(c.cols,L.map(r=>({rec:r,cells:c.row(r)})),r=>dForm(c.kind,r,s.id)));if(c.foot)tw.append(el('div','note dfoot',esc(c.foot)))}
+  q.oninput=()=>{st.q=q.value;draw()};if(sel)sel.onchange=()=>{st.f=sel.value;draw()};draw();
+}
+
+/* ---------- 도면 · 기준본 ---------- */
+function dDrawings(box,s){
+  const legacy=dBy(s.id,'drawing').filter(dLegacy).length;
+  dListTab(box,s,{key:'drw',kind:'drawing',add:'+ 도면 등록',ph:'도면명·번호·공종·층 검색',
+    banner:['새 Revision은 별도로 등록합니다. 이전 도면은 덮어쓰지 않습니다.','PDF·이미지는 바로 열람, CAD·ZIP은 원본 보관 및 내려받기 · 파일당 300MB · 더 큰 도서는 분할하거나 원본 링크로 등록'+(legacy?' · 이전 앱에서 옮긴 도면 '+legacy+'건은 원본 파일 이관 필요':'')],
+    filters:['전체'].concat(D_DISC,['파일 이관 필요']),
+    match:(r,f)=>f==='전체'||(f==='파일 이관 필요'?dLegacy(r):r.data.discipline===f),
+    text:r=>[r.data.title,r.data.number,r.data.discipline,r.data.stage,r.data.floor,r.data.tower,r.data.fileName],
+    sort:(a,b)=>(a.data.date||'')<(b.data.date||'')?1:-1,
+    csv:['도면목록',['ID','공종','도면번호','도면명','단계','Revision','발행일','날짜 구분','동','층','파일','원본 링크'],r=>{const d=r.data;return [r.id,d.discipline,d.number,d.title,d.stage,d.revision,d.date,d.dateNote,d.tower,d.floor,d.fileName,d.sourceUrl]}],
+    cols:['공종 / 도면번호','도면명 / 파일','층·동','단계 / Revision','발행일'],
+    row:r=>{const d=r.data,base=s.data.baselineDrawing===r.id;const t=el('div','',esc(d.title));if(base)t.append(document.createTextNode(' '),dTag('기준본','ok'));
+      return [[d.discipline,d.number||'번호 미확인'],[t,dFileCell(r)],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.stage+' · '+d.revision],[d.date||'-',d.dateNote==='도면 발행일'?'':d.dateNote]]},
+    empty:['첫 기준도면을 등록합니다','건축도면과 구조도면을 공종·단계·Revision별로 구분합니다.']});
+}
+
+/* ---------- 건축 · 구조 비교 + 층별 검토표 ---------- */
+function dCompare(box,s){
+  const draws=dBy(s.id,'drawing').sort((a,b)=>(a.data.date||'')<(b.data.date||'')?1:-1);
+  const pick=dsc=>(draws.find(r=>r.data.discipline===dsc&&dHasFile(r))||draws.find(r=>r.data.discipline===dsc)||{}).id||'';
+  const C=DS.cmp&&DS.cmp.site===s.id?DS.cmp:(DS.cmp={site:s.id,L:pick('ARCH'),R:pick('STR')});
+  const ban=el('div','dbox dban');ban.append(el('b','','같은 층과 Grid를 기준으로 건축과 구조를 대조합니다.'),
+    el('div','note','동일 층·Grid·축척·기준레벨을 먼저 확인합니다. 두 화면을 각각 이동·확대하며 대조합니다. 자동 CAD 중첩·치수 추출·AI 오류 검출은 하지 않습니다.'));box.append(ban);
+  const fb=el('div','dfilter');
+  const mk=(side,label)=>{const w=el('label','dpick');w.append(el('span','dfl',esc(label)));const se=el('select');const o0=el('option');o0.value='';o0.textContent='비교할 도면을 선택합니다';se.append(o0);
+    draws.forEach(r=>{const o=el('option');o.value=r.id;o.textContent=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
+  fb.append(mk('L','왼쪽 (건축)'),mk('R','오른쪽 (구조 또는 수정본)'));
+  const view=el('div','dcmp');
+  fb.append(dBtn('나란히 열기','primary',()=>show()));
+  const preset=()=>{const a=dRec(C.L),b=dRec(C.R);const P={};[a,b].forEach(r=>{if(!r)return;if(r.data.discipline==='ARCH'&&!P.archId)P.archId=r.id;if(r.data.discipline==='STR'&&!P.strId)P.strId=r.id});P.floor=(a&&a.data.floor)||(b&&b.data.floor)||'';P.tower=(a&&a.data.tower)||(b&&b.data.tower)||'';return P};
+  if(dStaff())fb.append(dBtn('이 비교를 검토표에 기록','',()=>dForm('coverage',null,s.id,preset())));
+  if(dCan('issue'))fb.append(dBtn('불일치 기록','',()=>dForm('issue',null,s.id,preset())));
+  box.append(fb,view);
+  async function pane(id){const p=el('div','dpane');const r=dRec(id);
+    if(!r){p.append(el('div','dempty','비교할 도면을 선택합니다.'));return p}
+    const h=el('div','dpanehead');h.append(el('b','',esc(r.data.title)),el('span','note',esc(r.data.discipline+' · '+r.data.stage+' · '+r.data.revision+' · '+(r.data.floor||'층 미지정'))),el('span','grow'),dBtn('원본 열기','icon',()=>dOpen(r).catch(()=>{})));p.append(h);
+    const body=el('div','dempty');p.append(body);
+    if(!dHasFile(r)){body.textContent=r.data.sourceUrl?'외부 링크는 원본 열기로 검토합니다.':dLegacy(r)?'원본 파일 이관 필요':'연결된 파일이 없습니다.';return p}
+    if(!dViewable(r)){body.textContent='CAD·ZIP 등은 화면에서 볼 수 없습니다. 원본 열기로 내려받아 확인합니다.';return p}
+    body.textContent='원본을 불러오는 중';
+    try{const f=await dFetchFile(r,x=>{body.textContent='원본을 불러오는 중 '+Math.round(x*100)+'%'});
+      const fr=el(/pdf/.test(r.data.fileType||'')||/\.pdf$/i.test(r.data.fileName||'')?'iframe':'img','dframe');fr.src=f.url;fr.title=r.data.title;if(fr.tagName==='IMG')fr.alt=r.data.title;body.replaceWith(fr)}
+    catch(e){body.textContent=e.message}
+    return p}
+  async function show(){view.innerHTML='';const a=el('div','dpane'),b=el('div','dpane');view.append(a,b);a.replaceWith(await pane(C.L));view.children[1].replaceWith(await pane(C.R))}
+  view.append(el('div','note dfoot','두 도면을 고른 뒤 "나란히 열기"를 누릅니다. 두 파일을 선택한 사실만으로 검토 완료 처리하지 않습니다.'));
+  // 층별 검토표
+  const cov=dBy(s.id,'coverage'),done=cov.filter(r=>r.data.status==='검토 완료').length;
+  const hd=el('div','dsec dsecgap');hd.append(el('h3','','층별 검토표'),el('span','note',esc('완료 '+done+' / 등록 '+cov.length+' · 전체 대상 등록 전 전체 검토율로 간주하지 않습니다.')));box.append(hd);
+  dListTab(box,s,{key:'cov',kind:'coverage',add:'+ 검토단위 등록',ph:'동·층·검토 범위 검색',filters:['전체','미검토','진행 중','검토 완료','자료 부족'],
+    match:(r,f)=>f==='전체'||r.data.status===f,text:r=>[r.data.tower,r.data.floor,r.data.scope,r.data.evidence,r.data.reviewer],
+    sort:(a,b)=>((a.data.tower||'')+(a.data.floor||''))<((b.data.tower||'')+(b.data.floor||''))?-1:1,
+    cols:['동·층 / 검토 범위','건축도면','구조도면','상태','근거 / 확인자'],
+    row:r=>{const d=r.data;return [[[d.tower,d.floor].filter(Boolean).join(' '),d.scope],[dDrawLabel(d.archId)||'미연결'],[dDrawLabel(d.strId)||'미연결'],[dTag(d.status,dStCls(d.status))],[d.evidence||'미검증',[d.reviewer,d.reviewedDate].filter(Boolean).join(' · ')]]},
+    empty:['전체 검토 범위부터 등록합니다','층별·부재별 검토단위를 만들고 대응 건축·구조 도면을 연결합니다. 검토 근거가 있는 항목만 완료로 표시합니다.']});
+}
+
+/* ---------- 오류 · 검토의견 ---------- */
+function dIssues(box,s){
+  const k=DS.ik||'issue';
+  const tw0=el('div','dikwrap'),tg=el('div','tabs');tw0.append(tg);[['issue','오류대장'],['comment','검토의견']].forEach(([v,l])=>{const n=dBy(s.id,v).length;const b=dBtn(l+' ('+n+')','',()=>{DS.ik=v;renderDesign()});b.setAttribute('aria-pressed',String(k===v));tg.append(b)});box.append(tw0);
+  const ext=dP().external;
+  dListTab(box,s,{key:k,kind:k,add:k==='issue'?'+ 오류 등록':'+ 의견 등록',ph:'동, 층, Grid, 검토의견 검색',
+    banner:['종결에는 수정도면, 확인 Revision, 반영 근거, 확인자와 확인일이 모두 필요합니다. 재발한 항목은 같은 ID로 이어갑니다.',
+      ext?'외부 사용자는 회신'+(dP().role==='외부 설계사'?'과 조치 상태(설계사 확인 · 수정 예정 · 부분반영)':'')+'만 작성할 수 있습니다. 줄을 눌러 회신을 남기세요.':'설계사 회신만으로 종결하지 않습니다. 수정도면에서 실제 반영을 확인한 뒤 종결합니다.'],
+    filters:['전체','미해결'].concat(D_ISSUE_ST,['A급','B급','C급']),
+    match:(r,f)=>f==='전체'||(f==='미해결'?r.data.status!=='종결':/급$/.test(f)?r.data.priority===f[0]:r.data.status===f),
+    text:r=>{const d=r.data;return [d.title,d.tower,d.floor,d.grid,d.commentKo,d.commentEn,d.response,d.archValue,d.strValue]},
+    sort:(a,b)=>((a.data.status==='종결')-(b.data.status==='종결'))||((a.data.priority||'Z')<(b.data.priority||'Z')?-1:(a.data.priority||'Z')>(b.data.priority||'Z')?1:0)||(a.id<b.id?-1:1),
+    csv:[k==='issue'?'오류대장':'검토의견',['ID','제목','동','층','Grid','중요도','확인 상태','조치 상태','건축도면','구조도면','건축 내용','구조 내용','검토의견(한)','검토의견(영)','영향·확인 요청','설계사 회신','회신자','회신일','수정 확인 도면','확인 Revision','검증 근거','확인자','확인일'],
+      r=>{const d=r.data;return [r.id,d.title,d.tower,d.floor,d.grid,d.priority,d.certainty,d.status,dDrawLabel(d.archId),dDrawLabel(d.strId),d.archValue,d.strValue,d.commentKo,d.commentEn,d.impact,d.response,d.responseBy,d.responseDate,dDrawLabel(d.evidenceDrawing),d.verifiedRevision,d.evidence,d.verifiedBy,d.verifiedDate]}],
+    cols:['ID / 제목','위치','중요도 · 확인 상태','조치 상태','관련 도면','회신'],
+    row:r=>{const d=r.data;return [[el('small','mono',esc(r.id)),d.title],[[d.tower,d.floor].filter(Boolean).join(' ')||'위치 미지정',d.grid?'Grid '+d.grid:''],[dTag(D_PRI[d.priority]||d.priority||'-',d.priority==='A'?'warn':''),d.certainty],
+      [dTag(d.status,dStCls(d.status)),d.verifiedRevision?'확인 '+d.verifiedRevision:''],[d.archId?dDrawLabel(d.archId):'ARCH 미연결',d.strId?dDrawLabel(d.strId):'STR 미연결'],
+      [d.response?(d.response.length>60?d.response.slice(0,60)+'…':d.response):'미회신',d.responseBy?d.responseBy+(d.responseDate?' · '+d.responseDate:''):'']]},
+    empty:[k==='issue'?'아직 등록된 오류가 없습니다':'아직 등록된 검토의견이 없습니다','실제 도면에서 확인한 사항을 등록합니다. 등록 0건은 오류 없음이나 검토 완료를 의미하지 않습니다.']});
+}
+
+/* ---------- 변경 이력 · 설계개요 ---------- */
+function dChanges(box,s){
+  dListTab(box,s,{key:'chg',kind:'change',add:'+ 변경 등록',ph:'변경 항목·값·위치 검색',
+    banner:['이전 값과 변경 값, 그리고 영향을 받는 도면을 기록합니다.','MP → BD → TD → 인허가 승인본 → 착공용 → 변경설계. 근거 도면과 영향 범위를 함께 남깁니다.'],
+    text:r=>{const d=r.data;return [d.title,d.before,d.after,d.tower,d.floor,d.fromRevision,d.toRevision,d.evidence,d.impact]},
+    csv:['변경이력',['ID','변경 항목','이전 값','변경 값','이전 Revision','변경 Revision','동','층·Grid','근거','영향'],r=>{const d=r.data;return [r.id,d.title,d.before,d.after,d.fromRevision,d.toRevision,d.tower,d.floor,d.evidence,d.impact]}],
+    cols:['항목 / 위치','이전 값','변경 값','비교 Revision','근거 / 영향'],
+    row:r=>{const d=r.data;return [[d.title,[d.tower,d.floor].filter(Boolean).join(' ')],[d.before],[el('b','',esc(d.after||''))],[(d.fromRevision||'')+' → '+(d.toRevision||'')],[d.evidence,d.impact]]},
+    empty:['변경사항을 누적 기록합니다','이전 값과 변경 값, 근거 도면과 영향 범위를 함께 남깁니다.']});
+}
+function dOverviewItems(box,s){
+  dListTab(box,s,{key:'ovr',kind:'overview',add:'+ 개요 항목 등록',ph:'항목·값·근거 검색',
+    banner:['도면에서 확인한 수치만 등록합니다.','권장 항목: 대지면적 · GFA · 동별 면적 · 층수 · 세대수·타입별 세대수 · 주차(차량/EV/오토바이/자전거) · 층고 · 천장고 · 슬래브 두께'],
+    text:r=>{const d=r.data;return [d.metric,d.value,d.unit,d.tower,d.floor,d.source,d.revision,d.notes]},
+    sort:(a,b)=>(a.data.metric||'')<(b.data.metric||'')?-1:1,
+    csv:['설계개요',['ID','항목','값','단위','동','층·타입','근거','Revision','메모'],r=>{const d=r.data;return [r.id,d.metric,d.value,d.unit,d.tower,d.floor,d.source,d.revision,d.notes]}],
+    cols:['항목','도면 확인 값','동 · 층 / 타입','근거','Revision'],
+    row:r=>{const d=r.data;return [[d.metric],[el('b','mono',esc((d.value||'')+(d.unit?' '+d.unit:'')))],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.source,d.notes],[d.revision||'-']]},
+    empty:['설계개요를 도면 근거와 함께 정리합니다','현재 기준도면에서 확인한 값과 출처를 등록합니다. 참고 수치는 자동 입력하지 않습니다.']});
+}
+
 /* ---------- 입력 양식 ---------- */
 function dSpec(kind){
   const opt=a=>a.map(v=>Array.isArray(v)?{v:v[0],l:v[1]}:{v:v,l:v});
+  if(kind==='drawing')return [
+    {k:'title',l:'도면 / 도서명',req:1,wide:1},{k:'discipline',l:'공종',opts:opt(D_DISC),req:1},{k:'stage',l:'설계단계',opts:opt(D_DRAW_STAGE),req:1},
+    {k:'number',l:'도면번호',help:'종합도서는 목록·도면번호를 추후 별도 등록합니다.'},{k:'revision',l:'Revision',req:1,help:'확인되지 않으면 "미확인"으로 기록합니다.'},
+    {k:'date',l:'도면 발행일 / 접수일',t:'date',req:1},{k:'dateNote',l:'날짜 구분',opts:opt(['도면 발행일','접수일 (발행일 미확인)']),req:1},{k:'tower',l:'동 / 구역'},{k:'floor',l:'층 / 층 범위'},
+    {k:'file',l:'원본 파일',t:'file',wide:1,help:'파일당 300MB · PDF·이미지는 바로 열람 · CAD·ZIP은 보관 및 내려받기. 외부 링크만 등록해도 됩니다.'},
+    {k:'sourceUrl',l:'원본 자료 링크 (NAS·드라이브 등)',t:'url',wide:1},{k:'notes',l:'도면목록 / 판독 한계 / 관리 메모',area:1,wide:1}];
+  if(kind==='issue'||kind==='comment')return [
+    {k:'title',l:'검토 제목',req:1,wide:1},{k:'priority',l:'중요도',opts:opt(Object.keys(D_PRI).map(x=>[x,D_PRI[x]])),req:1},{k:'certainty',l:'확인 상태',opts:opt(D_CERT),req:1},
+    {k:'tower',l:'동 / 구역'},{k:'floor',l:'층'},{k:'grid',l:'Grid / 상세 위치',wide:1},{k:'archId',l:'건축도면 및 Revision',t:'drawA'},{k:'strId',l:'구조도면 및 Revision',t:'drawS'},
+    {k:'archValue',l:'건축도면 내용 / 수치',area:1},{k:'strValue',l:'구조도면 내용 / 수치',area:1},{k:'commentKo',l:'DECV 검토의견 (한국어)',area:1,wide:1},{k:'commentEn',l:'DECV 검토의견 (English)',area:1,wide:1},
+    {k:'impact',l:'영향 범위 / 설계사 확인 요청',area:1,wide:1},{k:'response',l:'설계사 회신',area:1,wide:1},{k:'status',l:'조치 상태',opts:opt(D_ISSUE_ST),req:1},{k:'assignee',l:'담당자 / 회신기한'},
+    {sec:'수정 반영 확인 · 종결 시 아래 항목 필수'},{k:'evidenceDrawing',l:'실제 확인한 수정도면',t:'drawing1'},{k:'verifiedRevision',l:'최종 확인 Revision'},
+    {k:'evidence',l:'검증 근거 · 페이지·위치·비교 결과',area:1,wide:1},{k:'verifiedBy',l:'확인자'},{k:'verifiedDate',l:'확인일',t:'date'}];
+  if(kind==='coverage')return [
+    {k:'tower',l:'동 / 구역'},{k:'floor',l:'층',req:1},{k:'scope',l:'검토 범위',opts:opt(D_SCOPES),req:1},{k:'status',l:'검토 상태',opts:opt(['미검토','진행 중','검토 완료','자료 부족']),req:1},
+    {k:'archId',l:'건축도면',t:'drawA'},{k:'strId',l:'구조도면',t:'drawS'},{k:'evidence',l:'검토 근거 / 결과 / 미검토·자료 부족 사유',area:1,wide:1},{k:'reviewer',l:'검토자'},{k:'reviewedDate',l:'검토일',t:'date'}];
+  if(kind==='change')return [
+    {k:'title',l:'변경 항목',req:1,wide:1},{k:'before',l:'이전 값 / 내용',area:1,req:1},{k:'after',l:'변경 값 / 내용',area:1,req:1},{k:'fromRevision',l:'이전 단계·Revision',req:1},{k:'toRevision',l:'변경 단계·Revision',req:1},
+    {k:'tower',l:'동'},{k:'floor',l:'층 / Grid'},{k:'evidence',l:'근거 도면번호·페이지·위치',area:1,req:1,wide:1},{k:'impact',l:'영향 범위·연관 도면',area:1,wide:1}];
+  if(kind==='overview')return [
+    {k:'metric',l:'개요 항목명',req:1},{k:'value',l:'도면 확인 값',req:1},{k:'unit',l:'단위'},{k:'revision',l:'설계단계·Revision'},{k:'tower',l:'동 / 구역'},{k:'floor',l:'층 / 타입'},
+    {k:'source',l:'근거 도면번호·페이지·위치',req:1,wide:1},{k:'notes',l:'확인 메모',area:1,wide:1}];
   if(kind==='project')return [
     {k:'name',l:'현장명',req:1},{k:'subtitle',l:'사업내용'},{k:'category',l:'현장 유형',opts:opt(['복합개발','공동주택','신도시','인프라','기타'])},{k:'location',l:'위치',wide:1},
     {k:'method',l:'사업방식'},{k:'client',l:'발주처'},{k:'scale',l:'사업규모',wide:1},{k:'units',l:'세대수'},{k:'area',l:'대지면적'},{k:'gfa',l:'연면적'},{k:'designer',l:'설계사'},{k:'period',l:'사업 일정'},
@@ -317,49 +531,96 @@ function dSpec(kind){
   sp.push({k:'checkedBy',l:'확인자'},{k:'checkedDate',l:'확인일',t:'date'},{k:'source',l:'자료 출처',wide:1},{k:'notes',l:'메모 · 확인 필요사항',area:1,wide:1});
   return sp;
 }
-const D_KIND_NAME={project:'현장 개요',stage:'설계단계',permit:'인허가',submission:'제출도서'};
-function dForm(kind,rec,site){
+const D_KIND_NAME={project:'현장 개요',stage:'설계단계',permit:'인허가',submission:'제출도서',drawing:'도면',issue:'오류',comment:'검토의견',coverage:'검토단위',change:'변경 이력',overview:'설계개요'};
+const dRecName=(kind,d)=>d.title||d.name||d.metric||(kind==='stage'?dStageName(d.stage):kind==='coverage'?[d.tower,d.floor,d.scope].filter(Boolean).join(' '):'');
+function dForm(kind,rec,site,preset){
   let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';dlg.setAttribute('aria-labelledby','dform-t');document.body.append(dlg)}
-  dlg.innerHTML='';const can=dCan(kind),data=Object.assign({},rec?rec.data:{});
+  dlg.innerHTML='';const can=dCan(kind,rec),P=dP(),data=Object.assign({},rec?rec.data:{},rec?{}:preset||{});
   if(!rec&&kind==='permit'){data.status='계획';data.applicability='적용 여부 확인';data.category=D_PERMIT_CAT[0];data.drawingIds=[]}
   if(!rec&&kind==='submission'){data.status='제출 예정';data.stage='TD';data.discipline='ARCH';data.drawingIds=[]}
-  const h=el('div','dsec');h.append(el('h2','',esc((rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+(data.title||dStageName(data.stage)):''))));h.firstChild.id='dform-t';
+  if(!rec&&(kind==='issue'||kind==='comment')){data.status=data.status||'미조치';data.priority=data.priority||'B';data.certainty=data.certainty||'설계사 확인 필요'}
+  if(!rec&&kind==='coverage')data.status=data.status||'미검토';
+  if(!rec&&kind==='drawing'){const pj=dRec(site);data.stage=data.stage||(pj&&D_DRAW_STAGE.indexOf(pj.data.baselineStage)>=0?pj.data.baselineStage:'TD');data.dateNote=data.dateNote||'도면 발행일'}
+  const h=el('div','dsec');h.append(el('h2','',esc((rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):''))));h.firstChild.id='dform-t';
   h.append(el('span','grow'));if(rec)h.append(el('span','mono note',esc(rec.id)));h.append(dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
-  if(!can)dlg.append(el('div','dbox note','보기 전용입니다. 이 항목은 '+(kind==='submission'?'설계파트와 외부 설계사':'설계파트')+'만 수정할 수 있습니다.'));
+  const ro=kind==='drawing'&&rec;
+  if(ro)dlg.append(el('div','dbox note','등록된 도면은 덮어쓰지 않습니다. 내용이 바뀌면 "새 Revision 등록"으로 별도 등록합니다.'));
+  else if(!can)dlg.append(el('div','dbox note','보기 전용입니다.'));
+  else if(rec&&(kind==='issue'||kind==='comment')&&P.external)dlg.append(el('div','dbox note','설계사 회신'+(P.role==='외부 설계사'?'과 조치 상태':'')+'만 작성할 수 있습니다.'));
   if(kind==='stage'&&dStageDiff(data))dlg.append(el('div','why','출도 목표('+dPeriodLabel(data.issueTargetPeriod)+')와 최종 목표('+data.finalTargetDate+')가 다릅니다. 두 값의 의미와 대상 Revision·공구를 확인하고, 어느 한 값을 임의로 최종값으로 채택하지 않습니다.'));
-  const f=el('form','dfm');f.noValidate=true;const inputs={};
+  const f=el('form','dfm');f.noValidate=true;f.onsubmit=e=>e.preventDefault();const inputs={};let fileIn=null;
   const draws=dBy(site,'drawing'),permits=dBy(site,'permit').filter(r=>!rec||r.id!==rec.id);
+  const drawSel=(v,filt)=>{const se=el('select');const o=el('option');o.value='';o.textContent=draws.length?'선택 안 함':'등록된 도면 없음';se.append(o);
+    draws.filter(r=>!filt||r.data.discipline===filt).forEach(r=>{const op=el('option');op.value=r.id;op.textContent=r.data.title+' · '+r.data.revision;se.append(op)});
+    if(v&&!draws.some(r=>r.id===v)){const op=el('option');op.value=v;op.textContent=v+' (확인 필요)';se.append(op)}se.value=v||'';return se};
   dSpec(kind).forEach(sp=>{
     if(sp.sec){f.append(el('div','dfsec',esc(sp.sec)));return}
-    const w=el('label','dff'+(sp.wide?' wide':''));const lab=el('span','dfl',esc(sp.l)+(sp.req?' <i>*</i>':''));w.append(lab);
+    if(sp.t==='file'&&ro)return;
+    const off=!can||(sp.ro&&!!rec)||dLocked(kind,rec,sp.k);
+    const w=el('label','dff'+(sp.wide?' wide':''));w.append(el('span','dfl',esc(sp.l)+(sp.req&&!off?' <i>*</i>':'')));
     let inp;const v=data[sp.k];
-    if(sp.opts){inp=el('select');if(!sp.req){const o=el('option');o.value='';o.textContent='선택 안 함';inp.append(o)}
-      sp.opts.forEach(o=>{const op=el('option');op.value=o.v;op.textContent=o.l;inp.append(op)});
-      if(v&&!sp.opts.some(o=>o.v===v)){const op=el('option');op.value=v;op.textContent=v+' (기존 값)';inp.append(op)}inp.value=v||(sp.req?sp.opts[0].v:'')}
+    if(sp.opts){let opts=sp.opts;
+      if(sp.k==='status'&&(kind==='issue'||kind==='comment')&&P.role==='외부 설계사'&&rec)opts=opts.filter(o=>o.v===v||D_DESIGNER_ST.indexOf(o.v)>=0);
+      inp=el('select');if(!sp.req){const o=el('option');o.value='';o.textContent='선택 안 함';inp.append(o)}
+      opts.forEach(o=>{const op=el('option');op.value=o.v;op.textContent=o.l;inp.append(op)});
+      if(v&&!opts.some(o=>o.v===v)){const op=el('option');op.value=v;op.textContent=v+' (기존 값)';inp.append(op)}inp.value=v||(sp.req?opts[0].v:'')}
     else if(sp.t==='permit'){inp=el('select');const o=el('option');o.value='';o.textContent='선택 안 함';inp.append(o);permits.forEach(r=>{const op=el('option');op.value=r.id;op.textContent=r.data.title;inp.append(op)});inp.value=v||''}
-    else if(sp.t==='drawing1'){inp=el('select');const o=el('option');o.value='';o.textContent=draws.length?'선택 안 함':'등록된 도면 없음';inp.append(o);draws.forEach(r=>{const op=el('option');op.value=r.id;op.textContent=r.data.title+' · '+r.data.revision;inp.append(op)});inp.value=v||''}
+    else if(sp.t==='drawing1')inp=drawSel(v);
+    else if(sp.t==='drawA')inp=drawSel(v,'ARCH');
+    else if(sp.t==='drawS')inp=drawSel(v,'STR');
+    else if(sp.t==='file'){inp=el('input');inp.type='file';inp.accept=D_EXT.map(x=>'.'+x).join(',');fileIn=inp}
     else if(sp.t==='drawings'){inp=el('div','dchk');const sel=new Set(v||[]);
-      if(!draws.length)inp.append(el('small','note','먼저 도면을 등록해야 연결할 수 있습니다 (3단계).'));
-      draws.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=sel.has(r.id);c.disabled=!can;l.append(c,document.createTextNode(' '+r.data.title+' · '+r.data.discipline+' · '+r.data.revision));inp.append(l)});
+      if(!draws.length)inp.append(el('small','note','먼저 "도면·기준본"에서 도면을 등록해야 연결할 수 있습니다.'));
+      draws.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=sel.has(r.id);c.disabled=off;l.append(c,document.createTextNode(' '+r.data.title+' · '+r.data.discipline+' · '+r.data.revision));inp.append(l)});
       inputs[sp.k]={get:()=>[...inp.querySelectorAll('input:checked')].map(c=>c.value)};w.append(inp);f.append(w);return}
     else if(sp.area){inp=el('textarea');inp.rows=3;inp.value=v||''}
     else{inp=el('input');inp.type=sp.t||'text';inp.value=v||'';if(sp.pat)inp.pattern=sp.pat}
-    inp.name=sp.k;inp.disabled=!can||(sp.ro&&!!rec);if(sp.req)inp.required=true;
-    w.append(inp);if(sp.help)w.append(el('small','note',esc(sp.help)));
-    inputs[sp.k]={get:()=>inp.value.trim()};f.append(w);
+    inp.name=sp.k;inp.disabled=off;if(sp.req)inp.required=true;
+    w.append(inp);if(sp.help&&!off)w.append(el('small','note',esc(sp.help)));
+    if(sp.t!=='file')inputs[sp.k]={get:()=>inp.value.trim(),req:sp.req&&!off,l:sp.l};f.append(w);
   });
   dlg.append(f);
+  // 등록된 도면: 파일 정보와 바로가기
+  if(ro){const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
+    if(rec.data.legacyFileKey)fi.append(el('small','note','이전 파일키: '+esc(rec.data.legacyFileKey)));dlg.append(fi)}
   const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
   const foot=el('div','rowx');
   if(rec)foot.append(dBtn('변경 이력','',async()=>{err.textContent='';hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}}));
+  if(ro){
+    if(dHasFile(rec)||rec.data.sourceUrl){foot.append(dBtn(dViewable(rec)||!dHasFile(rec)?'원본 열기':'원본 내려받기','',()=>dOpen(rec).catch(e=>{err.textContent=e.message})));
+      if(dHasFile(rec)&&dViewable(rec))foot.append(dBtn('내려받기','',()=>dOpen(rec,true).catch(e=>{err.textContent=e.message})))}
+    const pj=dRec(site);
+    if(dStaff()&&pj&&pj.data.baselineDrawing!==rec.id)foot.append(dBtn('기준본으로 지정','',async()=>{err.textContent='';
+      try{const nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});const r=await api('d_save',{record:{id:site,project:site,kind:'project',data:nd}});
+        DS.recs[DS.recs.indexOf(pj)]=r.record;dlg.close();setSave('"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.');renderDesign()}catch(e){err.textContent=e.message}}));
+    if(dCan('drawing'))foot.append(dBtn('새 Revision 등록','',()=>{const d=rec.data;dForm('drawing',null,site,{title:d.title,discipline:d.discipline,stage:d.stage,number:d.number,tower:d.tower,floor:d.floor})}));
+    if(dStaff()&&!dHasFile(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');
+      const go=dBtn('원본 파일 연결','primary',async()=>{const file=fin.files&&fin.files[0];if(!file){err.textContent='연결할 파일을 고르세요.';return}
+        go.disabled=true;err.textContent='';
+        try{const up=await dUpload(site,file,p=>{err.textContent='올리는 중 '+Math.round(p*100)+'%'});
+          const nd=Object.assign({},rec.data,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});
+          const r=await api('d_save',{record:{id:rec.id,project:site,kind:'drawing',data:nd}});DS.recs[DS.recs.findIndex(x=>x.id===rec.id)]=r.record;
+          dlg.close();setSave('"'+rec.data.title+'"에 원본 파일을 연결했습니다.');renderDesign()}
+        catch(e){err.textContent=e.message;go.disabled=false}});
+      const box2=el('div','rowx dattach');box2.append(fin,go);dlg.insertBefore(box2,err)}
+  }
   foot.append(el('span','grow'));
-  if(can){const sv=dBtn(rec?'저장':'등록','primary',async()=>{
+  let upDone=null;
+  if(can&&!ro){const sv=dBtn(rec?'저장':'등록','primary',async()=>{
     err.textContent='';const nd=Object.assign({},data);Object.keys(inputs).forEach(k=>{nd[k]=inputs[k].get()});
     if(kind==='stage')nd.stage=data.stage||nd.stage;
+    const miss=Object.keys(inputs).find(k=>inputs[k].req&&!nd[k]);if(miss){err.textContent=inputs[miss].l+': 필수 항목을 입력해야 합니다.';return}
+    const file=fileIn&&fileIn.files&&fileIn.files[0];
+    if(kind==='drawing'&&!file&&!nd.sourceUrl){err.textContent='원본 파일 또는 원본 자료 링크가 필요합니다.';return}
+    if(kind==='drawing'&&nd.number&&dBy(site,'drawing').some(r=>r.data.number===nd.number&&r.data.revision===nd.revision&&r.data.discipline===nd.discipline&&r.data.stage===nd.stage)){err.textContent='같은 도면번호·Revision·공종·단계가 이미 등록돼 있습니다.';return}
     sv.disabled=true;sv.textContent='저장 중';
-    try{const r=await api('d_save',{record:{id:rec?rec.id:(kind==='project'?site:''),project:site,kind:kind,data:nd}});
+    try{
+      if(file){dCheckFile(file);
+        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,p=>{sv.textContent='올리는 중 '+Math.round(p*100)+'%'});upDone={f:file,up:up};
+        Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});sv.textContent='저장 중'}
+      const r=await api('d_save',{record:{id:rec?rec.id:(kind==='project'?site:''),project:site,kind:kind,data:nd}});
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);
-      dlg.close();setSave(D_KIND_NAME[kind]+' "'+(nd.title||nd.name||dStageName(nd.stage))+'"을(를) 저장했습니다.');renderDesign()}
+      dlg.close();setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'"을(를) 저장했습니다.');renderDesign()}
     catch(e){err.textContent=e.message;sv.disabled=false;sv.textContent=rec?'저장':'등록'}});foot.append(sv)}
   dlg.append(foot);const hist=el('div','dhist');dlg.append(hist);
   if(!dlg.open)dlg.showModal();

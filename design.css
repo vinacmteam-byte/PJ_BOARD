@@ -112,6 +112,18 @@ dialog#dform h2{margin:0;font-size:20px}
 .dhist{margin-top:10px}
 .dhist h3{font-size:15px;margin:0 0 6px}
 .dhrow{display:grid;grid-template-columns:52px 170px 140px 1fr;gap:8px;padding:5px 0;border-top:1px solid var(--rule);font-size:13.5px}
+.dsecgap{margin-top:22px}
+.dikwrap{margin:0 0 12px}
+.dpick{display:flex;flex-direction:column;gap:4px;flex:1 1 320px;min-width:0}
+.dpick select{width:100%;padding:6px 8px}
+.dcmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:8px}
+@media (max-width:900px){.dcmp{grid-template-columns:1fr}}
+.dcmp>.note{grid-column:1/-1}
+.dpane{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:8px;background:var(--surface);overflow:hidden;min-width:0}
+.dpanehead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 12px;border-bottom:1px solid var(--rule)}
+.dempty{display:flex;align-items:center;justify-content:center;min-height:200px;padding:20px;color:var(--muted);text-align:center;background:var(--bg)}
+.dframe{width:100%;height:72vh;border:0;display:block;background:var(--bg);object-fit:contain}
+.dattach{margin:8px 0;align-items:center;gap:8px}
 @media print{
   .top,.dnav,.dsub,.dfilter button,.dlink{display:none!important}
   #design{overflow:visible;padding:0}
