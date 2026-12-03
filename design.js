@@ -809,7 +809,7 @@ function dPdfCut(box,s,opt,updReq){
       const base=(st.prefix||(s.id+'_검토용_'+dToday())).replace(/[\\/:*?"<>|]/g,'_');
       st.outs=outs.map((o,i)=>{const name=base+(outs.length>1?'_'+(i+1)+'of'+outs.length:'')+'.pdf';
         const map=o.segs.map(g=>g.from+'~'+g.to+'쪽 = '+g.name+' 원본 '+dRangeText(g.src)+'쪽').join(' / ');
-        return {name:name,url:URL.createObjectURL(o.blob),size:o.size,count:o.count,map:map,blob:o.blob}});
+        return {name:name,url:URL.createObjectURL(o.blob),size:o.size,count:o.count,map:map,blob:o.blob,segs:o.segs}});
       opt.attach=st.outs.map(o=>o.name+' ('+o.count+'쪽): '+o.map);updReq();showOuts();
       msg.textContent='완료. 파일을 받아 요청서와 함께 Claude 대화창에 첨부하세요.';setSave('검토용 PDF '+st.outs.length+'개를 만들었습니다.')}
     catch(e){msg.textContent='만들지 못했습니다: '+e.message+(/memory|allocation|Array buffer/i.test(e.message)?' (PC 메모리 부족: 파일을 하나씩 나눠 만드세요)':'')}
@@ -818,14 +818,36 @@ function dPdfCut(box,s,opt,updReq){
 }
 
 /* ---------- AI 검토 실행: 잘라 낸 PDF를 현장 폴더(AI검토)에 올리고 서버가 Claude API 배치로 보냄 ---------- */
+const D_AI_PART=40*1048576;   // 서버가 Claude로 한 번에 넘길 수 있는 크기(약 50MB)보다 작게
+const dSegMap=segs=>segs.map(g=>g.from+'~'+g.to+'쪽 = '+g.name+' 원본 '+dRangeText(g.src)+'쪽').join(' / ');
+/** 40MB 넘는 파일은 쪽을 반씩 나눠 40MB 이하 조각으로 (원본 쪽 대응 유지) */
+async function dSplitOut(o,onMsg){
+  if(o.size<=D_AI_PART)return [o];
+  const L=await dPdfLib(),src=await L.PDFDocument.load(await o.blob.arrayBuffer(),{ignoreEncryption:true,updateMetadata:false}),out=[];
+  const segsOf=(a,b)=>{const r=[];let k=1;(o.segs||[]).forEach(g=>{const x=Math.max(a,g.from),y=Math.min(b,g.to);if(x>y)return;r.push({name:g.name,src:g.src.slice(x-g.from,y-g.from+1),from:k,to:k+y-x});k+=y-x+1});return r};
+  const make=async(a,b)=>{onMsg&&onMsg(o.name+' '+a+'~'+b+'쪽 나누는 중');const d=await L.PDFDocument.create();(await d.copyPages(src,Array.from({length:b-a+1},(_,i)=>a-1+i))).forEach(p=>d.addPage(p));
+    const blob=new Blob([await d.save({useObjectStreams:true})],{type:'application/pdf'});
+    if(blob.size>D_AI_PART){if(a===b)throw new Error(o.name+'의 '+a+'쪽 한 장이 40MB를 넘어 보낼 수 없습니다. 그 쪽을 빼고 다시 만드세요.');const m=Math.floor((a+b)/2);await make(a,m);await make(m+1,b);return}
+    out.push({blob:blob,size:blob.size,count:b-a+1,segs:segsOf(a,b)})};
+  await make(1,o.count);
+  return out.map((x,i)=>Object.assign(x,{name:o.name.replace(/\.pdf$/i,'')+'-'+String.fromCharCode(97+i)+'.pdf',map:dSegMap(x.segs)}));
+}
 async function dAiRun(s,st,model,btn){
-  const big=st.outs.find(o=>o.size>45*1048576);if(big){window.alert(big.name+'이(가) 45MB를 넘습니다. "파일당 최대 쪽 수"를 줄여 다시 만드세요.');return}
-  const req=document.querySelector('textarea.dreq');const prompt=req?req.value:'';
-  if(!window.confirm('Claude API로 검토를 보냅니다.\n파일 '+st.outs.length+'개 · '+st.outs.reduce((a,o)=>a+o.count,0)+'쪽 · 모델 '+(model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5')+'\n\n결과는 보통 몇 분 안에 나오고, 아래 "AI 검토 작업"에서 불러옵니다.'))return;
+  const req=document.querySelector('textarea.dreq');let prompt=req?req.value:'';
+  btn.disabled=true;let parts=[];
+  try{for(const o of st.outs)parts=parts.concat(await dSplitOut(o,m=>{btn.textContent=m}))}
+  catch(e){window.alert(e.message);btn.disabled=false;btn.textContent='AI 검토 실행 (Claude API)';return}
+  if(parts.length>20){window.alert('나눈 조각이 '+parts.length+'개라 너무 많습니다 (최대 20개). 쪽 범위를 줄이세요.');btn.disabled=false;btn.textContent='AI 검토 실행 (Claude API)';return}
+  if(parts.length>st.outs.length){   // 요청서의 [첨부 파일] 목록을 실제로 보내는 조각 기준으로 바꿈
+    const blk='[첨부 파일]\n'+parts.map(o=>'- '+o.name+' ('+o.count+'쪽): '+o.map).join('\n')+'\n근거를 적을 때는 첨부 파일의 쪽이 아니라 위에 적힌 원본 파일명과 원본 쪽 번호로 적어라.';
+    prompt=/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./.test(prompt)?prompt.replace(/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./,blk):prompt+'\n\n'+blk}
+  btn.disabled=false;btn.textContent='AI 검토 실행 (Claude API)';
+  const sizeNote=parts.length>st.outs.length?'\n(40MB를 넘는 파일은 '+parts.length+'개 조각으로 나눠 보냅니다)':'';
+  if(!window.confirm('Claude API로 검토를 보냅니다.\n파일 '+parts.length+'개 · '+parts.reduce((a,o)=>a+o.count,0)+'쪽 · 모델 '+(model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5')+sizeNote+'\n\n결과는 보통 몇 분 안에 나오고, 아래 "AI 검토 작업"에서 불러옵니다.'))return;
   btn.disabled=true;
   try{const files=[];
-    for(let i=0;i<st.outs.length;i++){const o=st.outs[i];
-      const up=await dUpload(s.id,new File([o.blob||await (await fetch(o.url)).blob()],o.name,{type:'application/pdf'}),p=>{btn.textContent='올리는 중 '+(i+1)+'/'+st.outs.length+' · '+Math.round(p*100)+'%'},'AI');
+    for(let i=0;i<parts.length;i++){const o=parts[i];
+      const up=await dUpload(s.id,new File([o.blob],o.name,{type:'application/pdf'}),p=>{btn.textContent='올리는 중 '+(i+1)+'/'+parts.length+' · '+Math.round(p*100)+'%'},'AI');
       files.push({id:up.fileKey.slice(6),name:o.name,pages:o.count})}
     btn.textContent='Claude에 보내는 중';
     const r=await api('d_ai_submit',{project:s.id,files:files,model:model,prompt:prompt});
