@@ -644,71 +644,111 @@ function dOverviewItems(box,s){
 }
 
 /* ---------- AI 검토 요청서 + 결과 가져오기 ---------- */
-/* ---------- AI 검토 메뉴: 무엇을 검수할지 고르면 그에 맞는 요청서(프롬프트)가 만들어진다 ---------- */
+/* ---------- AI 검토 메뉴: 종류마다 목적·읽는 순서·판단 기준·출력이 다르다 ----------
+   근거 (2026-12-03 확인): 건설법 135/2025/QH15 (2026-07-01 시행), 시행령 217/2026/NĐ-CP,
+   소방법 55/2024/QH15 + 시행령 105/2025/NĐ-CP, QCVN 04:2021 (개정 01:2026은 2026-12-15 시행),
+   QCVN 06:2022 + 개정 1:2023, QCVN 13:2018 (일부는 QCVN 07-11:2025로 대체) */
+const D_STAGE_AI={
+  'MP':'배치·규모 검토 단계: 상세 누락은 지적하지 말고 규모·지표·배치만 본다.',
+  'CONCEPT':'계획 단계: 상세 누락은 지적하지 말고 규모·지표·배치·동선만 본다.',
+  'BD':'기본설계(TKCS 수준): 주요 치수·구조 시스템·피난 계획·지표가 맞는지 본다. 상세·마감 누락은 C로만 적는다.',
+  'TD':'기술설계(TKKT 수준): 도면 간 정합, 구조 부재 크기, 설비 경로, 피난·방화 상세까지 본다.',
+  'ED':'실시설계(TKBVTC 수준): 시공·물량 산출이 가능한 수준인지 본다. 상세·일람표·사양 누락은 정식 지적 대상이다.'};
 const D_RV=[
- {k:'pair',t:'건축·구조 정합성',d:'같은 층의 건축과 구조가 맞는지',need:'같은 동·층의 건축 평면과 구조 평면 (가능하면 단면·입면)',out:['issue'],
-  check:['Grid 체계와 기준선이 두 도면에서 같은지','기둥·전단벽 위치와 크기','보 위치·춤이 천장고, 문·창 높이와 간섭하는지','슬래브 단차와 레벨(FL·SL) 표기',
-   '계단·코어·승강기 샤프트 크기와 위치','설비 샤프트·덕트 개구부 위치','주차장 램프 경사와 유효 높이'],
-  rule:'마감선과 구조체선의 차이는 오류로 단정하지 마라. 구조 안전성 판단과 수정은 담당 구조설계자 확인 사항이다.'},
- {k:'quality',t:'도면 기본 품질',d:'목록·번호·표기·참조 오류',need:'도면 목록(Index)과 그 도면 세트',out:['issue'],
-  check:['도면 목록 대비 누락·중복 도면','표제란의 도면번호·Revision·발행일이 목록과 같은지','상세 참조 기호가 가리키는 도면·상세가 실제로 있는지',
-   '축척 표기와 실제 치수의 모순','한 도면 안의 치수 합계 불일치','범례·약어 누락, 한·영·베트남어 표기 혼용 오류']},
- {k:'overview',t:'설계개요·면적',d:'개요표·면적·세대수·주차대수',need:'개요표·면적표, 기준층 평면, 단위세대 도면',out:['overview','issue'],
-  check:['대지면적, 건축면적, 연면적(GFA), 용적률·건폐율','동별 층수와 층고','세대수와 타입별 세대수(Room mix)','단위세대 전용면적 표와 평면 치수의 일치',
-   '주차대수(차량·오토바이·EV)의 표와 평면 일치','개요표 안의 합계·소계 오류'],
-  rule:'도면에서 확인한 수치만 overview로 적고, 표와 평면이 다르면 issue로 적어라.'},
- {k:'change',t:'Revision 변경 추적',d:'이전 판과 새 판의 달라진 점',need:'같은 도면의 이전 Revision과 새 Revision',out:['change'],
-  check:['평면 배치·실 구성 변경','면적·치수·레벨 변경','구조 부재(기둥·벽·보·슬래브) 변경','마감·사양 변경','세대 타입·세대수 변경',
-   '클라우드·Revision 표에 없는 숨은 변경'],
-  rule:'변경마다 공사비·공기 영향이 있는지 impact에 적어라.'},
+ {k:'permit',t:'인허가 지표 정합성',d:'승인된 지표·도서와 지금 도면이 맞는지',need:'개요표·면적표, 배치도, 기준층·지하층 평면, 단면, 승인 도서 사본',out:['issue','overview'],
+  role:'인허가 담당',why:'2026-07-01부터 사업 승인 뒤 설계는 국가기관 심사 대신 발주처가 자체 심사하고 나중에 사후 점검을 받는다. 승인된 지표·도서에서 벗어난 설계를 먼저 걸러 사업 조정이나 허가 조정 리스크를 막는 것이 목적이다.',
+  steps:['개요표·면적표에서 지표 값을 모두 뽑는다 (도면번호·쪽 기록).','[승인 기준값]이 있으면 항목마다 나란히 놓고 차이를 계산한다. 없으면 도면 안의 표끼리, 표와 평면끼리 비교한다.','배치도에서 건축선·이격거리·출입구·소방차 진입로 표기를 확인한다.','단면에서 건물 높이와 층수, 지하층 수를 확인한다.'],
+  check:['대지면적, 건축면적, 건폐율(mật độ xây dựng), 용적률(hệ số sử dụng đất), 연면적(지상·지하 구분)','층수(지상·지하), 건물 높이, 기준층 층고','세대수·타입별 세대수, 상업·공용 면적, 계획 인구','주차대수(자동차·오토바이·EV)와 주차 면적','기능 배치 변경(용도 추가·삭제), 지하층 수 변경'],
+  ref:['단위세대 사용면적 25㎡ 이상 (QCVN 04:2021 2.2.4)','주차 면적: 4세대당 25㎡ 이상이면서 세대 사용면적 100㎡당 20㎡ 이상, 세대당 오토바이·자전거 6㎡ 이상 (QCVN 04:2021)','건물 높이는 계획 지반고 기준, 옥상 안테나·피뢰침·태양광 등은 제외 (QCVN 04:2021 1.4.10)'],
+  rule:'규모·지표·용도·층수·높이 차이는 permitImpact를 "인허가 조정 검토 필요"로 적어라. 승인 값이 없으면 "기준값 없음"이라고 쓰고 도면 안의 불일치만 지적하라.'},
+ {k:'pair',t:'건축·구조 정합성',d:'같은 층의 건축과 구조가 맞는지',need:'같은 동·층의 건축 평면과 구조 평면, 기둥·보 일람표, 단면',out:['issue'],
+  role:'건축·구조 협업 검토자',why:'시공 단계의 재작업과 설계변경 비용은 건축·구조 불일치에서 가장 많이 생긴다. 도면 글자·기호·표처럼 AI가 정확히 읽는 정보로 불일치를 잡는다.',
+  steps:['각 도면의 Grid 이름과 Grid 간 치수 문자열을 표로 뽑는다.','구조 평면의 부재 기호(C1, W2, B3 등)를 뽑고 일람표의 크기와 맞춘다.','건축 평면의 벽·코어·샤프트 위치를 Grid 기준으로 적고 구조 평면과 비교한다.','레벨 표기(FFL·SSL·단차)를 층별로 표로 만들어 비교한다.'],
+  check:['Grid 이름·간격이 두 도면에서 같은지','기둥·전단벽 위치와 일람표 크기','보 춤이 천장고·문·창 높이와 간섭하는지 (보 하부 레벨이 적혀 있는 곳만)','슬래브 단차·레벨 표기 (욕실·발코니·기계실)','계단·코어·승강기 샤프트 크기와 위치','설비 샤프트·슬래브 개구부가 구조 평면에 있는지','지하 램프 위치와 구조 슬래브 경사 표기'],
+  ref:[],
+  rule:'축척으로 길이를 재서 판단하지 마라. 도면에 적힌 치수·레벨·기호로만 비교하라. 마감선과 구조체선 차이는 오류로 단정하지 마라. 구조 안전성 판단은 구조설계자 확인 사항이다. 구조 부재 위치·크기 변경이 필요해 보이면 permitImpact에 "설계 조정"을 적어라.'},
+ {k:'quality',t:'도서 기본 품질',d:'목록·번호·Revision·참조·도장',need:'도면 목록(Index)과 그 도면 세트 전체',out:['issue'],
+  role:'도서 관리 담당',why:'제출·심사·승인 도서는 목록, 표제란, 승인 도장이 서로 맞아야 효력이 생긴다. 번호·Revision 혼선은 잘못된 도면으로 시공·견적하는 사고로 이어진다.',
+  steps:['도면 목록을 표로 옮긴다 (번호, 제목, Revision, 날짜).','각 쪽의 표제란을 읽어 같은 표를 만든다.','두 표를 맞춰 누락·중복·불일치를 찾는다.','상세 참조 기호를 모아 가리키는 도면·상세 번호가 세트 안에 있는지 확인한다.'],
+  check:['목록 대비 누락·중복 도면','표제란 도면번호·Revision·발행일과 목록의 일치','상세 참조 기호가 가리키는 도면·상세가 있는지','도면 안 치수 합계·소계 불일치','범례·약어 누락, 한·영·베트남어 제목 불일치','심사·승인 도서라면 쪽마다 심사(thẩm định)·승인 도장과 서명이 있는지, 도장 날짜가 맞는지'],
+  ref:[],rule:'도장 유무는 도면에 보이는 것만 적고, 법적 효력 판단은 하지 마라.'},
+ {k:'change',t:'Revision 변경 추적',d:'이전 판과 새 판의 차이, 인허가·공사비 영향',need:'같은 도면의 이전 Revision과 새 Revision (같은 범위)',out:['change'],
+  role:'변경계약·설계변경 담당',why:'변경 내용을 빠짐없이 기록해야 변경계약과 공사비 정산의 근거가 된다. 일부 변경은 사업 조정이나 허가 조정 대상이 될 수 있다.',
+  steps:['두 판의 도면 목록과 Revision 표를 먼저 비교해 바뀐 쪽을 찾는다.','클라우드·Revision 표기가 있는 곳을 모두 기록한다.','표기가 없는 쪽도 표제란, 치수, 실명, 일람표 숫자를 비교해 숨은 변경을 찾는다.','변경마다 영향 범주를 하나 고른다.'],
+  check:['평면 배치·실 구성·용도 변경','면적·치수·레벨·층고 변경','구조 부재(기둥·벽·보·슬래브) 변경','외장·마감·사양 변경','세대 타입·세대수 변경','피난 계단·방화구획·소방 설비 변경','클라우드·Revision 표에 없는 숨은 변경'],
+  ref:[],
+  rule:'impact는 "인허가: …, 공사비: 증가/감소/불확실, 공기: …" 형식으로 써라. 규모·용도·층수·높이·주요 구조·피난 방식이 바뀌면 인허가에 "조정 검토 필요"를 적어라. 이전 판이 없으면 변경 추적을 하지 말고 그 사실만 요약에 적어라.'},
  {k:'follow',t:'기존 의견 반영 확인',d:'미해결 의견이 수정됐는지',need:'설계사가 보낸 최신 수정 도면',out:['followup'],
-  check:['아래 미해결 항목마다 반영 / 부분반영 / 미반영 / 재발 / 확인 불가 중 하나로 판정','판정 근거(도면번호·Revision·쪽·위치)'],
-  rule:'설계사 회신만으로 반영됐다고 보지 마라. 기존 ID를 그대로 써라. 종결 판단은 사람이 한다.'},
- {k:'cost',t:'견적 착수 전 도서 완성도',d:'물량·단가를 못 뽑는 곳, 견적 질의',need:'마감표, 창호표, 상세도, 평면',out:['comment'],
-  check:['마감표의 실별 마감이 평면 실명과 맞는지','사양이 불명확한 항목("동등 이상", 브랜드만, 두께·등급 누락)','창호표 수량·규격과 평면의 개수 불일치',
-   '상세가 없어 물량 산출이 안 되는 부위','도면 간 사양 충돌'],
-  rule:'각 항목을 설계사에게 보낼 견적 질의(RFI) 문장으로 써라. impact에 공사비 영향(증가·감소·불확실)을 적어라.'},
- {k:'mep',t:'MEP·천장고 조정',d:'보·덕트·배관과 천장고 간섭',need:'건축 평면·단면, 설비·전기 평면, 구조 보 배치',out:['issue'],
-  check:['보 하부 + 덕트·배관 + 천장 마감으로 계획 천장고가 확보되는지','설비 샤프트 크기·위치의 층간 연속성','스프링클러·소방 배관과 천장 배치',
-   '전기실·기계실·PS·EPS 공간','설비 관통 위치와 구조 보의 간섭']},
- {k:'pccc',t:'소방·피난 기본 점검 (참고용)',d:'피난 거리·계단·방화구획',need:'기준층·지하층 평면, 피난 계단 상세',out:['comment'],
-  check:['피난 계단 수와 위치, 계단 폭','피난 거리(대략)','방화구획과 방화문 표기','소방차 진입·소방 설비 표기 누락'],
-  rule:'베트남 소방 기준(QCVN 06 등) 조항을 단정하지 말고 "관련 기준 확인 필요"로 적어라. 최종 판단은 PCCC 인허가 담당이 한다.'}
+  role:'검토의견 종결 담당',why:'설계사 회신만 믿고 종결하면 같은 오류가 다음 단계로 넘어간다. 도면에서 실제 반영 여부를 확인한다.',
+  steps:['아래 미해결 항목의 위치(동·층·Grid)를 먼저 찾아간다.','해당 위치의 값을 읽어 의견 내용과 비교한다.','반영됐더라도 주변에 새로 생긴 문제가 있는지 본다.'],
+  check:['항목마다 반영 / 부분반영 / 미반영 / 재발 / 확인 불가 판정','판정 근거(도면번호·Revision·원본 파일·쪽·위치)'],
+  ref:[],rule:'기존 ID를 그대로 써라. 첨부에 해당 위치가 없으면 "확인 불가"로 적어라. 종결 판단은 사람이 한다.'},
+ {k:'cost',t:'견적 착수 전 도서 완성도',d:'물량·단가를 못 뽑는 곳, 견적 질의',need:'마감표, 창호표, 상세도, 평면, 사양서',out:['comment'],
+  role:'적산·견적 담당',why:'견적은 도서 수준만큼 정확하다. 물량을 못 뽑거나 사양이 열려 있는 곳을 미리 질의해 두면 입찰 후 추가 요구와 변경 분쟁이 줄어든다.',
+  steps:['공종별로(골조, 조적·미장, 방수, 마감, 창호·커튼월, 금속, 설비, 전기, 조경) 물량 산출에 필요한 도면이 있는지 표로 만든다.','마감표의 실명과 평면 실명을 맞춘다.','창호표 기호·수량과 평면 기호 개수를 맞춘다.','사양이 열린 항목을 찾는다.'],
+  check:['마감표 실별 마감과 평면 실명 일치','"동등 이상(tương đương)", 브랜드만 지정, 두께·등급·규격 누락','창호표 수량·규격과 평면 개수 불일치','상세가 없어 물량 산출이 안 되는 부위 (방수 범위, 외장 하지, 단열)','도면 간 사양 충돌 (평면 지시와 사양서)','공급 범위 불명확 (발주처 지급, 별도 공사, 임차인 공사)'],
+  ref:[],rule:'각 항목을 설계사에게 보낼 견적 질의(RFI) 문장으로 써라. impact에 공사비 영향(증가·감소·불확실)과 영향 공종을 적어라.'},
+ {k:'mep',t:'MEP·천장고·주차장',d:'보·덕트와 천장고, 램프·주차 치수',need:'건축 평면·단면, 설비·전기 평면, 구조 보 배치, 지하 주차 평면',out:['issue'],
+  role:'MEP 조정 검토자',why:'천장고 부족과 주차장 유효높이 부족은 준공 직전에 드러나 큰 재시공이 된다. 표기된 레벨로 미리 계산한다.',
+  steps:['단면·천장 평면에서 층고, 보 하부 레벨, 천장 레벨을 뽑는다.','설비 평면에서 덕트·배관 크기와 높이 표기를 뽑는다.','층고 − 보 춤 − 설비 − 천장 마감으로 남는 높이를 계산한다 (적힌 값만 사용).','지하층의 램프 경사·폭, 주차 칸 크기, 램프·통로 유효높이 표기를 뽑는다.'],
+  check:['보 하부 + 덕트·배관 + 천장 마감으로 계획 천장고가 확보되는지','설비 샤프트 크기·위치의 층간 연속성','스프링클러·소방 배관과 천장 배치','전기실·기계실·PS·EPS 공간','주차장 유효높이, 램프 경사, 주차 칸 크기','EV 충전 구역 위치와 구획'],
+  ref:['주차 칸 최소 5.0m × 2.3m, 장애인용 폭 3.5m (QCVN 13:2018)','램프 횡경사 6% 이하, 보행자 겸용 램프는 보도 폭 0.8m 이상 (QCVN 13:2018)','EV 주차·충전 구역 규정 신설: QCVN 04:2021 개정 01:2026, 2026-12-15 시행. 충전 구역 사이 2m 이상 또는 높이 2m 이상 불연 벽'],
+  rule:'계산에 쓴 값의 출처를 모두 적어라. 값이 하나라도 없으면 계산하지 말고 "설계사 확인 필요"로 적어라.'},
+ {k:'pccc',t:'소방·피난 사전 점검',d:'소방 심사에서 자주 걸리는 항목',need:'기준층·지하층·옥상 평면, 피난 계단 상세, 배치도(소방차 진입), 소방 설비 계통도',out:['comment'],
+  role:'소방(PCCC) 인허가 준비 담당',why:'소방 심사 대상 건물은 설계 검증과 소방 심사를 받아야 하고, 피난·방화 방식이 바뀌면 다시 심사받아야 한다. 심사 전에 자주 지적되는 항목을 미리 걸러 보완 요청 횟수를 줄인다.',
+  steps:['건물 소방 높이(소방차 도로 면에서 최상층 창 하단까지)와 층수, 용도를 먼저 정리한다.','층마다 피난 계단 수·종류·위치와 계단까지의 경로를 확인한다.','방화구획 경계와 방화문·방화셔터 표기를 확인한다.','배치도에서 소방차 도로·작업 공간과 진입 개구부를 확인한다.','지하층 피난·배연과 주차장 구획을 확인한다.'],
+  check:['층별 피난 계단 수와 서로 떨어진 배치, 계단 폭과 문 방향','피난 계단 형식(N1·N2·N3 등) 표기와 가압·배연 설비 표기','방화구획 면적 표기, 방화문·방화셔터 등급 표기','소방차 도로·작업 공간, 소방관 진입 개구부','소방용 승강기, 지하층 별도 피난 계단','스프링클러·옥내소화전·화재감지·배연 계통 표기 누락','EV 주차·충전 구역의 방화 구획'],
+  ref:['적용 기준 판(QCVN 06)은 처음 의견·심사를 받은 판을 따르는 것이 원칙이다. 어느 판 기준인지 도면에서 확인되면 적어라.','소방 높이 정의: 소방차 접근 도로 최저면에서 최상층 외벽 창 하단까지 (QCVN 04:2021)'],
+  rule:'QCVN 06 조항 번호와 수치를 단정하지 마라. 기준 위반이 의심되면 "QCVN 06 관련 조항 확인 필요"로 적고, 도면에서 읽은 사실만 쓴다. 피난·방화 방식 변경이 보이면 permitImpact를 "소방 재심사 검토 필요"로 적어라.'},
+ {k:'overview',t:'설계개요 추출',d:'개요표 값을 관리대장으로 옮기기',need:'개요표·면적표, 단위세대 면적표',out:['overview'],
+  role:'자료 정리 담당',why:'판단 없이 도면의 개요 수치를 그대로 옮겨 단계별 비교의 기준값을 만든다. 가장 빠르고 저렴한 검토다.',
+  steps:['개요표·면적표를 찾아 항목을 그대로 옮긴다.','같은 항목이 여러 곳에 있으면 모두 적고 값이 다르면 요약에 적는다.'],
+  check:['대지·건축면적, 연면적(지상·지하), 건폐율, 용적률','동별 층수·높이','세대수·타입별 세대수·전용면적','주차대수(차량·오토바이·EV)'],
+  ref:[],rule:'판단하지 말고 옮기기만 하라. 값이 다르면 둘 다 overview로 적고 source에 위치를 구분해 적어라.'}
 ];
+const D_PI='"permitImpact":"없음|설계 조정|인허가 조정 검토 필요|소방 재심사 검토 필요|확인 필요"';
 const D_OUT_FMT={
- issue:'{"kind":"issue","title":"","priority":"A|B|C","certainty":"확인된 불일치|오류 의심|설계사 확인 필요","tower":"","floor":"","grid":"","archRef":"건축 도면번호·Rev·원본 파일·쪽","strRef":"구조(또는 비교) 도면번호·Rev·원본 파일·쪽","archValue":"","strValue":"","commentKo":"","commentEn":"","impact":""}',
- comment:'{"kind":"comment","title":"","priority":"A|B|C","certainty":"오류 의심|설계사 확인 필요","tower":"","floor":"","grid":"","archRef":"근거 도면·쪽","commentKo":"","commentEn":"","impact":""}',
+ issue:'{"kind":"issue","title":"","priority":"A|B|C","certainty":"확인된 불일치|오류 의심|설계사 확인 필요","tower":"","floor":"","grid":"","archRef":"도면번호·Rev·원본 파일·쪽","strRef":"비교 도면번호·Rev·원본 파일·쪽 또는 기준값 출처","archValue":"읽은 값","strValue":"비교 값","basis":"판단 근거(기준·규정 또는 도면 간 비교)",'+D_PI+',"commentKo":"","commentEn":"","impact":""}',
+ comment:'{"kind":"comment","title":"","priority":"A|B|C","certainty":"오류 의심|설계사 확인 필요","tower":"","floor":"","grid":"","archRef":"근거 도면·쪽","basis":"",'+D_PI+',"commentKo":"","commentEn":"","impact":""}',
  overview:'{"kind":"overview","metric":"항목명","value":"","unit":"","tower":"","floor":"층 또는 타입","source":"도면번호·원본 파일·쪽·위치","revision":""}',
- change:'{"kind":"change","title":"변경 항목","before":"","after":"","fromRevision":"","toRevision":"","tower":"","floor":"","evidence":"도면번호·원본 파일·쪽·위치","impact":"공사비·공기 영향"}',
+ change:'{"kind":"change","title":"변경 항목","before":"","after":"","fromRevision":"","toRevision":"","tower":"","floor":"","evidence":"도면번호·원본 파일·쪽·위치",'+D_PI+',"impact":"인허가: … / 공사비: 증가|감소|불확실 / 공기: …"}',
  followup:'{"kind":"followup","id":"기존 ID","result":"반영|부분반영|미반영|재발|확인 불가","revision":"확인한 Revision","evidence":"도면번호·원본 파일·쪽·위치"}'};
 function dReqText(s,opt){
   const d=s.data,bd=d.baselineDrawing&&dRec(d.baselineDrawing),sel=D_RV.filter(r=>opt.types.indexOf(r.k)>=0);
   if(!sel.length)return '';
-  const draws=dBy(s.id,'drawing').sort((a,b)=>(a.data.date||'')<(b.data.date||'')?1:-1);
+  const draws=dBy(s.id,'drawing').filter(r=>r.data.discipline!=='OTHER').sort((a,b)=>(a.data.date||'')<(b.data.date||'')?1:-1);
   const open=dBy(s.id,'issue').concat(dBy(s.id,'comment')).filter(r=>r.data.status!=='종결').sort((a,b)=>(a.data.priority||'Z')<(b.data.priority||'Z')?-1:a.id<b.id?-1:1);
-  const outs=[...new Set(sel.flatMap(r=>r.out))],L=[];
-  L.push('너는 DECV(대우건설 베트남법인) CM팀의 설계도서 검토 담당자다. 베트남 공동주택·복합개발 현장 실무 기준으로 검토한다.');
-  L.push('현장: '+s.id+(d.name&&d.name!==s.id?' '+d.name:'')+(d.subtitle?' ('+d.subtitle+')':''));
-  L.push('지정 기준본: '+(d.baselineStage||'미설정')+(d.baselineDate?' '+d.baselineDate:'')+(bd?' · '+bd.data.title+' '+bd.data.revision:''));
-  if(opt.scope)L.push('검토 대상 범위: '+opt.scope+' (이 범위 밖은 검토하지 마라)');
+  const outs=[...new Set(sel.flatMap(r=>r.out))],L=[],stg=opt.stage||d.baselineStage||'';
+  L.push('너는 DECV(대우건설 베트남법인) CM팀의 설계도서 검토자다. 이번 검토에서 맡은 역할: '+sel.map(r=>r.role).filter((x,i,a)=>a.indexOf(x)===i).join(', ')+'. 베트남 공동주택·복합개발 현장 실무 기준으로, 첨부한 도면만 근거로 검토한다.');
+  L.push('');L.push('[현장]');
+  L.push('- '+s.id+(d.name&&d.name!==s.id?' '+d.name:'')+(d.subtitle?' ('+d.subtitle+')':''));
+  L.push('- 검토 단계: '+(stg||'미지정')+(D_STAGE_AI[stg]?' · '+D_STAGE_AI[stg]:''));
+  L.push('- 지정 기준본: '+(d.baselineStage||'미설정')+(d.baselineDate?' '+d.baselineDate:'')+(bd?' · '+bd.data.title+' '+bd.data.revision:''));
+  if(opt.scope)L.push('- 검토 범위: '+opt.scope+' (이 범위 밖은 보지 마라)');
   if(opt.attach&&opt.attach.length){L.push('');L.push('[첨부 파일]');opt.attach.forEach(x=>L.push('- '+x));
     L.push('근거를 적을 때는 첨부 파일의 쪽이 아니라 위에 적힌 원본 파일명과 원본 쪽 번호로 적어라.')}
-  L.push('');L.push('[이번 검토] '+sel.map(r=>r.t).join(', '));
-  sel.forEach((r,i)=>{L.push('');L.push((i+1)+'. '+r.t);r.check.forEach(c=>L.push('  - '+c));if(r.rule)L.push('  * '+r.rule)});
+  if(opt.basis){L.push('');L.push('[승인 기준값] 사용자가 입력한 승인 도서·허가 값이다. 도면 값과 다르면 이 값을 기준으로 판단하라.');opt.basis.split('\n').map(x=>x.trim()).filter(Boolean).forEach(x=>L.push('- '+x))}
+  sel.forEach((r,i)=>{L.push('');L.push('━━ 검토 '+(i+1)+'. '+r.t+' ━━');
+    L.push('[목적] '+r.why);
+    L.push('[읽는 순서]');r.steps.forEach((x,j)=>L.push('  '+(j+1)+') '+x));
+    L.push('[점검 항목]');r.check.forEach(x=>L.push('  - '+x));
+    if(r.ref.length){L.push('[참고 기준] 아래 값은 2026-12 기준으로 확인한 것이다. 적용 판이 다를 수 있으니 근거로 쓸 때 출처를 함께 적어라.');r.ref.forEach(x=>L.push('  - '+x))}
+    L.push('[판단 규칙] '+r.rule)});
   if(opt.focus){L.push('');L.push('[중점 요청] '+opt.focus)}
   L.push('');L.push('[공통 원칙]');
-  L.push('- 첨부한 도면을 실제로 읽은 범위 안에서만 판단하라. 읽지 못한 파일·쪽, 해상도 때문에 판독이 어려운 곳은 먼저 밝혀라.');
+  L.push('- 먼저 첨부 전체를 훑어 쪽별로 도면번호·제목·Revision을 확인하라. 읽지 못한 쪽, 해상도 때문에 판독이 어려운 곳은 요약에 밝혀라.');
   L.push('- 도면번호, 수치, Grid, 위치를 지어내지 마라. 모든 항목에 근거(도면번호·Revision·원본 파일·쪽·위치)를 달아라.');
-  L.push('- 확인 상태: 확인된 불일치(두 근거의 수치가 명확히 다름) / 오류 의심 / 설계사 확인 필요.');
+  L.push('- 확인 상태: 확인된 불일치(두 근거의 값이 명확히 다름) / 오류 의심 / 설계사 확인 필요.');
   L.push('- 중요도: A(안전·인허가·공기에 중대 영향), B(공간·간섭·공사비 영향), C(치수·표기).');
-  L.push('- 대표층만 보고 전체를 확인했다고 하지 마라. 실제 검토한 동·층과 검토하지 못한 범위를 구분하라.');
+  L.push('- 대표층만 보고 전체를 확인했다고 하지 마라. 같은 문제가 여러 층에 반복되면 한 항목으로 묶고 해당 층을 모두 적어라.');
+  L.push('- 항목은 중요도 순으로 최대 40개. 사소한 표기 오류는 묶어서 적어라.');
   if(sel.some(r=>r.k==='follow')){L.push('');L.push('[미해결 의견 '+open.length+'건'+(open.length>80?', 중요도 순 80건':'')+']');
     open.slice(0,80).forEach(r=>{const x=r.data;L.push('- '+r.id+' ['+(x.priority||'-')+'] '+x.title+' · '+x.status+([x.tower,x.floor,x.grid].filter(Boolean).length?' · '+[x.tower,x.floor,x.grid&&'Grid '+x.grid].filter(Boolean).join(' '):''))})}
-  else if(open.length){L.push('');L.push('[이미 등록된 의견 '+open.length+'건, 중복 등록하지 마라]');open.slice(0,40).forEach(r=>L.push('- '+r.id+' '+r.data.title))}
+  else if(open.length&&outs.some(k=>k==='issue'||k==='comment')){L.push('');L.push('[이미 등록된 의견 '+open.length+'건, 같은 내용은 다시 적지 마라]');open.slice(0,40).forEach(r=>L.push('- '+r.id+' '+r.data.title))}
   if(draws.length){L.push('');L.push('[등록 도면 '+draws.length+'건'+(draws.length>40?', 최근 40건':'')+']');
     draws.slice(0,40).forEach(r=>{const x=r.data;L.push('- '+[x.discipline,x.stage,x.revision,x.number||'번호 미확인'].join(' · ')+' · '+x.title)})}
   L.push('');L.push('[출력 형식]');
-  L.push('1) 한국어 검토 요약: 실제 검토한 범위, 검토하지 못한 범위와 이유, 주요 발견 3~5개.');
+  L.push('1) 검토 요약 (한국어): 실제 검토한 도면·층 / 검토하지 못한 범위와 이유 / 핵심 발견 3개 / 인허가·소방에 영향이 있는 항목 수.');
   L.push('2) 결과 항목을 아래 형식의 JSON 배열 하나로, ```json 코드 블록 하나에 담아라. 해당 없는 필드는 빈 문자열로 둔다.');
   outs.forEach(k=>L.push('   '+D_OUT_FMT[k]));
   L.push(opt.lang==='ko-en'?'3) commentEn에는 설계사에게 그대로 보낼 수 있는 영어 문장을 반드시 적어라.':'3) commentEn은 비워 둬도 된다.');
@@ -724,13 +764,13 @@ function dParseAi(text){
   const S=x=>typeof x==='string'?x.trim():x==null?'':String(x);
   return arr.filter(o=>o&&typeof o==='object').slice(0,200).map(o=>{const k=S(o.kind);
     if(k==='overview')return S(o.metric)&&S(o.value)?{kind:'overview',title:S(o.metric)+' = '+S(o.value)+(S(o.unit)?' '+S(o.unit):''),metric:S(o.metric),value:S(o.value),unit:S(o.unit),tower:S(o.tower),floor:S(o.floor),source:S(o.source)||'AI 검토',revision:S(o.revision),desc:S(o.source)}:null;
-    if(k==='change')return S(o.title)?{kind:'change',title:S(o.title),before:S(o.before)||'-',after:S(o.after)||'-',fromRevision:S(o.fromRevision)||'미확인',toRevision:S(o.toRevision)||'미확인',tower:S(o.tower),floor:S(o.floor),evidence:S(o.evidence)||'AI 검토',impact:S(o.impact),desc:S(o.before)+' → '+S(o.after)}:null;
+    if(k==='change')return S(o.title)?{kind:'change',title:S(o.title),before:S(o.before)||'-',after:S(o.after)||'-',fromRevision:S(o.fromRevision)||'미확인',toRevision:S(o.toRevision)||'미확인',tower:S(o.tower),floor:S(o.floor),evidence:S(o.evidence)||'AI 검토',pi:S(o.permitImpact),impact:[S(o.permitImpact)&&S(o.permitImpact)!=='없음'?'['+S(o.permitImpact)+']':'',S(o.impact)].filter(Boolean).join(' '),desc:S(o.before)+' → '+S(o.after)}:null;
     if(k==='followup'){const id=S(o.id);return id?{kind:'followup',id:id,title:id+' · '+S(o.result),result:S(o.result),revision:S(o.revision),evidence:S(o.evidence),desc:S(o.evidence)}:null}
     if(!S(o.title))return null;
     return {kind:k==='comment'?'comment':'issue',title:S(o.title).slice(0,200),priority:['A','B','C'].indexOf(S(o.priority).toUpperCase().charAt(0))>=0?S(o.priority).toUpperCase().charAt(0):'B',
       certainty:D_CERT.indexOf(S(o.certainty))>=0?S(o.certainty):'오류 의심',tower:S(o.tower),floor:S(o.floor),grid:S(o.grid),
       archValue:(S(o.archRef)?'['+S(o.archRef)+'] ':'')+S(o.archValue),strValue:(S(o.strRef)?'['+S(o.strRef)+'] ':'')+S(o.strValue),
-      commentKo:S(o.commentKo),commentEn:S(o.commentEn),impact:S(o.impact),desc:S(o.commentKo)}}).filter(Boolean);
+      commentKo:S(o.commentKo)+(S(o.basis)?'\n근거: '+S(o.basis):''),commentEn:S(o.commentEn),pi:S(o.permitImpact),impact:[S(o.permitImpact)&&S(o.permitImpact)!=='없음'?'['+S(o.permitImpact)+']':'',S(o.impact)].filter(Boolean).join(' '),desc:S(o.commentKo)}}).filter(Boolean);
 }
 const D_KIND_KO={issue:'오류',comment:'검토의견',overview:'설계개요',change:'변경 이력',followup:'반영 확인'};
 /** 가져온 항목 하나 등록 */
@@ -762,7 +802,14 @@ function dReview(box,s){
   const sc=el('input');sc.placeholder='대상 범위 (예: B동 3~5층)';sc.value=opt.scope;sc.setAttribute('aria-label','대상 범위');sc.oninput=()=>{opt.scope=sc.value.trim();upd()};
   const fc=el('input');fc.placeholder='중점 요청 (예: 램프 유효높이)';fc.value=opt.focus;fc.setAttribute('aria-label','중점 요청');fc.oninput=()=>{opt.focus=fc.value.trim();upd()};
   const lg=el('select');lg.setAttribute('aria-label','결과 언어');[['ko','결과: 한국어'],['ko-en','결과: 한국어 + 영어']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;lg.append(o)});lg.value=opt.lang;lg.onchange=()=>{opt.lang=lg.value;upd()};
-  ob.append(sc,fc,lg);sec.append(ob);L.append(sec);
+  const sg=el('select');sg.setAttribute('aria-label','검토 단계');[['','검토 단계: 기준본 따름'],['MP','MP · 배치'],['CONCEPT','계획'],['BD','BD · 기본설계'],['TD','TD · 기술설계'],['ED','ED · 실시설계']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;sg.append(o)});sg.value=opt.stage||'';sg.onchange=()=>{opt.stage=sg.value;upd()};
+  ob.append(sc,fc,lg,sg);sec.append(ob);
+  const bk='decv_basis_'+s.id;if(opt.basis==null){try{opt.basis=localStorage.getItem(bk)||''}catch(e){opt.basis=''}}
+  const bw=el('details','drvbasis');bw.open=!!opt.basis;const bsm=el('summary','','승인 기준값 입력 (선택) · 인허가 지표 정합성에 꼭 필요');
+  const bt=el('textarea');bt.rows=4;bt.setAttribute('aria-label','승인 기준값');bt.value=opt.basis;
+  bt.placeholder='승인 도서·허가의 값을 한 줄에 하나씩\n예) 1/500 승인: 대지 12,450㎡ / 건폐율 38% / 용적률 9.2 / 지상 35층·지하 3층\n예) 세대수 820 (A 420, B 400) / 주차 자동차 610대, 오토바이 1,640대';
+  bt.oninput=()=>{opt.basis=bt.value.trim();try{localStorage.setItem(bk,bt.value)}catch(e){}upd()};
+  bw.append(bsm,bt);sec.append(bw);L.append(sec);
   dPdfCut(L,s,opt,()=>upd());
   // 요청서 (오른쪽, 평소 접힘)
   const rq=el('section','dbox');const rh=el('div','dsec');const rinfo=el('span','note');
@@ -801,6 +848,7 @@ function dReview(box,s){
     const tb=el('table','dt');const th=el('tr');['','종류','내용','중요도','위치'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);tb.append(thd);const bd=el('tbody');
     L.forEach(it=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;it.st=el('small');
       const td0=el('td');td0.append(c);const td2=el('td');td2.append(el('div','','<b>'+esc(it.title)+'</b>'),el('small','note',esc((it.desc||'').slice(0,160))),el('br'),it.st);
+      if(it.pi&&it.pi!=='없음')td2.append(el('span','tag chk drvpi',esc(it.pi)));
       tr.append(td0,el('td','',esc(D_KIND_KO[it.kind])),td2,el('td','',it.priority?esc(it.priority)+'<br><small>'+esc(it.certainty)+'</small>':esc(it.result||'')),
         el('td','',esc([it.tower,it.floor,it.grid&&'Grid '+it.grid].filter(Boolean).join(' ')||'-')));bd.append(tr)});
     tb.append(bd);const w=el('div','dtwrap dimplist');w.append(tb);pv.append(w);pv.items=L;run.hidden=false;run.disabled=false;

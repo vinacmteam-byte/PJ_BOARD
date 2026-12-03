@@ -189,3 +189,8 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 .drv2 .dimplist{max-height:520px;overflow:auto}
 .dprog{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:#1e293b;color:#fff;padding:12px 20px;border-radius:10px;font-size:15px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:90vw}
 .drv2 .dimplist td:first-child,.drv2 .dimplist th:first-child{width:34px}
+.drvopts{grid-template-columns:1fr 1fr auto auto}
+.drvbasis{margin-top:8px}.drvbasis summary{cursor:pointer;color:#475569;font-size:.93em}
+.drvbasis textarea{width:100%;box-sizing:border-box;margin-top:6px;font-size:13px}
+.drvpi{display:inline-block;margin-top:4px;background:#fff4e5;color:#9a3412;border:1px solid #fdba74;border-radius:10px;padding:1px 8px;font-size:12px}
+@media (max-width:1400px){.drvopts{grid-template-columns:1fr 1fr}}
