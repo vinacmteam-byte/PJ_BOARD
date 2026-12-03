@@ -165,3 +165,12 @@ body.ddrag,body.ddrag *{user-select:none!important;cursor:ns-resize!important}
   .dleft{position:static}
   .dbox,.kpi{break-inside:avoid}
 }
+/* AI 검토 종류 메뉴 */
+.drvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin:8px 0}
+.drvopt{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line,#d8dde3);border-radius:8px;padding:10px;cursor:pointer;background:#fff;line-height:1.4}
+.drvopt input{margin-top:3px;width:18px;height:18px;flex:none}
+.drvopt.on{border-color:#2563eb;background:#eff5ff;box-shadow:inset 0 0 0 1px #2563eb}
+.drvneed{color:#64748b}
+.drvhint{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:.92em;line-height:1.5}
+.drvempty{padding:10px 0}
+textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace;font-size:13px}
