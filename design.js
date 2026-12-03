@@ -53,9 +53,10 @@ function dCsv(name,head,rows){
 }
 
 /* ---------- 불러오기와 전환 ---------- */
-async function loadDesign(){
+function loadDesign(){
+  if(DS.loading)return DS.loading;   // 같은 불러오기를 두 번 보내지 않는다
   DS.err='';$('design').innerHTML='<div class="dbox">설계도서를 불러오는 중</div>';
-  try{const d=await api('d_data');DS.recs=d.records;DS.perm=d.perm;DS.ver=d.version||'이전 버전'}catch(e){DS.recs=null;DS.err=e.message}
+  return DS.loading=(async()=>{try{const d=await api('d_data');DS.recs=d.records;DS.perm=d.perm;DS.ver=d.version||'이전 버전'}catch(e){DS.recs=null;DS.err=e.message}finally{DS.loading=null}})();
 }
 async function showDesign(){
   if(D_ADMIN[DS.page])DS.page=DS.back&&!D_ADMIN[DS.back.page]?DS.back.page:'list';document.body.classList.remove('admin');
@@ -786,19 +787,19 @@ function dParseAi(text){
       commentKo:S(o.commentKo)+(S(o.basis)?'\n근거: '+S(o.basis):''),commentEn:S(o.commentEn),pi:S(o.permitImpact),impact:[S(o.permitImpact)&&S(o.permitImpact)!=='없음'?'['+S(o.permitImpact)+']':'',S(o.impact)].filter(Boolean).join(' '),desc:S(o.commentKo)}}).filter(Boolean);
 }
 const D_KIND_KO={issue:'오류',comment:'검토의견',overview:'설계개요',change:'변경 이력',followup:'반영 확인'};
-/** 가져온 항목 하나 등록 */
-async function dAiRegister(s,it,P){
+/** 가져온 항목을 저장할 기록으로 만든다 (여러 건을 한 번에 보냄) */
+function dAiRecord(s,it,P){
   const src='AI 검토 '+dToday()+' · '+(P.name||'')+' 가져옴 · 사람 확인 전';
   if(it.kind==='followup'){const r0=dRec(it.id);if(!r0||r0.project!==s.id)throw new Error('이 현장에 없는 ID입니다');
     const line=dToday()+' AI 확인: '+it.result+(it.revision?' ('+it.revision+')':'')+(it.evidence?' · '+it.evidence:'');
     const nd=Object.assign({},r0.data,{aiFollow:(r0.data.aiFollow?r0.data.aiFollow+'\n':'')+line});
-    const r=await api('d_save',{record:{id:r0.id,project:s.id,kind:r0.kind,data:nd}});DS.recs[DS.recs.indexOf(r0)]=r.record;return r0.id+'에 기록'}
+    return {record:{id:r0.id,project:s.id,kind:r0.kind,data:nd},old:r0,ok:r0.id+'에 기록'}}
   let data;
   if(it.kind==='overview')data={metric:it.metric,value:it.value,unit:it.unit,tower:it.tower,floor:it.floor,source:it.source,revision:it.revision,notes:src+(it.note?' · 의견: '+it.note:'')};
   else if(it.kind==='change')data={title:it.title,before:it.before,after:it.after,fromRevision:it.fromRevision,toRevision:it.toRevision,tower:it.tower,floor:it.floor,evidence:it.evidence,impact:it.impact,reviewerNote:it.note||'',reviewSource:src+(it.edited?' · 담당자 수정':'')};
   else data={title:it.title,priority:it.priority,certainty:it.certainty,tower:it.tower,floor:it.floor,grid:it.grid,archValue:it.archValue,strValue:it.strValue,
     commentKo:it.commentKo,commentEn:it.commentEn,impact:it.impact,reviewerNote:it.note||'',status:'미조치',assignee:it.who||'',reviewSource:src+(it.edited?' · 담당자 수정':'')};
-  const r=await api('d_save',{record:{id:'',project:s.id,kind:it.kind,data:data}});DS.recs.push(r.record);return '등록됨 '+r.record.id;
+  return {record:{id:'',project:s.id,kind:it.kind,data:data}};
 }
 function dReview(box,s){
   const P=dP();
@@ -909,9 +910,13 @@ function dReview(box,s){
     if(miss.length){miss.forEach(it=>{it.st.textContent='담당자 의견 필요';it.st.className='warn'});msg.textContent='담당자 의견이 없는 항목이 '+miss.length+'건 있습니다. 항목별로 적거나 위 "일괄 담당자 의견"을 채우세요.';
       const f=miss[0];if(f.tr.nextSibling.hidden)f.tr.querySelector('.drvrowact button').click();f.tr.scrollIntoView({behavior:'smooth',block:'center'});return}
     run.disabled=true;let ok=0,bad=0;const cnt={};
-    for(let i=0;i<L.length;i++){const it=L[i];it.note=it.note||bulk;it.who=who;msg.textContent=(i+1)+' / '+L.length+' 등록 중';
-      try{it.st.textContent=await dAiRegister(s,it,P);it.done=true;it.chk.disabled=true;it.st.className='ok';ok++;cnt[it.kind]=(cnt[it.kind]||0)+1}
-      catch(e){it.st.textContent=e.message;it.st.className='warn';bad++}}
+    const jobs=[];L.forEach(it=>{it.note=it.note||bulk;it.who=who;try{jobs.push({it:it,r:dAiRecord(s,it,P)})}catch(e){it.st.textContent=e.message;it.st.className='warn';bad++}});
+    for(let i=0;i<jobs.length;i+=50){const part=jobs.slice(i,i+50);msg.textContent=(i+part.length)+' / '+jobs.length+' 등록 중 (한 번에 보냄)';
+      let res;try{res=(await api('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){part.forEach(j=>{j.it.st.textContent=e.message;j.it.st.className='warn';bad++});continue}
+      part.forEach((j,k)=>{const x=res[k]||{},it=j.it;
+        if(x.error){it.st.textContent=x.error;it.st.className='warn';bad++;return}
+        if(j.r.old)DS.recs[DS.recs.indexOf(j.r.old)]=x.record;else DS.recs.push(x.record);
+        it.st.textContent=j.r.ok||'등록됨 '+x.record.id;it.done=true;it.chk.disabled=true;it.st.className='ok';ok++;cnt[it.kind]=(cnt[it.kind]||0)+1})}
     msg.textContent='등록 '+ok+'건 ('+Object.keys(cnt).map(k=>(k==='issue'?'오류대장':D_KIND_KO[k])+' '+cnt[k]).join(', ')+')'+(bad?', 실패 '+bad+'건':'')+'.';
     if(ok){const go=el('div','rowx');[['issue','오류대장 보기'],['comment','검토의견 보기']].filter(([k])=>cnt[k]).forEach(([k,l])=>go.append(dBtn(l,'',()=>dGoIssues(s,k))));msg.append(go)}
     run.disabled=false;setSave('AI 검토 결과 '+ok+'건을 등록했습니다.')}
@@ -1050,7 +1055,7 @@ function dAiJobsBox(box,s){
       const fresh=r.jobs.find(j=>j.status==='ended'&&!j.costed&&!DS.aiDone[j.id]);   // 막 끝난 검토는 자동으로 결과 채우기
       if(fresh){DS.aiDone[fresh.id]=1;setTimeout(()=>{const b=[...tw.querySelectorAll('button')].find(x=>x.textContent==='결과 불러오기');if(b)b.click()},300)}
       info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+r.limit:'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
-      clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,20000)}
+      clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,10000)}
     catch(e){info.textContent=e.message}}
   function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 왼쪽에서 PDF를 고르고 "신청"을 누르세요.'));return}
     const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패',empty:'답변 없음 · 다시 신청'};
