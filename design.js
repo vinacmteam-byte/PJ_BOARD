@@ -822,7 +822,7 @@ function dPdfCut(box,s,opt,updReq){
       for(const o of outs)parts=parts.concat(await dSplitOut(o,say));
       if(parts.length>20)throw new Error('나눈 조각이 '+parts.length+'개라 너무 많습니다 (최대 20개). 쪽 범위를 줄이세요.');
       opt.attach=parts.map(o=>o.name+' ('+o.count+'쪽): '+o.map);updReq();
-      const prompt=(document.querySelector('textarea.dreq')||{}).value||'';
+      const prompt=(document.querySelector('textarea[aria-label="검토 요청서"]')||{}).value||'';
       const files=[];
       for(let i=0;i<parts.length;i++){const o=parts[i];
         const up=await dUpload(s.id,new File([o.blob],o.name,{type:'application/pdf'}),p=>say('올리는 중 '+(i+1)+'/'+parts.length+' · '+Math.round(p*100)+'%'),'AI');
