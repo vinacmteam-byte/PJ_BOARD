@@ -53,6 +53,15 @@ button:focus-visible,select:focus-visible,input:focus-visible,.bar:focus-visible
 
 .top{flex:none;background:var(--surface);border-bottom:1px solid var(--rule);padding:8px 16px;display:flex;flex-direction:column;gap:8px}
 .bar1,.bar2{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.crumb{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;font-size:14px;border-top:1px solid var(--rule);margin:0 -16px;padding:6px 16px 0}
+.crumb .croot{color:var(--muted)}.crumb .csep{color:#9ca3af}
+.crumb .clink{border:0;background:transparent;padding:4px 6px;color:inherit}
+.crumb .clink:hover{text-decoration:underline}
+.xlink{border:1px solid #bfdbfe!important;background:#eff6ff!important;color:#1d4ed8!important;border-radius:999px!important;padding:3px 12px!important;font-size:13px;font-weight:600}
+.xlink:hover{background:#dbeafe!important}
+.pi .xlink{display:inline-block;margin:2px 0 4px;padding:1px 10px!important;font-size:12px}
+body:not(.design) .designonly{display:none}
+
 h1{font-family:var(--font-display);font-size:18px;font-weight:600;margin:0 6px 0 0}
 .grp{display:inline-flex;gap:4px;align-items:center}
 .sep{width:1px;height:22px;background:var(--rule)}
@@ -192,7 +201,8 @@ body.design #home,body.design .main,body.design .bar2,body.design .bar3,body.des
 .dkv .warn b{color:var(--push)} .dkv .bad b{color:var(--late)}
 .dflag{font-size:12px;color:var(--push);font-weight:600}
 /* 전체 현황: 짙은 띠 */
-body.home .top{background:#14213a;border-bottom:0;color:#fff;padding:14px 28px 4px}
+body.home .top{background:#14213a;border-bottom:0;color:#fff;padding:14px 28px 8px}
+body.home .crumb{border-top-color:#2c3a57;margin:0 -28px;padding:8px 28px 0}
 body.home .top h1{color:#fff}
 body.home .top .note,body.home #save{color:#c5cedd}
 body.home #save.bad{color:#ffb4a8}
@@ -266,7 +276,6 @@ button.kpi{cursor:pointer;color:var(--muted)}
 .chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
 .legend2{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
 .menu{position:relative}
-.jumpback{border-color:#2563eb;color:#1d4ed8;font-weight:600;background:#eff6ff}
 .admmenu>button{border-color:#b45309;color:#92400e;font-weight:700}
 body.admin #tabPM,body.admin #tabDS{opacity:.85}
 .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column;min-width:200px}
@@ -319,31 +328,16 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031357">
+<link rel="stylesheet" href="design.css?v=12031430">
 </head>
 <body class="home">
 <div class="top">
   <div class="bar1">
     <h1>DECV 프로젝트 관리</h1>
-    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트 관리</button><button id="tabDS" type="button" aria-pressed="false">설계도서 관리</button></nav>
-    <button id="jumpback" type="button" class="jumpback" hidden></button>
-    <button id="homebtn" type="button" class="boardonly" title="전체 사업 현황으로">← 전체 현황</button>
-    <select id="proj" class="boardonly projsel" aria-label="프로젝트 선택"></select>
-    <span class="note homeonly" id="today2"></span>
+    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트</button><button id="tabDS" type="button" aria-pressed="false">설계도서</button></nav>
     <span class="grow"></span>
     <span id="save" role="status">불러오는 중</span>
-    <span class="grp boardonly"><button id="undo" type="button" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button><button id="redo" type="button" title="다시 실행 (Ctrl+Y)">↷ 다시 실행</button></span>
-    <button id="savebtn" type="button" class="primary boardonly" title="Ctrl+S">저장</button>
-    <div class="menu boardonly">
-      <button id="menubtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menupop">관리 메뉴 ▾</button>
-      <div class="menu-pop" id="menupop" role="menu" hidden>
-        <button id="reload" type="button" role="menuitem" title="편집을 버리고 마지막 저장 상태로">저장본 불러오기</button>
-        <button id="base" type="button" role="menuitem">초기 상태 불러오기</button>
-        <button id="baseset" type="button" role="menuitem">지금을 초기 상태로</button>
-        <hr>
-        <button id="tplbtn" type="button" role="menuitem" title="T0 상품 확정부터 현장 비딩 가능까지 일정 틀을 넣습니다">특화도서 일정 틀 넣기</button>
-      </div>
-    </div>
+    <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
     <div class="menu admmenu" id="admwrap" hidden>
       <button id="admbtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="admpop">관리자 ▾</button>
       <div class="menu-pop" id="admpop" role="menu" hidden>
@@ -356,11 +350,33 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
         <button id="admai" type="button" role="menuitem" title="월별·현장별 AI 검토 비용과 한도">AI 사용량</button>
       </div>
     </div>
-    <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
+  </div>
+  <nav class="crumb" id="crumbbar" aria-label="현재 위치">
+    <span class="croot" id="croot">프로젝트</span><span class="csep">›</span>
+    <b class="homeonly">전체 현황</b>
+    <span class="note homeonly" id="today2"></span>
     <span class="note homeonly" id="who2"></span>
+    <button id="homebtn" type="button" class="clink boardonly" title="전체 사업 현황으로">전체 현황</button><span class="csep boardonly">›</span>
+    <select id="proj" class="boardonly projsel" aria-label="프로젝트 선택"></select>
+    <button id="pmlink" type="button" class="xlink boardonly" hidden></button>
+    <span id="dcrumb" class="designonly"></span>
+    <span class="grow"></span>
+    <span class="grp boardonly"><button id="undo" type="button" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button><button id="redo" type="button" title="다시 실행 (Ctrl+Y)">↷ 다시</button></span>
+    <button id="savebtn" type="button" class="primary boardonly" title="Ctrl+S">저장</button>
+    <div class="menu boardonly">
+      <button id="menubtn" type="button" title="이 사업 관리 메뉴" aria-haspopup="true" aria-expanded="false" aria-controls="menupop">⋯ 메뉴</button>
+      <div class="menu-pop" id="menupop" role="menu" hidden>
+        <button id="reload" type="button" role="menuitem" title="편집을 버리고 마지막 저장 상태로">저장본 불러오기</button>
+        <button id="base" type="button" role="menuitem">초기 상태 불러오기</button>
+        <button id="baseset" type="button" role="menuitem">지금을 초기 상태로</button>
+        <hr>
+        <button id="tplbtn" type="button" role="menuitem" title="T0 상품 확정부터 현장 비딩 가능까지 일정 틀을 넣습니다">특화도서 일정 틀 넣기</button>
+      </div>
+    </div>
     <button id="reload2" type="button" class="homeonly">새로 고침</button>
     <button id="addproj" type="button" class="homeonly">사업 추가</button>
-  </div>
+    <span id="dcrumbR" class="designonly"></span>
+  </nav>
   <div class="bar2"><div class="stats" id="stats"></div></div>
   <div class="bar3">
     <div class="chips" id="filter" role="group" aria-label="보기">
@@ -494,7 +510,7 @@ async function load(){
     $('who2').textContent=$('who').textContent;
     openProject(true);setSave('저장된 상태입니다');
     if(view==='home')showHome();
-    if(typeof loadDesign==='function')(dPre||(DS.recs?null:loadDesign())||Promise.resolve()).then(()=>{if(view==='design')renderDesign();else{render();if(view==='home')renderHome()}});   // 설계도서 일정을 일정표에 함께 표시
+    if(typeof loadDesign==='function')(dPre||(DS.recs?null:loadDesign())||Promise.resolve()).then(()=>{updPmLink();if(view==='design')renderDesign();else{render();if(view==='home')renderHome()}});   // 설계도서 일정을 일정표에 함께 표시
   }catch(e){setSave('불러오지 못했습니다: '+e.message,true)}
   busy=false;updateTools();
 }
@@ -517,14 +533,7 @@ function designMarks(site){
   });
   return out.filter(m=>!isNaN(m.d)).sort((a,b)=>a.d-b.d);
 }
-/* 두 화면 사이를 오갈 때 "돌아가기" 기억: 프로젝트 관리 ↔ 설계도서 관리 */
-let JUMP=null;
-function setJump(label,back){JUMP=label?{label:label,back:back}:null;const b=$('jumpback');b.hidden=!JUMP;if(JUMP){b.textContent='← '+label;b.title=label+'(으)로 돌아갑니다'}}
-$('jumpback').onclick=()=>{const j=JUMP;setJump(null);if(j)j.back()};
-function openSite(site){if(typeof showDesign!=='function')return;
-  const from=view,pj=project;
-  setJump(from==='board'?pj+' 일정표':'전체 현황',()=>{if(from==='board'){if(pj!==project&&PROJECTS.indexOf(pj)>=0){project=pj;$('proj').value=pj;openProject(false)}showBoard()}else showHome()});
-  DS.page='site';DS.site=site;DS.sub='overview';showDesign()}
+function openSite(site){if(typeof showDesign!=='function')return;DS.page='site';DS.site=site;DS.sub=(DS.subOf&&DS.subOf[site])||'overview';showDesign()}
 function siteSelect(){
   const se=el('select','dsitesel');se.setAttribute('aria-label','이 사업과 연결할 설계도서 현장');se.title='이 사업과 연결할 설계도서 현장 (관리자)';
   const cur=PSITE[project]||'';
@@ -545,10 +554,24 @@ function openProject(scrollToday){
   undoStack=[];redoStack=[];lastSnap=savedSnap=snap();
   render();
   if(scrollToday)goToday();
+  updPmLink();if(view==='board')navPush();
 }
-function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'));$('tabDS').setAttribute('aria-pressed',String(view==='design'))}
-function showHome(){view='home';document.body.classList.remove('design','admin');document.body.classList.add('home');setTabs();renderHome()}
-function showBoard(){view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday()}
+function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));$('croot').textContent=view==='design'?'설계도서':'프로젝트';updPmLink()}
+/* 일정표 ↔ 설계도서 연결 칩: 같은 자리, 같은 모양 */
+function updPmLink(){const b=$('pmlink');const site=project&&siteOf(project);const ok=site&&DREADY()&&DS.recs.some(r=>r.id===site);b.hidden=!ok;if(ok){b.textContent='⇄ 설계도서 '+site;b.title='설계도서 관리에서 '+site+' 열기 (마지막에 보던 탭)';b.onclick=()=>openSite(site)}}
+/* 브라우저 뒤로·앞으로(Alt+←/→)로 화면 이동을 되짚는다 */
+let NAVLOCK=false;
+function navState(){const D=typeof DS!=='undefined'?DS:{};return {v:view,p:project,dp:D.page,ds:D.site,dsub:D.sub,ik:D.ik}}
+function navPush(){if(NAVLOCK||typeof history==='undefined')return;const st=navState(),cur=history.state;
+  if(cur&&JSON.stringify(cur)===JSON.stringify(st))return;if(!cur)history.replaceState(st,'');else history.pushState(st,'')}
+window.addEventListener('popstate',ev=>{const st=ev.state;if(!st)return;NAVLOCK=true;
+  try{if(st.v==='design'&&typeof showDesign==='function'){DS.page=st.dp||'list';DS.site=st.ds;DS.sub=st.dsub||'overview';DS.ik=st.ik;showDesign()}
+    else{if(st.p&&st.p!==project&&PROJECTS.indexOf(st.p)>=0){if(dirty()&&!window.confirm('"'+project+'"에 저장하지 않은 변경이 있습니다. 버리고 이동할까요?')){NAVLOCK=false;history.pushState(navState(),'');return}
+        project=st.p;$('proj').value=st.p;openProject(false);setSave('저장된 상태입니다')}
+      if(st.v==='home')showHome();else showBoard()}}
+  finally{NAVLOCK=false}});
+function showHome(){view='home';document.body.classList.remove('design','admin');document.body.classList.add('home');setTabs();renderHome();navPush()}
+function showBoard(){view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday();navPush()}
 function openCard(p){
   if(p!==project&&saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}
   if(p!==project){
@@ -631,7 +654,7 @@ function renderHome(){
   S.forEach(s=>{
     const row=el('div','prow2');row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label',s.p+' 일정표 열기');
     row.onclick=()=>openCard(s.p);row.onkeydown=ev=>{if(ev.target===row&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();openCard(s.p)}};
-    const pi=el('div','pi');pi.append(el('b','',esc(s.p)));{const st=siteOf(s.p);if(st)pi.append(el('span','dsitetag','설계도서 '+esc(st)))}
+    const pi=el('div','pi');pi.append(el('b','',esc(s.p)));{const st=siteOf(s.p);if(st&&DREADY()&&DS.recs.some(r=>r.id===st)){const x=el('button','xlink','⇄ 설계도서 '+esc(st));x.type='button';x.title='설계도서 관리에서 '+st+' 열기';x.onclick=ev=>{ev.stopPropagation();openSite(st)};pi.append(x)}}
     const cls=s.late.length?'bad':s.push.length?'warn':'ok';
     const fin=s.gap>0?'완료 '+s.gap+'근무일 늦어짐':'완료일은 계획대로';
     const state=!s.ids.length?'업무 없음':[s.late.length?'기한 초과 '+s.late.length+'건':'',s.push.length?'밀림 '+s.push.length+'건':'',fin+' ('+fmt(s.fE)+')'].filter(Boolean).join(' · ');
@@ -1204,7 +1227,7 @@ function renderStats(R){
   const late=LV.filter(i=>R[i].late).length,push=LV.filter(i=>!R[i].late&&R[i].st!=='done'&&R[i].endShift>0).length;
   const kb=(k,v,cls,on)=>{const n=el(on?'button':'div','kpi '+cls);if(on){n.type='button';n.title='밀림과 기한 초과만 보기';n.onclick=on}n.append(el('span','',k),el('b','c',v));box.append(n)};
   const risk=()=>setFilter(filter==='risk'?'all':'risk');
-  {const site=siteOf(project);if(site&&DREADY()&&DS.recs.some(r=>r.id===site)){const x=dSiteStats(site);const n=el('button','kpi wide dkpi');n.type='button';n.title='설계도서 관리에서 '+site+' 열기';n.onclick=()=>openSite(site);
+  {const site=siteOf(project);if(site&&DREADY()&&DS.recs.some(r=>r.id===site)){const x=dSiteStats(site);const n=el('div','kpi wide dkpi');
     n.append(el('span','','설계도서 · '+esc(site)),el('span','v',esc(x.next?'다음 '+(x.next.per?dPeriodLabel(x.next.d.slice(0,7)):x.next.d)+' · '+x.next.label:'다음 목표 미설정')),
       el('span','d '+(x.open||x.late?'warn':''),esc('미해결 의견 '+x.open+' · 인허가 보완 '+x.supp+' · 기한 경과 '+x.late)));box.append(n)}}
   kb('기한 초과',late+'건',late?'bad':'',late?risk:null);
@@ -1353,7 +1376,7 @@ function renderBoard(R){
    if(DREADY()&&(site||PERMS.all)){
     const lane=el('div','row lane dlane');const ll=el('div','left');ll.style.width=LEFT+'px';
     const marks=site?designMarks(site):[];
-    if(site){const a=el('button','dlink2','설계도서 · '+esc(site)+' ↗');a.type='button';a.title='설계도서 관리에서 '+site+' 현장 열기';a.onclick=ev=>{ev.stopPropagation();openSite(site)};ll.append(a,el('span','ow',marks.length+'개 일정'))}
+    if(site){const a=el('button','dlink2','⇄ 설계도서 '+esc(site));a.type='button';a.title='설계도서 관리에서 '+site+' 현장 열기';a.onclick=ev=>{ev.stopPropagation();openSite(site)};ll.append(a,el('span','ow',marks.length+'개 일정'))}
     else ll.append(el('span','ow','설계도서 현장 연결 안 됨'));
     if(PERMS.all)ll.append(siteSelect());
     const lr=el('div','right');lr.style.width=W+'px';
@@ -1529,7 +1552,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12031357"></script>
+<script src="design.js?v=12031430"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>

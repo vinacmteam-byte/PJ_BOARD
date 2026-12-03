@@ -1,5 +1,5 @@
 /* DECV 프로젝트 관리 · 설계도서 관리 화면 */
-#design{font-size:15px;line-height:1.55;padding:24px max(28px,calc((100% - 1720px)/2)) 40px}
+#design{font-size:15px;line-height:1.55;padding:20px 28px 40px}
 #design button,#design select,#design input,#design textarea{font-size:inherit}
 #design .note{font-size:13.5px}
 #design .why{font-size:14px}

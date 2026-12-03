@@ -63,7 +63,7 @@ function loadDesign(){
 async function showDesign(){
   if(D_ADMIN[DS.page])DS.page=DS.back&&!D_ADMIN[DS.back.page]?DS.back.page:'list';document.body.classList.remove('admin');
   view='design';document.body.classList.remove('home');document.body.classList.add('design');setTabs();
-  if(!DS.recs)await loadDesign();renderDesign();
+  if(!DS.recs)await loadDesign();renderDesign();if(typeof navPush==='function')navPush();
 }
 /** 관리자 화면 (오른쪽 위 관리자 메뉴에서 연다) */
 const D_ADMIN={keys:'열쇠 관리',access:'접속 기록',aiuse:'AI 사용량'};
@@ -77,25 +77,33 @@ function adminBack(){const b=DS.back||{view:'home',page:'list'};document.body.cl
   if(b.view==='design')showDesign();else if(b.view==='board'){document.body.classList.remove('design');showBoard()}else{document.body.classList.remove('design');showHome()}}
 /** 설계도서 → 프로젝트 일정표로 갈 때, 돌아올 자리를 기억 */
 function dToPM(s,p){const pg=DS.page,st=DS.site,sub=DS.sub,ik=DS.ik,top=$('design').scrollTop;
-  if(typeof setJump==='function')setJump(s.id+' 설계도서',()=>{DS.page=pg;DS.site=st;DS.sub=sub;DS.ik=ik;showDesign().then(()=>{$('design').scrollTop=top})});
+  (DS.subOf=DS.subOf||{})[st]=sub;DS.topOf=DS.topOf||{};DS.topOf[st]=top;
   openCard(p)}
-function dGo(page,site,sub){DS.page=page;if(site!==undefined)DS.site=site;if(sub)DS.sub=sub;renderDesign();$('design').scrollTop=0}
+/** 2단 위치 바: 설계도서 › 현장 목록 · 단계 Tracker › 현장 ▾  ⇄ 일정표 */
+function projOfSite(id){return typeof EXTERNAL!=='undefined'&&EXTERNAL||typeof siteOf!=='function'?[]:(typeof PROJECTS!=='undefined'?PROJECTS:[]).filter(p=>siteOf(p)===id)}
+function dCrumb(P){const c=$('dcrumb'),r=$('dcrumbR');if(!c)return;c.innerHTML='';r.innerHTML='';
+  if(D_ADMIN[DS.page]){c.append(el('b','','관리자'),el('span','csep','›'),el('span','',esc(D_ADMIN[DS.page])));return}
+  const lk=(t,pg)=>{const b=el('button','clink',esc(t));b.type='button';if(DS.page===pg)b.style.fontWeight='700';b.onclick=()=>dGo(pg,null);return b};
+  c.append(lk('현장 목록','list'),el('span','csep','·'),lk('단계 Tracker','track'));
+  if(DS.page==='site'&&DS.site){const sites=(DS.recs||[]).filter(r=>r.kind==='project').sort((a,b)=>a.id<b.id?-1:1);
+    const sel=el('select','projsel');sel.setAttribute('aria-label','현장 선택');sites.forEach(r=>{const o=el('option');o.value=r.id;o.textContent=r.id;sel.append(o)});sel.value=DS.site;
+    sel.onchange=()=>{(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;dGo('site',sel.value,(DS.subOf[sel.value])||'overview')};
+    c.append(el('span','csep','›'),sel);
+    const s=dRec(DS.site),pj=typeof projOfSite==='function'?projOfSite(DS.site):[];
+    if(s&&!P.external)pj.forEach(p=>{const b=el('button','xlink','⇄ 일정표 '+esc(p));b.type='button';b.title='프로젝트 관리에서 '+p+' 일정표 열기';b.onclick=()=>dToPM(s,p);c.append(b)})}
+  r.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||''))));
+  r.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
+}
+function dGo(page,site,sub){DS.page=page;if(site!==undefined&&site!==null)DS.site=site;if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
 
 /* ---------- 바깥 틀 ---------- */
 function renderDesign(){
   const box=$('design');box.innerHTML='';
   const P=dP();
-  if(D_ADMIN[DS.page]&&P.all){const nv=el('div','dnav dadmin');nv.append(dBtn('← 돌아가기','',()=>adminBack()),el('h2','','관리자 · '+D_ADMIN[DS.page]),el('span','grow'));
+  if(D_ADMIN[DS.page]&&P.all){dCrumb(P);const nv=el('div','dnav dadmin');nv.append(dBtn('← 돌아가기','',()=>adminBack()),el('h2','','관리자 · '+D_ADMIN[DS.page]),el('span','grow'));
     const sw=el('div','tabs');Object.keys(D_ADMIN).forEach(k=>{const b=dBtn(D_ADMIN[k],'',()=>showAdmin(k));b.setAttribute('aria-pressed',String(DS.page===k));sw.append(b)});nv.append(sw);box.append(nv);
     return DS.page==='keys'?dKeysPage(box):DS.page==='access'?dAccessPage(box):dAiUsagePage(box)}
-  const nav=el('div','dnav');
-  const t1=dBtn('현장 목록','',()=>dGo('list',null));t1.setAttribute('aria-pressed',String(DS.page==='list'));
-  const t2=dBtn('단계 Tracker','',()=>dGo('track',null));t2.setAttribute('aria-pressed',String(DS.page==='track'));
-  const tg=el('div','tabs dtabs');tg.append(t1,t2);
-  if(DS.page==='site'&&DS.site){const s=dRec(DS.site);const t3=dBtn((s&&s.data.name)||DS.site,'',()=>{});t3.setAttribute('aria-pressed','true');tg.append(t3)}
-  nav.append(tg,el('span','grow'),el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||'')+' · 현장: '+((P.sites||[]).indexOf('*')>=0?'전체':(P.sites||[]).join(', ')||'배정 없음'))));
-  nav.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
-  box.append(nav);
+  dCrumb(P);
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
     if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','구글 시트 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));box.append(e);return}
   if(!(DS.recs||[]).length){box.append(dImportBox(true));return}
@@ -173,8 +181,6 @@ function dSite(box){
   const ht=el('div');ht.append(el('div','deyebrow','DESIGN COORDINATION / '+esc(s.id)),el('h2','',esc(d.name||s.id)),el('div','note',esc([d.subtitle,d.focus].filter(Boolean).join(' · '))));
   const bs=el('div','dbase');const bd=d.baselineDrawing&&dRec(d.baselineDrawing);
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준도서 연결 필요')));
-  if(!EXTERNAL&&typeof siteOf==='function'){const pj=(typeof PROJECTS!=='undefined'?PROJECTS:[]).filter(p=>siteOf(p)===s.id);
-    if(pj.length){const lk=el('div','dpmlink');lk.append(el('span','note','프로젝트 관리'));pj.forEach(p=>lk.append(dBtn(p+' 일정표 ↗','icon',()=>dToPM(s,p))));ht.append(lk)}}
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   const tg=el('div','tabs dsub');
   const cnt=k=>dBy(s.id,k).length;
