@@ -266,6 +266,8 @@ button.kpi{cursor:pointer;color:var(--muted)}
 .chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
 .legend2{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
 .menu{position:relative}
+.admmenu>button{border-color:#b45309;color:#92400e;font-weight:700}
+body.admin #tabPM,body.admin #tabDS{opacity:.85}
 .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column;min-width:200px}
 .menu-pop[hidden]{display:none}
 .menu-pop button{border:0;text-align:left;padding:8px 10px;border-radius:5px}
@@ -316,7 +318,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031344">
+<link rel="stylesheet" href="design.css?v=12031346">
 </head>
 <body class="home">
 <div class="top">
@@ -341,6 +343,12 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
         <button id="partbtn" type="button" role="menuitem">파트 관리</button>
         <hr>
         <button id="tplbtn" type="button" role="menuitem" title="T0 상품 확정부터 현장 비딩 가능까지 일정 틀을 넣습니다">특화도서 일정 틀 넣기</button>
+      </div>
+    </div>
+    <div class="menu admmenu" id="admwrap" hidden>
+      <button id="admbtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="admpop">관리자 ▾</button>
+      <div class="menu-pop" id="admpop" role="menu" hidden>
+        <button id="admkeys" type="button" role="menuitem" title="사내·외부 접속 열쇠 발급, 권한, 만료, 교체">열쇠 관리</button>
       </div>
     </div>
     <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
@@ -475,6 +483,7 @@ async function load(){
     const s=$('proj');s.innerHTML='';
     PROJECTS.forEach(p=>{const o=el('option');o.value=p;o.textContent=p;s.append(o)});
     s.value=project||'';
+    $('admwrap').hidden=!PERMS.all;
     $('who').textContent=PERMS.name+' · 편집: '+(PERMS.all?'전체':(PERMS.parts.length?PERMS.parts.join(', '):'없음'));
     $('who2').textContent=$('who').textContent;
     openProject(true);setSave('저장된 상태입니다');
@@ -525,8 +534,8 @@ function openProject(scrollToday){
   if(scrollToday)goToday();
 }
 function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'));$('tabDS').setAttribute('aria-pressed',String(view==='design'))}
-function showHome(){view='home';document.body.classList.remove('design');document.body.classList.add('home');setTabs();renderHome()}
-function showBoard(){view='board';document.body.classList.remove('home','design');setTabs();render();goToday()}
+function showHome(){view='home';document.body.classList.remove('design','admin');document.body.classList.add('home');setTabs();renderHome()}
+function showBoard(){view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday()}
 function openCard(p){
   if(p!==project&&saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}
   if(p!==project){
@@ -1442,6 +1451,14 @@ menuBtn.onclick=ev=>{ev.stopPropagation();menu(menuPop.hidden)};
 menuPop.addEventListener('click',ev=>{if(ev.target.closest('button'))menu(false)});
 document.addEventListener('click',ev=>{if(!menuPop.hidden&&!ev.target.closest('.menu'))menu(false)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!menuPop.hidden){menu(false);menuBtn.focus()}});
+/* 관리자 메뉴 (관리자 열쇠만 보임) */
+const admBtn=$('admbtn'),admPop=$('admpop');
+function admMenu(open){admPop.hidden=!open;admBtn.setAttribute('aria-expanded',String(open));if(open)admPop.querySelector('button').focus()}
+admBtn.onclick=ev=>{ev.stopPropagation();admMenu(admPop.hidden)};
+admPop.addEventListener('click',ev=>{if(ev.target.closest('button'))admMenu(false)});
+document.addEventListener('click',ev=>{if(!admPop.hidden&&!ev.target.closest('.admmenu'))admMenu(false)});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!admPop.hidden){admMenu(false);admBtn.focus()}});
+$('admkeys').onclick=()=>{if(typeof showAdmin==='function')showAdmin('keys')};
 
 /* 여러 업무 선택: 한 번에 삭제, 상태 변경 */
 let picking=false,lastPick=null;const multi=new Set();
@@ -1494,7 +1511,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 load();
 </script>
-<script src="design.js?v=12031344"></script>
+<script src="design.js?v=12031346"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>
