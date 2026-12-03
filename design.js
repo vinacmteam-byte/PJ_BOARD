@@ -893,7 +893,7 @@ function dReview(box,s){
     const top=el('div','drvbulk');
     const who=el('input');who.placeholder='담당자';who.value=P.name||'';who.setAttribute('aria-label','담당자');
     const bulk=el('input');bulk.placeholder='일괄 담당자 의견 (항목별 의견이 없을 때 적용). 예) 도면 확인함, 설계사 회신 요청';bulk.setAttribute('aria-label','일괄 담당자 의견');
-    const all=el('label','note');const ac=el('input');ac.type='checkbox';ac.checked=true;ac.onchange=()=>L.forEach(it=>{if(!it.done){it.chk.checked=ac.checked;it.tr.classList.toggle('off',!ac.checked)}});all.append(ac,' 전체 선택');
+    const all=el('label','note');const ac=el('input');ac.type='checkbox';ac.checked=true;ac.onchange=()=>L.forEach(it=>{if(!it.done){it.chk.checked=ac.checked;it.tr.classList.toggle('drvoff',!ac.checked)}});all.append(ac,' 전체 선택');
     const mode=el('select');mode.setAttribute('aria-label','등록 방식');[['each','등록 방식: 항목마다 따로'],['bundle','등록 방식: 보낼 곳별로 1건으로 묶기']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;mode.append(o)});
     const btitle=el('input');btitle.setAttribute('aria-label','묶음 제목');btitle.value='AI 검토 '+dToday()+' · '+(D_RV.filter(r=>(opt.types||[]).indexOf(r.k)>=0).map(r=>r.t).join(', ')||'검토 결과');btitle.hidden=true;
     const mhint=el('small','note','');
@@ -901,7 +901,7 @@ function dReview(box,s){
     top.append(all,who,bulk);const top2=el('div','drvbulk2');top2.append(mode,btitle,mhint);pv.append(top,top2);
     const tb=el('table','dt');const th=el('tr');['','보낼 곳','내용 · 담당자 의견','중요도','위치'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);tb.append(thd);const bd=el('tbody');
     const PRI=Object.keys(D_PRI);
-    L.forEach(it=>{it.note='';const tr=el('tr');it.tr=tr;const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;c.onchange=()=>tr.classList.toggle('off',!c.checked);
+    L.forEach(it=>{it.note='';const tr=el('tr');it.tr=tr;const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;c.onchange=()=>tr.classList.toggle('drvoff',!c.checked);
       it.st=el('small');const td0=el('td');td0.append(c);
       const td1=el('td');
       if(it.kind==='issue'||it.kind==='comment'){const sel=el('select','drvdest');sel.setAttribute('aria-label','보낼 곳');[['issue','오류대장'],['comment','검토의견']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;sel.append(o)});sel.value=it.kind;sel.onchange=()=>{it.kind=sel.value};td1.append(sel)}

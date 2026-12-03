@@ -197,7 +197,7 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 .drvbulk{display:grid;grid-template-columns:auto 140px 1fr;gap:6px;align-items:center;margin-bottom:8px}
 .drvbulk label{display:flex;gap:4px;align-items:center;white-space:nowrap}
 .drvdest{min-width:96px}
-.dimplist tr.off td{opacity:.45}
+.dimplist tr.drvoff td{opacity:.45}
 .drvedit td{background:#f8fafc}
 .drvform{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;margin-bottom:6px}
 .drvform label{display:flex;flex-direction:column;gap:2px}
