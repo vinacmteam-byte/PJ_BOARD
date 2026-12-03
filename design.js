@@ -366,22 +366,32 @@ function dFileRec(rec,i){const f=rec.data.files[i];return {id:rec.id+'#'+i,_rid:
 function dAnyRec(id){if(!id)return null;const k=String(id).split('#');const r=dRec(k[0]);if(!r)return null;return k.length>1&&dIsBundle(r)&&r.data.files[+k[1]]?dFileRec(r,+k[1]):r}
 async function dFetchFile(rec,onp){
   if(DFILES[rec.id])return DFILES[rec.id];
-  const parts=[];let pos=0,total=1;
-  for(;;){const r=await api('d_dl',{record:rec._rid||rec.id,file:rec._i,start:pos});total=r.total||1;
-    if(r.data){const bin=atob(r.data),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);parts.push(u);pos+=u.length}
-    onp&&onp(Math.min(1,pos/total));if(r.done||!r.data)break}
+  const ask=st=>api('d_dl',{record:rec._rid||rec.id,file:rec._i,start:st});
+  const dec=d=>{const bin=atob(d),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u};
+  const first=await ask(0);const total=first.total||1;const parts=[];let got=0;
+  if(first.data){parts[0]=dec(first.data);got=parts[0].length}
+  onp&&onp(Math.min(1,got/total));
+  if(!first.done&&first.data){const size=parts[0].length,starts=[];for(let p=size;p<total;p+=size)starts.push(p);
+    let next=0;const work=async()=>{while(next<starts.length){const i=next++;let r;
+      for(let t=0;;t++){try{r=await ask(starts[i]);break}catch(e){if(t>=2)throw e;await new Promise(z=>setTimeout(z,1500))}}
+      parts[i+1]=dec(r.data||'');got+=parts[i+1].length;onp&&onp(Math.min(1,got/total))}};
+    await Promise.all([work(),work(),work(),work()])}   // 4개씩 동시에 받는다
   const blob=new Blob(parts,{type:rec.data.fileType||'application/octet-stream'});
   return DFILES[rec.id]={url:URL.createObjectURL(blob),name:rec.data.fileName||rec.id,blob:blob};
 }
+/** 화면 아래 진행 표시 */
+function dProg(t){let b=document.getElementById('dprog');if(!b){b=el('div','dprog');b.id='dprog';b.setAttribute('role','status');document.body.append(b)}
+  if(t==null){b.remove();return}b.textContent=t}
 /** 원본 열기(PDF·이미지는 새 탭) 또는 내려받기 */
 async function dOpen(rec,save){
   if(!dHasFile(rec)){if(rec.data.sourceUrl){window.open(rec.data.sourceUrl,'_blank','noopener');return}
     throw new Error(dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다. 설계파트가 파일을 연결해야 합니다.':'연결된 원본 파일이 없습니다.')}
   const w=!save&&dViewable(rec)?window.open('','_blank'):null;
   if(w)w.document.write('<p style="font:16px sans-serif;padding:24px">원본을 불러오는 중입니다.</p>');
-  try{const f=await dFetchFile(rec,p=>setSave('원본 받는 중 '+Math.round(p*100)+'%'));setSave('원본을 불러왔습니다.');
+  const nm=rec.data.fileName||rec.data.title||'';dProg(nm+' 받는 중 0%'+(rec.data.size?' · '+dSize(rec.data.size):''));
+  try{const f=await dFetchFile(rec,p=>{const t=nm+' 받는 중 '+Math.round(p*100)+'%'+(rec.data.size?' · '+dSize(rec.data.size):'');dProg(t);setSave(t)});dProg(null);setSave('원본을 불러왔습니다.');
     if(w)w.location.href=f.url;else{const a=document.createElement('a');a.href=f.url;a.download=f.name;document.body.append(a);a.click();a.remove()}}
-  catch(e){if(w)w.close();setSave(e.message,true);throw e}
+  catch(e){dProg(null);if(w)w.close();setSave(e.message,true);throw e}
 }
 function dFileCell(r){
   if(dIsBundle(r))return el('small','',esc('도서 묶음 · 파일 '+r.data.files.length+'개 · '+dSize(r.data.files.reduce((a,f)=>a+(f.size||0),0))));
@@ -865,7 +875,7 @@ function dPdfCut(box,s,opt,updReq){
     msg.textContent='준비됐습니다. 방식을 고르고 "신청"을 누르세요.'};
   function picked(){return st.files.filter(f=>f.count&&f.pages&&f.pages.length)}
   function tally(){let n=0,bad=0;st.files.forEach(f=>{if(!f.count)return;const r=dRange(f.range,f.count);f.pages=r.pages;f.bad=r.bad;n+=r.pages.length;bad+=r.bad.length});
-    const m=md.value,cost=((n*4500+20000)*(m==='claude-opus-5-5'?4:2)+16000*(m==='claude-opus-5-5'?20:10))/1e6*0.5;
+    const m=md.value,cost=((n*4500+20000)*(m==='claude-opus-5-5'?4:2)+30000*(m==='claude-opus-5-5'?20:10))/1e6*0.5;
     sum.textContent=n?n+'쪽'+(m!=='chat'?' · 예상 최대 약 $'+cost.toFixed(2)+' (배치 50% 할인 반영)':'')+(n>600&&m!=='chat'?' · 자동 검토는 한 번에 600쪽까지':'')+(bad?' · 잘못된 쪽 범위':''):'PDF를 먼저 고르세요';
     const ty=D_RV.filter(r=>opt.types.indexOf(r.k)>=0);
     need.innerHTML=ty.length?'<b>준비할 도면</b><br>'+ty.map(r=>'· '+esc(r.t)+': '+esc(r.need)).join('<br>'):'<span class="warn">먼저 ①에서 검토 종류를 고르세요.</span>';
@@ -936,14 +946,15 @@ function dAiJobsBox(box,s){
       clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,20000)}
     catch(e){info.textContent=e.message}}
   function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 위에서 PDF를 고르고 "신청"을 누르세요.'));return}
-    const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패'};
+    const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패',empty:'답변 없음 · 다시 신청'};
     tw.append(dTable(['보낸 시각 / 요청자','파일','모델','상태','비용',''],jobs.map(j=>{const act=el('div','rowx');
       if(j.status==='ended')act.append(dBtn('결과 불러오기','primary',async e=>{e.stopPropagation();const b=e.currentTarget;b.disabled=true;b.textContent='불러오는 중';
         try{const r=await api('d_ai_result',{id:j.id});if(r.status!=='ended'){setSave('아직 검토 중입니다.');b.disabled=false;b.textContent='결과 불러오기';return}
+          if(!String(r.text||'').trim()){setSave(r.stop==='max_tokens'?'AI가 생각하다 출력 한도에 걸려 답변이 비었습니다. 한도를 늘렸으니 같은 PDF로 다시 신청해 주세요.':'답변이 비어 있습니다 ('+r.stop+'). 다시 신청해 주세요.',true);load();return}
           const pa=document.querySelector('textarea[aria-label="AI 검토 결과"]');if(pa){pa.value=r.text;pa.scrollIntoView({behavior:'smooth',block:'center'});const ck=[...document.querySelectorAll('button')].find(x=>x.textContent==='내용 확인');if(ck)ck.click()}
           setSave('AI 검토 결과를 불러왔습니다'+(r.cost!=null?' · 비용 약 $'+r.cost:'')+(r.stop==='max_tokens'?' · 답변이 길어 끝이 잘렸을 수 있습니다':''));load()}
         catch(x){setSave(x.message,true);b.disabled=false;b.textContent='결과 불러오기'}}));
-      return {rec:j,cells:[[String(j.at).replace('T',' ').slice(0,16),j.by],[j.files.join(', ')],[j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
+      return {rec:j,cells:[[String(j.at).replace('T',' ').slice(0,16),j.by],[j.files.join(', ')],[j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
   load();
 }
 

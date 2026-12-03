@@ -174,3 +174,4 @@ body.ddrag,body.ddrag *{user-select:none!important;cursor:ns-resize!important}
 .drvhint{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:.92em;line-height:1.5}
 .drvempty{padding:10px 0}
 textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.dprog{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:#1e293b;color:#fff;padding:12px 20px;border-radius:10px;font-size:15px;box-shadow:0 6px 24px rgba(0,0,0,.25);max-width:90vw}
