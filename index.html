@@ -428,10 +428,17 @@ function setCal(cal){CAL=cal||CAL;C=makeCal(CAL);HOLNAME={};CAL.holidays.forEach
 setCal(CAL);
 function planOf(t){const S=C.next(t.s);if(isMs(t))return {S,E:S,D:1};const E=Math.max(S,C.prev(t.e));return {S,E,D:Math.max(1,C.count(S,E))}}
 
+/* 읽기 요청은 연결이 끊기면 두 번까지 다시 시도 (모바일 망 전환, Apps Script 첫 실행 지연 대비). 쓰기 요청은 중복 저장을 막기 위해 다시 보내지 않음 */
+const API_READ=['data','d_data','d_keys','d_history','d_dl','d_drive_list','baseline_get'];
 async function api(action,payload){
   if(API.indexOf('http')!==0)throw new Error('config.js 파일에 구글 웹 앱 주소가 없습니다.');
-  const res=await fetch(API,{method:'POST',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action:action,k:KEY},payload||{}))});
-  const j=await res.json();
+  const body=JSON.stringify(Object.assign({action:action,k:KEY},payload||{}));
+  let res;
+  for(let t=0;;t++){
+    try{res=await fetch(API,{method:'POST',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:body});break}
+    catch(e){if(API_READ.indexOf(action)<0||t>=2)throw new Error('서버(구글 Apps Script)에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로 고침 하세요. 계속되면 광고 차단 앱이나 보안 DNS가 script.google.com을 막는지 확인하세요.');
+      await new Promise(z=>setTimeout(z,1200*(t+1)))}}
+  let j;try{j=await res.json()}catch(e){throw new Error('서버 응답을 읽지 못했습니다 ('+res.status+'). Apps Script 배포 상태를 확인하세요.')}
   if(!j.ok)throw new Error(j.error||'요청이 실패했습니다.');
   return j;
 }

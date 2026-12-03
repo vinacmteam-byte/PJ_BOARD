@@ -656,6 +656,8 @@ function dReqText(s,opt){
   L.push('- 구조 안전성 판단과 수정은 담당 구조설계자 확인 사항이다.');
   L.push('- 대표층만 보고 전체를 완료했다고 하지 마라. 층·부재별 실제 검토 범위, 미검토, 자료 부족을 밝혀라.');
   L.push('- 도면번호, 수치, Grid, 오류를 지어내지 마라. 근거는 도면번호·Revision·쪽·위치로 적어라.');
+  if(opt.attach&&opt.attach.length){L.push('');L.push('[첨부 파일]');opt.attach.forEach(x=>L.push('- '+x));
+    L.push('근거를 적을 때는 첨부 파일의 쪽이 아니라 위에 적힌 원본 파일명과 원본 쪽 번호로 적어라.')}
   L.push('');L.push('[관리대장 요약]');
   L.push('등록 도면 '+draws.length+'건'+(draws.length>60?' (최근 60건만 표시)':'')+':');
   draws.slice(0,60).forEach(r=>{const x=r.data;L.push('- '+[x.discipline,x.stage,x.revision,x.number||'번호 미확인'].join(' · ')+' · '+x.title+(x.floor?' ('+x.floor+')':'')+(dIsBundle(r)?' [묶음 '+x.files.length+'개: '+x.files.slice(0,8).map(f=>f.name).join(', ')+(x.files.length>8?' 외':'')+']':''))});
@@ -703,6 +705,7 @@ function dReview(box,s){
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({site:s.id,exported:dToday(),records:recs},null,1)],{type:'application/json'}));a.download=s.id+'_관리대장_'+dToday()+'.json';document.body.append(a);a.click();a.remove()},'AI에 함께 올리면 기존 ID와 이력을 정확히 참고합니다'));
   bar.append(el('small','note','요청서는 고쳐서 써도 됩니다. 파일이 크면 검토할 동·층 도면만 골라 올리세요.'));
   sec.append(bar);box.append(sec);
+  dPdfCut(box,s,opt,upd);
   // 결과 가져오기
   const im=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','검토 결과 가져오기'),el('span','note','AI가 찾은 항목은 "사람 확인 전" 상태로 등록됩니다'));im.append(ih);
   if(P.external){im.append(el('div','note','외부 사용자는 검토 결과를 등록할 수 없습니다. 결과는 설계파트에 전달해 주세요.'));box.append(im);return}
@@ -726,6 +729,87 @@ function dReview(box,s){
       try{const r=await api('d_save',{record:{id:'',project:s.id,kind:it.kind,data:data}});DS.recs.push(r.record);it.done=true;it.chk.disabled=true;it.st.textContent='등록됨 '+r.record.id;it.st.className='ok';ok++}
       catch(e){it.st.textContent=e.message;it.st.className='warn';bad++}}
     msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건':'')+'. "오류·검토의견" 탭에서 확인하세요.';run.disabled=false;setSave('AI 검토 결과 '+ok+'건을 등록했습니다.')}
+}
+
+/* ---------- 검토용 PDF 만들기: 필요한 쪽만 100쪽 이하로 잘라 AI에 첨부 ----------
+ * 채팅 첨부 PDF는 100쪽 이하일 때만 그림까지 분석되므로 쪽을 골라 나눈다. 브라우저 안에서만 처리. */
+let D_PDFLIB=null;
+function dPdfLib(){
+  if(window.PDFLib)return Promise.resolve(window.PDFLib);if(D_PDFLIB)return D_PDFLIB;
+  const urls=['https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js','https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js'];
+  D_PDFLIB=new Promise((ok,no)=>{let i=0;const next=()=>{if(i>=urls.length){D_PDFLIB=null;no(new Error('PDF 도구를 불러오지 못했습니다. 인터넷 연결을 확인하세요.'));return}
+    const sc=document.createElement('script');sc.src=urls[i++];sc.onload=()=>window.PDFLib?ok(window.PDFLib):next();sc.onerror=()=>{sc.remove();next()};document.head.append(sc)};next()});
+  return D_PDFLIB;
+}
+/** "1-12, 40~55, 60" → [1..12, 40..55, 60] (입력 순서 유지, 중복 제거) */
+function dRange(txt,max){const out=[],bad=[];
+  String(txt||'').replace(/전체/g,'1-'+max).split(/[,\s]+/).filter(Boolean).forEach(t=>{const m=/^(\d+)(?:[-~](\d+))?$/.exec(t);if(!m){bad.push(t);return}
+    let a=+m[1],b=m[2]?+m[2]:a;if(a>b){const z=a;a=b;b=z}if(a<1||b>max){bad.push(t);return}for(let i=a;i<=b;i++)out.push(i)});
+  return {pages:[...new Set(out)],bad:bad}}
+function dRangeText(arr){const r=[];let a=null,b=null;arr.forEach(n=>{if(a===null){a=b=n}else if(n===b+1)b=n;else{r.push(a===b?a:a+'-'+b);a=b=n}});if(a!==null)r.push(a===b?a:a+'-'+b);return r.join(', ')}
+function dPdfCut(box,s,opt,updReq){
+  const st=DS.pdf&&DS.pdf.site===s.id?DS.pdf:(DS.pdf={site:s.id,files:[],max:100,outs:[]});
+  const sec=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','','검토용 PDF 만들기'),el('span','note','필요한 쪽만 골라 100쪽 이하 파일로 자릅니다. 파일은 이 브라우저 안에서만 처리하고 서버로 보내지 않습니다.'));sec.append(hd);
+  const fi=el('input');fi.type='file';fi.accept='.pdf,application/pdf';fi.multiple=true;fi.setAttribute('aria-label','자를 PDF 고르기');
+  const top=el('div','dfilter');top.append(fi,el('small','note','G: 드라이브 동기화 폴더의 원본을 바로 고르면 내려받을 필요가 없습니다.'));sec.append(top);
+  const tw=el('div');sec.append(tw);
+  const ctl=el('div','dfilter');const mx=el('select');mx.setAttribute('aria-label','파일당 최대 쪽 수');[[100,'파일당 최대 100쪽'],[50,'파일당 최대 50쪽 (세밀 검토)'],[30,'파일당 최대 30쪽']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;mx.append(o)});mx.value=String(st.max);
+  const pre=el('input');pre.value=st.prefix||(s.id+'_검토용_'+dToday());pre.setAttribute('aria-label','만들 파일 이름 앞부분');pre.style.flex='1 1 240px';
+  const sum=el('span','note');const go=dBtn('검토용 PDF 만들기','primary',()=>build());
+  ctl.append(mx,pre,el('span','grow'),sum,go);sec.append(ctl);
+  const msg=el('div','why');msg.setAttribute('role','status');sec.append(msg);
+  const outBox=el('div');sec.append(outBox);
+  sec.append(el('small','note','한 대화에는 100쪽 파일 1~2개가 적당합니다. 쪽마다 그림과 글자를 함께 읽어 분량이 크고, 넘치면 앞부분을 잊을 수 있습니다. 치수까지 볼 때는 동·층 단위로 줄이세요.'));
+  box.append(sec);
+  mx.onchange=()=>{st.max=+mx.value;tally()};pre.oninput=()=>{st.prefix=pre.value.trim()};
+  fi.onchange=async()=>{const list=[...(fi.files||[])];fi.value='';if(!list.length)return;
+    let L;try{msg.textContent='PDF 도구를 불러오는 중';L=await dPdfLib()}catch(e){msg.textContent=e.message;return}
+    for(const f of list){if(st.files.some(x=>x.name===f.name&&x.size===f.size))continue;
+      const it={file:f,name:f.name,size:f.size,count:0,range:'',err:''};st.files.push(it);draw();
+      msg.textContent=f.name+' 읽는 중 ('+dSize(f.size)+')'+(f.size>300*1048576?' · 큰 파일이라 시간이 걸립니다':'');
+      try{const doc=await L.PDFDocument.load(await f.arrayBuffer(),{ignoreEncryption:true,updateMetadata:false});it.count=doc.getPageCount()}
+      catch(e){it.err='읽을 수 없는 PDF입니다 ('+e.message.slice(0,60)+')'}
+      draw()}
+    msg.textContent='쪽 범위를 넣으세요. 예: 1-12, 40-55'};
+  function tally(){let n=0,bad=0;st.files.forEach(f=>{if(!f.count)return;const r=dRange(f.range,f.count);f.pages=r.pages;f.bad=r.bad;n+=r.pages.length;bad+=r.bad.length});
+    const k=Math.ceil(n/st.max);sum.textContent=n?'선택 '+n+'쪽 → 파일 '+k+'개'+(bad?' · 잘못된 범위 있음':''):'선택한 쪽 없음';go.disabled=!n||!!bad;
+    st.files.forEach(f=>{if(f.cnt)f.cnt.textContent=f.count?(f.pages||[]).length+'쪽'+(f.bad&&f.bad.length?' · 확인: '+f.bad.join(' '):''):''})}
+  function draw(){tw.innerHTML='';if(!st.files.length){tally();return}
+    const t=el('table','dt');const th=el('tr');['파일','크기','전체 쪽','쪽 범위','선택',''].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
+    st.files.forEach((f,i)=>{const tr=el('tr');const rg=el('input','drange');rg.value=f.range;rg.placeholder=f.count?'예: 1-12, 40-55 (비우면 제외)':'';rg.disabled=!f.count;rg.setAttribute('aria-label',f.name+' 쪽 범위');
+      rg.oninput=()=>{f.range=rg.value;tally()};f.cnt=el('small');
+      const act=el('div','rowx');if(f.count)act.append(dBtn('전체','icon',()=>{f.range='1-'+f.count;rg.value=f.range;tally()}));act.append(dBtn('빼기','icon',()=>{st.files.splice(i,1);draw()}));
+      const td3=el('td');td3.append(rg);const td4=el('td');td4.append(f.cnt);
+      tr.append(el('td','',esc(f.name)+(f.err?'<br><small class="warn">'+esc(f.err)+'</small>':'')),el('td','',esc(dSize(f.size))),el('td','',f.count?f.count+'쪽':f.err?'-':'읽는 중'),td3,td4,el('td','',''));tr.lastChild.append(act);tb.append(tr)});
+    t.append(tb);const w=el('div','dtwrap');w.append(t);tw.append(w);tally()}
+  function showOuts(){outBox.innerHTML='';if(!st.outs.length)return;
+    const b=el('div','dbox dkeyout');b.append(el('b','','만든 파일 '+st.outs.length+'개 · 요청서의 [첨부 파일]에 쪽 대응표를 넣었습니다'));
+    st.outs.forEach(o=>{const r=el('div','rowx');const a=el('a','',esc(o.name));a.href=o.url;a.download=o.name;r.append(a,el('small','note',o.count+'쪽 · '+dSize(o.size)+' · '+esc(o.map)));b.append(r)});
+    b.append(dBtn('모두 받기','primary',async()=>{for(const o of st.outs){const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.append(a);a.click();a.remove();await new Promise(z=>setTimeout(z,400))}}));
+    outBox.append(b)}
+  async function build(){
+    tally();const sel=st.files.filter(f=>f.count&&f.pages&&f.pages.length);if(!sel.length)return;
+    go.disabled=true;st.outs.forEach(o=>URL.revokeObjectURL(o.url));st.outs=[];outBox.innerHTML='';
+    try{const L=await dPdfLib(),max=st.max,outs=[];let cur=null;
+      const flush=async()=>{if(!cur)return;msg.textContent='파일 '+(outs.length+1)+' 저장 중';const bytes=await cur.doc.save({useObjectStreams:true});
+        const blob=new Blob([bytes],{type:'application/pdf'});outs.push({blob:blob,size:blob.size,count:cur.count,segs:cur.segs});cur=null};
+      for(const f of sel){msg.textContent=f.name+' 여는 중 ('+dSize(f.size)+')';
+        const src=await L.PDFDocument.load(await f.file.arrayBuffer(),{ignoreEncryption:true,updateMetadata:false});let rest=f.pages.slice();
+        while(rest.length){if(!cur)cur={doc:await L.PDFDocument.create(),count:0,segs:[]};
+          const take=rest.splice(0,max-cur.count);msg.textContent=f.name+'에서 '+take.length+'쪽 옮기는 중';
+          const pg=await cur.doc.copyPages(src,take.map(n=>n-1));pg.forEach(x=>cur.doc.addPage(x));
+          cur.segs.push({name:f.name,src:take,from:cur.count+1,to:cur.count+take.length});cur.count+=take.length;
+          if(cur.count>=max)await flush()}}
+      await flush();
+      const base=(st.prefix||(s.id+'_검토용_'+dToday())).replace(/[\\/:*?"<>|]/g,'_');
+      st.outs=outs.map((o,i)=>{const name=base+(outs.length>1?'_'+(i+1)+'of'+outs.length:'')+'.pdf';
+        const map=o.segs.map(g=>g.from+'~'+g.to+'쪽 = '+g.name+' 원본 '+dRangeText(g.src)+'쪽').join(' / ');
+        return {name:name,url:URL.createObjectURL(o.blob),size:o.size,count:o.count,map:map}});
+      opt.attach=st.outs.map(o=>o.name+' ('+o.count+'쪽): '+o.map);updReq();showOuts();
+      msg.textContent='완료. 파일을 받아 요청서와 함께 Claude 대화창에 첨부하세요.';setSave('검토용 PDF '+st.outs.length+'개를 만들었습니다.')}
+    catch(e){msg.textContent='만들지 못했습니다: '+e.message+(/memory|allocation|Array buffer/i.test(e.message)?' (PC 메모리 부족: 파일을 하나씩 나눠 만드세요)':'')}
+    finally{go.disabled=false}}
+  draw();showOuts();
 }
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
