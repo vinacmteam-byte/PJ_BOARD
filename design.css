@@ -194,3 +194,15 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 .drvbasis textarea{width:100%;box-sizing:border-box;margin-top:6px;font-size:13px}
 .drvpi{display:inline-block;margin-top:4px;background:#fff4e5;color:#9a3412;border:1px solid #fdba74;border-radius:10px;padding:1px 8px;font-size:12px}
 @media (max-width:1400px){.drvopts{grid-template-columns:1fr 1fr}}
+.drvbulk{display:grid;grid-template-columns:auto 140px 1fr;gap:6px;align-items:center;margin-bottom:8px}
+.drvbulk label{display:flex;gap:4px;align-items:center;white-space:nowrap}
+.drvdest{min-width:96px}
+.dimplist tr.off td{opacity:.45}
+.drvedit td{background:#f8fafc}
+.drvform{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;margin-bottom:6px}
+.drvform label{display:flex;flex-direction:column;gap:2px}
+.drvform label.wide{grid-column:1/-1}
+.drvform input,.drvform select,.drvform textarea{width:100%;box-sizing:border-box}
+.drvnote{margin-top:4px;font-size:.9em;color:#1d4ed8}
+.drvrowact{margin-top:4px;gap:8px;align-items:center}
+.drvtag{font-size:11px;background:#e0e7ff;color:#3730a3;border-radius:8px;padding:1px 6px}
