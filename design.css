@@ -117,8 +117,8 @@ dialog#dform h2{margin:0;font-size:20px}
 details.dreqbox>summary{cursor:pointer;list-style:none}
 details.dreqbox>summary::before{content:"▸";margin-right:6px;color:var(--muted)}
 details.dreqbox[open]>summary::before{content:"▾"}
-.dmode3{grid-template-columns:repeat(3,minmax(0,1fr));margin:10px 0}
-@media (max-width:900px){.dmode3{grid-template-columns:1fr}}
+.dmode.dmode3{grid-template-columns:repeat(3,minmax(0,1fr));margin:10px 0}
+@media (max-width:900px){.dmode.dmode3{grid-template-columns:1fr}}
 button.dbig{padding:9px 28px;font-size:16px;font-weight:700}
 .dairow{align-items:center}
 input.drange{width:100%;min-width:200px;box-sizing:border-box;padding:6px 8px;font:inherit}

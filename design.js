@@ -862,7 +862,7 @@ function dAiJobsBox(box,s){
       info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+r.limit:'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
       clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,20000)}
     catch(e){info.textContent=e.message}}
-  function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 위에서 검토용 PDF를 만든 뒤 "AI 검토 실행"을 누르세요.'));return}
+  function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 위에서 PDF를 고르고 "신청"을 누르세요.'));return}
     const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패'};
     tw.append(dTable(['보낸 시각 / 요청자','파일','모델','상태','비용',''],jobs.map(j=>{const act=el('div','rowx');
       if(j.status==='ended')act.append(dBtn('결과 불러오기','primary',async e=>{e.stopPropagation();const b=e.currentTarget;b.disabled=true;b.textContent='불러오는 중';
