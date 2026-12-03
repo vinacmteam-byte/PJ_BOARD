@@ -328,7 +328,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031511">
+<link rel="stylesheet" href="design.css?v=12031516">
 </head>
 <body class="home">
 <div class="top">
@@ -385,6 +385,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
       <button type="button" data-v="risk" aria-pressed="false">밀림과 기한 초과</button>
       <button type="button" data-v="mine" aria-pressed="false">내 파트</button>
     </div>
+    <button id="wzbtn" type="button" class="wzbtn" title="업무 설명을 적으면 AI가 다음 업무를 제안하고, 골라 가며 일정을 만듭니다">✦ AI 업무 마법사</button>
     <button id="pickbtn" type="button" aria-pressed="false" title="여러 업무를 골라 한 번에 지우거나 상태를 바꿉니다">여러 개 선택</button>
     <span id="pickbar" role="group" aria-label="선택한 업무"><span><b id="pickn">0</b>건 선택</span><button id="pickall" type="button">보이는 업무 모두</button><select id="pickst" aria-label="선택한 업무의 상태 바꾸기"><option value="">상태 바꾸기</option><option value="todo">예정</option><option value="doing">진행</option><option value="done">완료</option></select><button id="pickdel" type="button" class="danger">선택 삭제</button><button id="pickclr" type="button">선택 해제</button></span>
     <span class="legend2"><span><i class="sw" style="background:var(--done)"></i>완료</span><span><i class="sw" style="background:var(--accent)"></i>진행</span><span><i class="sw" style="background:var(--todo)"></i>예정</span><span><i class="sw" style="background:var(--push)"></i>밀림</span><span><i class="sw" style="background:var(--late)"></i>기한 초과</span><span><i class="sw" style="background:var(--hol)"></i>공휴일</span></span>
@@ -1480,7 +1481,7 @@ $('proj').onchange=ev=>{
 };
 $('undo').onclick=undo;$('redo').onclick=redo;$('savebtn').onclick=save;
 $('reload').onclick=()=>{if(saving)return;if(dirty()&&!window.confirm('저장하지 않은 변경을 버리고 마지막 저장본을 불러올까요?'))return;load()};
-$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('admparts').onclick=openParts;$('admcal').onclick=openCal;$('tplbtn').onclick=openTpl;
+$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('wzbtn').onclick=()=>{if(typeof openWizard==='function')openWizard()};$('admparts').onclick=openParts;$('admcal').onclick=openCal;$('tplbtn').onclick=openTpl;
 function setFilter(v){filter=v;document.querySelectorAll('#filter button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));render()}
 document.querySelectorAll('#filter button').forEach(b=>b.onclick=()=>setFilter(filter===b.dataset.v&&v0(b)?'all':b.dataset.v));
 function v0(b){return b.dataset.v!=='all'}
@@ -1552,7 +1553,8 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12031511"></script>
+<script src="design.js?v=12031516"></script>
+<script src="wizard.js?v=12031516"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>
