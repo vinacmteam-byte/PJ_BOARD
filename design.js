@@ -94,6 +94,8 @@ function dCrumb(P){const c=$('dcrumb'),r=$('dcrumbR');if(!c)return;c.innerHTML='
   r.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||''))));
   r.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
 }
+/** 창 오른쪽 위 닫기(✕) */
+function dX(dlg){const b=dBtn('✕','icon dx',()=>dlg.close());b.setAttribute('aria-label','닫기');b.title='닫기 (Esc)';return b}
 function dGo(page,site,sub){DS.page=page;if(site!==undefined&&site!==null)DS.site=site;if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
 
 /* ---------- 바깥 틀 ---------- */
@@ -510,7 +512,7 @@ function dDrawings(box,s){
 function dDriveImport(site){
   let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
   dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dimp-t');
-  const h=el('div','dsec');const t=el('h2','','드라이브에서 가져오기');t.id='dimp-t';h.append(t,el('span','grow'),dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
+  const h=el('div','dsec');const t=el('h2','','드라이브에서 가져오기');t.id='dimp-t';h.append(t,el('span','grow'),dX(dlg));dlg.append(h);
   dlg.append(el('div','dbox note','파일을 다시 올리지 않습니다. 드라이브 안에서 현장 폴더로 복사한 뒤 도면으로 등록하므로 수백 MB도 몇 초면 끝납니다. '+
     '다른 계정의 폴더는 먼저 vinacmteam@gmail.com에 "뷰어"로 공유하세요. 링크를 비우면 이 현장 폴더에 직접 넣어 둔 파일 중 미등록 파일을 보여 줍니다.'));
   const row=el('div','dfilter');const li=el('input');li.type='url';li.placeholder='드라이브 폴더 또는 파일 링크 (비우면 현장 폴더)';li.setAttribute('aria-label','드라이브 링크');li.style.flex='1 1 420px';
@@ -1187,7 +1189,7 @@ function dKeyForm(k,ext){
   let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
   dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dkey-t');dlg.onclose=null;
   const K=DS.keys,today=K.today,me=k&&k.me;
-  const h=el('div','dsec');const t=el('h2','',k?'열쇠 · '+esc(k.name):(ext?'외부 열쇠 발급':'사내 열쇠 발급'));t.id='dkey-t';h.append(t,el('span','grow'),dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
+  const h=el('div','dsec');const t=el('h2','',k?'열쇠 · '+esc(k.name):(ext?'외부 열쇠 발급':'사내 열쇠 발급'));t.id='dkey-t';h.append(t,el('span','grow'),dX(dlg));dlg.append(h);
   if(me)dlg.append(el('div','dbox note','지금 쓰고 있는 관리자 열쇠입니다. 역할·상태·만료일은 바꿀 수 없고, 이름 수정과 열쇠 교체만 됩니다.'));
   const f=el('div','dfm');const F={};
   const fld=(key,l,node,wide,help)=>{const w=el('label','dff'+(wide?' wide':''));w.append(el('span','dfl',l),node);if(help){const hh=el('small','note');hh.textContent=help;w.append(hh)}f.append(w);F[key]=node;return w};
@@ -1240,7 +1242,7 @@ function dKeyForm(k,ext){
       else{setSave(item.name+'님 열쇠 정보를 저장했습니다.');dlg.close()}
       dlg.onclose=()=>{dlg.onclose=null;renderDesign()};if(!r.created)renderDesign()}
     catch(e){err.textContent=e.message;sv.disabled=false}});
-  foot.append(sv);dlg.append(foot);
+  foot.classList.add('dfoot');foot.append(dBtn('취소','',()=>dlg.close()),sv);dlg.append(foot);
   if(!dlg.open)dlg.showModal();
 }
 
@@ -1305,8 +1307,8 @@ function dForm(kind,rec,site,preset){
   if(!rec&&kind==='coverage')data.status=data.status||'미검토';
   if(!rec&&kind==='drawing'){const pj=dRec(site);data.stage=data.stage||(pj&&D_DRAW_STAGE.indexOf(pj.data.baselineStage)>=0?pj.data.baselineStage:'TD');data.dateNote=data.dateNote||'도면 발행일'}
   const h=el('div','dsec');h.append(el('h2','',esc((rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):''))));h.firstChild.id='dform-t';
-  if(rec&&rec.created)h.append(el('span','note dstamp','등록 '+esc(dTime(rec.created))+(rec.data.createdBy?' · '+esc(rec.data.createdBy):'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+esc(dTime(rec.updated))+(rec.data.updatedBy?' · '+esc(rec.data.updatedBy):''):'')));
-  h.append(el('span','grow'));if(rec)h.append(el('span','mono note',esc(rec.id)));h.append(dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
+  const stamp=rec&&rec.created?el('div','note dstamp','등록 '+esc(dTime(rec.created))+(rec.data.createdBy?' · '+esc(rec.data.createdBy):'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+esc(dTime(rec.updated))+(rec.data.updatedBy?' · '+esc(rec.data.updatedBy):''):'')):null;
+  h.append(el('span','grow'));if(rec)h.append(el('span','mono note',esc(rec.id)));h.append(dX(dlg));dlg.append(h);if(stamp)dlg.append(stamp);
   const ro=kind==='drawing'&&rec;
   if(ro)dlg.append(el('div','dbox note','등록된 도면은 덮어쓰지 않습니다. 내용이 바뀌면 "새 Revision 등록"으로 별도 등록합니다.'));
   else if(!can)dlg.append(el('div','dbox note','보기 전용입니다.'));
@@ -1366,7 +1368,7 @@ function dForm(kind,rec,site,preset){
   else if(ro){const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
     if(rec.data.legacyFileKey)fi.append(el('small','note','이전 파일키: '+esc(rec.data.legacyFileKey)));dlg.append(fi)}
   const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
-  const foot=el('div','rowx');
+  const foot=el('div','rowx dfoot');
   if(rec)foot.append(dBtn('변경 이력','',async()=>{err.textContent='';hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}}));
   if(ro){
     if(dHasFile(rec)&&!P.external&&!dIsBundle(rec))foot.append(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
@@ -1405,7 +1407,8 @@ function dForm(kind,rec,site,preset){
       const r=await api('d_save',{record:{id:rec?rec.id:(kind==='project'?site:''),project:site,kind:kind,data:nd}});
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);
       dlg.close();setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'"을(를) 저장했습니다.');renderDesign()}
-    catch(e){err.textContent=e.message;sv.disabled=false;sv.textContent=rec?'저장':'등록'}});foot.append(sv)}
+    catch(e){err.textContent=e.message;sv.disabled=false;sv.textContent=rec?'저장':'등록'}});foot.append(dBtn('취소','',()=>dlg.close()),sv)}
+  else foot.append(dBtn('닫기','',()=>dlg.close()));
   dlg.append(foot);const hist=el('div','dhist');dlg.append(hist);
   if(!dlg.open)dlg.showModal();
 }

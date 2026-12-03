@@ -212,4 +212,8 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 .dadmin .tabs{margin-left:12px}
 .drvbulk2{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px}
 .drvbulk2 input{flex:1 1 280px}
-.dstamp{margin-left:auto;font-size:12px}
+
+/* 창 공통: 닫기는 오른쪽 위 ✕, 취소·저장은 오른쪽 아래 고정 */
+dialog .dx{width:34px;height:34px;padding:0;font-size:16px;line-height:1;margin-left:6px}
+dialog .dfoot{position:sticky;bottom:-18px;background:var(--surface);margin:14px -18px -18px;padding:12px 18px;border-top:1px solid var(--rule);z-index:2}
+dialog#dform .dstamp{margin:-2px 0 10px;font-size:12.5px}
