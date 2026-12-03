@@ -210,3 +210,6 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 .dusebar{height:10px;background:#e5e7eb;border-radius:6px;overflow:hidden;margin:-4px 0 6px}
 .dusebar i{display:block;height:100%;background:#2563eb}.dusebar i.hi{background:#dc2626}
 .dadmin .tabs{margin-left:12px}
+.drvbulk2{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px}
+.drvbulk2 input{flex:1 1 280px}
+.dstamp{margin-left:auto;font-size:12px}

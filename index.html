@@ -266,6 +266,7 @@ button.kpi{cursor:pointer;color:var(--muted)}
 .chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
 .legend2{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
 .menu{position:relative}
+.jumpback{border-color:#2563eb;color:#1d4ed8;font-weight:600;background:#eff6ff}
 .admmenu>button{border-color:#b45309;color:#92400e;font-weight:700}
 body.admin #tabPM,body.admin #tabDS{opacity:.85}
 .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column;min-width:200px}
@@ -318,13 +319,14 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031354">
+<link rel="stylesheet" href="design.css?v=12031357">
 </head>
 <body class="home">
 <div class="top">
   <div class="bar1">
     <h1>DECV 프로젝트 관리</h1>
     <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트 관리</button><button id="tabDS" type="button" aria-pressed="false">설계도서 관리</button></nav>
+    <button id="jumpback" type="button" class="jumpback" hidden></button>
     <button id="homebtn" type="button" class="boardonly" title="전체 사업 현황으로">← 전체 현황</button>
     <select id="proj" class="boardonly projsel" aria-label="프로젝트 선택"></select>
     <span class="note homeonly" id="today2"></span>
@@ -515,7 +517,14 @@ function designMarks(site){
   });
   return out.filter(m=>!isNaN(m.d)).sort((a,b)=>a.d-b.d);
 }
-function openSite(site){if(typeof showDesign!=='function')return;DS.page='site';DS.site=site;DS.sub='overview';showDesign()}
+/* 두 화면 사이를 오갈 때 "돌아가기" 기억: 프로젝트 관리 ↔ 설계도서 관리 */
+let JUMP=null;
+function setJump(label,back){JUMP=label?{label:label,back:back}:null;const b=$('jumpback');b.hidden=!JUMP;if(JUMP){b.textContent='← '+label;b.title=label+'(으)로 돌아갑니다'}}
+$('jumpback').onclick=()=>{const j=JUMP;setJump(null);if(j)j.back()};
+function openSite(site){if(typeof showDesign!=='function')return;
+  const from=view,pj=project;
+  setJump(from==='board'?pj+' 일정표':'전체 현황',()=>{if(from==='board'){if(pj!==project&&PROJECTS.indexOf(pj)>=0){project=pj;$('proj').value=pj;openProject(false)}showBoard()}else showHome()});
+  DS.page='site';DS.site=site;DS.sub='overview';showDesign()}
 function siteSelect(){
   const se=el('select','dsitesel');se.setAttribute('aria-label','이 사업과 연결할 설계도서 현장');se.title='이 사업과 연결할 설계도서 현장 (관리자)';
   const cur=PSITE[project]||'';
@@ -1520,7 +1529,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12031354"></script>
+<script src="design.js?v=12031357"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>

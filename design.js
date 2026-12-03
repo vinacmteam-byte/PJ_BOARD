@@ -23,6 +23,8 @@ const dStageDiff=d=>!!d.issueTargetPeriod&&!!d.finalTargetDate&&d.issueTargetPer
 const dCurStage=rows=>D_ORDER.filter(s=>rows.some(r=>r.data.stage===s&&r.data.finalCompletedDate)).pop()||'미확인';
 const dStageName=id=>{const s=D_STAGE_LIST.find(x=>x[0]===id);return s?s[1]:id};
 const dP=()=>DS.perm||PERMS||{};
+/** ISO 시각 → 현지 'YYYY-MM-DD HH:mm' */
+const dTime=iso=>{if(!iso)return '';const t=new Date(iso);if(isNaN(t))return String(iso).slice(0,16);const p=n=>String(n).padStart(2,'0');return t.getFullYear()+'-'+p(t.getMonth()+1)+'-'+p(t.getDate())+' '+p(t.getHours())+':'+p(t.getMinutes())};
 const dStaff=()=>['관리자','설계파트'].indexOf(dP().role)>=0;
 function dCan(kind,rec){const P=dP();if(dStaff())return true;
   if(kind==='drawing'||kind==='submission')return P.role==='외부 설계사';
@@ -73,6 +75,10 @@ function showAdmin(page){
 }
 function adminBack(){const b=DS.back||{view:'home',page:'list'};document.body.classList.remove('admin');DS.page=b.page;
   if(b.view==='design')showDesign();else if(b.view==='board'){document.body.classList.remove('design');showBoard()}else{document.body.classList.remove('design');showHome()}}
+/** 설계도서 → 프로젝트 일정표로 갈 때, 돌아올 자리를 기억 */
+function dToPM(s,p){const pg=DS.page,st=DS.site,sub=DS.sub,ik=DS.ik,top=$('design').scrollTop;
+  if(typeof setJump==='function')setJump(s.id+' 설계도서',()=>{DS.page=pg;DS.site=st;DS.sub=sub;DS.ik=ik;showDesign().then(()=>{$('design').scrollTop=top})});
+  openCard(p)}
 function dGo(page,site,sub){DS.page=page;if(site!==undefined)DS.site=site;if(sub)DS.sub=sub;renderDesign();$('design').scrollTop=0}
 
 /* ---------- 바깥 틀 ---------- */
@@ -168,7 +174,7 @@ function dSite(box){
   const bs=el('div','dbase');const bd=d.baselineDrawing&&dRec(d.baselineDrawing);
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준도서 연결 필요')));
   if(!EXTERNAL&&typeof siteOf==='function'){const pj=(typeof PROJECTS!=='undefined'?PROJECTS:[]).filter(p=>siteOf(p)===s.id);
-    if(pj.length){const lk=el('div','dpmlink');lk.append(el('span','note','프로젝트 관리'));pj.forEach(p=>lk.append(dBtn(p+' 일정표 ↗','icon',()=>openCard(p))));ht.append(lk)}}
+    if(pj.length){const lk=el('div','dpmlink');lk.append(el('span','note','프로젝트 관리'));pj.forEach(p=>lk.append(dBtn(p+' 일정표 ↗','icon',()=>dToPM(s,p))));ht.append(lk)}}
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   const tg=el('div','tabs dsub');
   const cnt=k=>dBy(s.id,k).length;
@@ -438,6 +444,7 @@ function dListTab(box,s,c){
   const fb=el('div','dfilter');const st=DS['f_'+c.key]||(DS['f_'+c.key]={q:'',f:'전체'});
   const q=el('input');q.type='search';q.placeholder=c.ph;q.value=st.q;q.setAttribute('aria-label',c.ph);fb.append(q);
   let sel=null;if(c.filters){sel=el('select');sel.setAttribute('aria-label','필터');c.filters.forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;fb.append(sel)}
+  if(c.sorts){if(st.s==null)st.s=0;const so=el('select');so.setAttribute('aria-label','정렬');c.sorts.forEach(([l],i)=>{const o=el('option');o.value=i;o.textContent='정렬: '+l;so.append(o)});so.value=st.s;so.onchange=()=>{st.s=+so.value;draw()};fb.append(so)}
   fb.append(el('span','grow'));
   if(c.extra)c.extra.forEach(b=>fb.append(b));
   if(c.csv)fb.append(dBtn('CSV','',()=>dCsv(s.id+'_'+c.csv[0]+'_'+dToday()+'.csv',c.csv[1],list().map(c.csv[2]))));
@@ -454,7 +461,7 @@ function dListTab(box,s,c){
     const L=list();selAll.checked=L.length>0&&L.every(r=>picked.has(r.id))};
   const tw=el('div');box.append(tw);
   function list(){const qq=st.q.trim().toLowerCase();
-    return dBy(s.id,c.kind).filter(r=>(!c.match||c.match(r,st.f))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sort||((a,b)=>a.created<b.created?1:-1))}
+    return dBy(s.id,c.kind).filter(r=>(!c.match||c.match(r,st.f))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sorts?c.sorts[st.s||0][1]:c.sort||((a,b)=>a.created<b.created?1:-1))}
   function draw(){tw.innerHTML='';const L=list();
     if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length)e.append(el('div','note','검색 조건에 맞는 항목이 없습니다.'));else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
     const boxes={},trs={};
@@ -626,13 +633,15 @@ function dIssues(box,s){
     filters:['전체','미해결'].concat(D_ISSUE_ST,['A급','B급','C급']),
     match:(r,f)=>f==='전체'||(f==='미해결'?r.data.status!=='종결':/급$/.test(f)?r.data.priority===f[0]:r.data.status===f),
     text:r=>{const d=r.data;return [d.title,d.tower,d.floor,d.grid,d.commentKo,d.commentEn,d.response,d.archValue,d.strValue]},
-    sort:(a,b)=>((a.data.status==='종결')-(b.data.status==='종결'))||((a.data.priority||'Z')<(b.data.priority||'Z')?-1:(a.data.priority||'Z')>(b.data.priority||'Z')?1:0)||(a.id<b.id?-1:1),
-    csv:[k==='issue'?'오류대장':'검토의견',['ID','제목','동','층','Grid','중요도','확인 상태','조치 상태','건축도면','구조도면','건축 내용','구조 내용','검토의견(한)','검토의견(영)','영향·확인 요청','설계사 회신','회신자','회신일','수정 확인 도면','확인 Revision','검증 근거','확인자','확인일'],
-      r=>{const d=r.data;return [r.id,d.title,d.tower,d.floor,d.grid,d.priority,d.certainty,d.status,dDrawLabel(d.archId),dDrawLabel(d.strId),d.archValue,d.strValue,d.commentKo,d.commentEn,d.impact,d.response,d.responseBy,d.responseDate,dDrawLabel(d.evidenceDrawing),d.verifiedRevision,d.evidence,d.verifiedBy,d.verifiedDate]}],
-    cols:['ID / 제목','위치','중요도 · 확인 상태','조치 상태','관련 도면','회신'],
+    sorts:[['중요도순',(a,b)=>((a.data.status==='종결')-(b.data.status==='종결'))||((a.data.priority||'Z')<(b.data.priority||'Z')?-1:(a.data.priority||'Z')>(b.data.priority||'Z')?1:0)||(a.id<b.id?-1:1)],
+      ['최근 등록순',(a,b)=>a.created<b.created?1:a.created>b.created?-1:0],['오래된 등록순',(a,b)=>a.created<b.created?-1:a.created>b.created?1:0],['최근 수정순',(a,b)=>a.updated<b.updated?1:a.updated>b.updated?-1:0]],
+    csv:[k==='issue'?'오류대장':'검토의견',['ID','제목','동','층','Grid','중요도','확인 상태','조치 상태','건축도면','구조도면','건축 내용','구조 내용','검토의견(한)','검토의견(영)','영향·확인 요청','설계사 회신','회신자','회신일','수정 확인 도면','확인 Revision','검증 근거','확인자','확인일','등록 일시','등록자','최종 수정','수정자'],
+      r=>{const d=r.data;return [r.id,d.title,d.tower,d.floor,d.grid,d.priority,d.certainty,d.status,dDrawLabel(d.archId),dDrawLabel(d.strId),d.archValue,d.strValue,d.commentKo,d.commentEn,d.impact,d.response,d.responseBy,d.responseDate,dDrawLabel(d.evidenceDrawing),d.verifiedRevision,d.evidence,d.verifiedBy,d.verifiedDate,dTime(r.created),d.createdBy||'',dTime(r.updated),d.updatedBy||'']}],
+    cols:['ID / 제목','위치','중요도 · 확인 상태','조치 상태','관련 도면','회신','등록'],
     row:r=>{const d=r.data;return [[el('small','mono',esc(r.id)),d.title],[[d.tower,d.floor].filter(Boolean).join(' ')||'위치 미지정',d.grid?'Grid '+d.grid:''],[dTag(D_PRI[d.priority]||d.priority||'-',d.priority==='A'?'warn':''),d.certainty],
       [dTag(d.status,dStCls(d.status)),d.verifiedRevision?'확인 '+d.verifiedRevision:''],[d.archId?dDrawLabel(d.archId):'ARCH 미연결',d.strId?dDrawLabel(d.strId):'STR 미연결'],
-      [d.response?(d.response.length>60?d.response.slice(0,60)+'…':d.response):'미회신',d.responseBy?d.responseBy+(d.responseDate?' · '+d.responseDate:''):'']]},
+      [d.response?(d.response.length>60?d.response.slice(0,60)+'…':d.response):'미회신',d.responseBy?d.responseBy+(d.responseDate?' · '+d.responseDate:''):''],
+      [dTime(r.created)||'-',[d.createdBy,r.updated&&r.updated!==r.created?'수정 '+dTime(r.updated).slice(5):''].filter(Boolean).join(' · ')]]},
     empty:[k==='issue'?'아직 등록된 오류가 없습니다':'아직 등록된 검토의견이 없습니다','실제 도면에서 확인한 사항을 등록합니다. 등록 0건은 오류 없음이나 검토 완료를 의미하지 않습니다.']});
 }
 
@@ -787,6 +796,20 @@ function dParseAi(text){
       commentKo:S(o.commentKo)+(S(o.basis)?'\n근거: '+S(o.basis):''),commentEn:S(o.commentEn),pi:S(o.permitImpact),impact:[S(o.permitImpact)&&S(o.permitImpact)!=='없음'?'['+S(o.permitImpact)+']':'',S(o.impact)].filter(Boolean).join(' '),desc:S(o.commentKo)}}).filter(Boolean);
 }
 const D_KIND_KO={issue:'오류',comment:'검토의견',overview:'설계개요',change:'변경 이력',followup:'반영 확인'};
+/** 여러 오류·의견을 1건으로 묶는다: 각 항목은 번호를 매겨 본문에 넣고, 원래 항목은 data.items에 보존 */
+function dAiBundle(G,kind,title,bulk,who){
+  const pri=G.map(x=>x.priority||'C').sort()[0],certs=G.map(x=>x.certainty);
+  const cert=certs.every(c=>c==='확인된 불일치')?'확인된 불일치':certs.indexOf('오류 의심')>=0||certs.indexOf('확인된 불일치')>=0?'오류 의심':'설계사 확인 필요';
+  const uniq=a=>[...new Set(a.filter(Boolean))].join(', ').slice(0,80);
+  const loc=x=>[x.tower,x.floor,x.grid&&'Grid '+x.grid].filter(Boolean).join(' ');
+  const ko=G.map((x,i)=>(i+1)+'. ['+(x.priority||'-')+'] '+x.title+(loc(x)?' ('+loc(x)+')':'')+(x.commentKo?'\n   '+x.commentKo.replace(/\n/g,'\n   '):'')+(x.note&&x.note!==bulk?'\n   담당자: '+x.note:'')).join('\n');
+  const en=G.filter(x=>x.commentEn).length?G.map((x,i)=>(i+1)+'. '+(x.commentEn||x.title)).join('\n'):'';
+  const vals=(f)=>G.map((x,i)=>x[f]?(i+1)+'. '+x[f]:'').filter(Boolean).join('\n');
+  return {kind:kind,title:(title||'AI 검토 묶음')+' ('+G.length+'건)',priority:pri,certainty:cert,tower:uniq(G.map(x=>x.tower)),floor:uniq(G.map(x=>x.floor)),grid:'',
+    archValue:vals('archValue'),strValue:vals('strValue'),commentKo:ko,commentEn:en,impact:[...new Set(G.map(x=>x.impact).filter(Boolean))].join('\n'),
+    note:bulk||'항목별 담당자 의견은 본문 참조',who:who,edited:G.some(x=>x.edited),
+    items:G.map(x=>({title:x.title,priority:x.priority,certainty:x.certainty,tower:x.tower,floor:x.floor,grid:x.grid,commentKo:x.commentKo,commentEn:x.commentEn,impact:x.impact,archValue:x.archValue,strValue:x.strValue,note:x.note||''}))};
+}
 /** 가져온 항목을 저장할 기록으로 만든다 (여러 건을 한 번에 보냄) */
 function dAiRecord(s,it,P){
   const src='AI 검토 '+dToday()+' · '+(P.name||'')+' 가져옴 · 사람 확인 전';
@@ -798,7 +821,8 @@ function dAiRecord(s,it,P){
   if(it.kind==='overview')data={metric:it.metric,value:it.value,unit:it.unit,tower:it.tower,floor:it.floor,source:it.source,revision:it.revision,notes:src+(it.note?' · 의견: '+it.note:'')};
   else if(it.kind==='change')data={title:it.title,before:it.before,after:it.after,fromRevision:it.fromRevision,toRevision:it.toRevision,tower:it.tower,floor:it.floor,evidence:it.evidence,impact:it.impact,reviewerNote:it.note||'',reviewSource:src+(it.edited?' · 담당자 수정':'')};
   else data={title:it.title,priority:it.priority,certainty:it.certainty,tower:it.tower,floor:it.floor,grid:it.grid,archValue:it.archValue,strValue:it.strValue,
-    commentKo:it.commentKo,commentEn:it.commentEn,impact:it.impact,reviewerNote:it.note||'',status:'미조치',assignee:it.who||'',reviewSource:src+(it.edited?' · 담당자 수정':'')};
+    commentKo:it.commentKo,commentEn:it.commentEn,impact:it.impact,reviewerNote:it.note||'',status:'미조치',assignee:it.who||'',reviewSource:src+(it.items?' · '+it.items.length+'개 항목 묶음':'')+(it.edited?' · 담당자 수정':'')};
+  if(it.items)data.items=it.items;
   return {record:{id:'',project:s.id,kind:it.kind,data:data}};
 }
 function dReview(box,s){
@@ -864,7 +888,11 @@ function dReview(box,s){
     const who=el('input');who.placeholder='담당자';who.value=P.name||'';who.setAttribute('aria-label','담당자');
     const bulk=el('input');bulk.placeholder='일괄 담당자 의견 (항목별 의견이 없을 때 적용). 예) 도면 확인함, 설계사 회신 요청';bulk.setAttribute('aria-label','일괄 담당자 의견');
     const all=el('label','note');const ac=el('input');ac.type='checkbox';ac.checked=true;ac.onchange=()=>L.forEach(it=>{if(!it.done){it.chk.checked=ac.checked;it.tr.classList.toggle('off',!ac.checked)}});all.append(ac,' 전체 선택');
-    top.append(all,who,bulk);pv.append(top);
+    const mode=el('select');mode.setAttribute('aria-label','등록 방식');[['each','등록 방식: 항목마다 따로'],['bundle','등록 방식: 보낼 곳별로 1건으로 묶기']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;mode.append(o)});
+    const btitle=el('input');btitle.setAttribute('aria-label','묶음 제목');btitle.value='AI 검토 '+dToday()+' · '+(D_RV.filter(r=>(opt.types||[]).indexOf(r.k)>=0).map(r=>r.t).join(', ')||'검토 결과');btitle.hidden=true;
+    const mhint=el('small','note','');
+    const mupd=()=>{btitle.hidden=mode.value!=='bundle';mhint.textContent=mode.value==='bundle'?'오류는 오류대장 1건, 검토의견은 검토의견 1건으로 묶고, 각 항목은 그 안에 번호를 매겨 넣습니다. 변경 이력·설계개요는 따로 등록됩니다.':'항목마다 따로 관리하고 종결합니다 (설계사 회신과 종결을 항목별로 할 때).'};mode.onchange=mupd;mupd();
+    top.append(all,who,bulk);const top2=el('div','drvbulk2');top2.append(mode,btitle,mhint);pv.append(top,top2);
     const tb=el('table','dt');const th=el('tr');['','보낼 곳','내용 · 담당자 의견','중요도','위치'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);tb.append(thd);const bd=el('tbody');
     const PRI=Object.keys(D_PRI);
     L.forEach(it=>{it.note='';const tr=el('tr');it.tr=tr;const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;c.onchange=()=>tr.classList.toggle('off',!c.checked);
@@ -901,7 +929,7 @@ function dReview(box,s){
       const eb=dBtn('고치기 · 의견','icon',()=>{ed.hidden=!ed.hidden;eb.textContent=ed.hidden?'고치기 · 의견':'접기';if(!ed.hidden&&it.noteEl)it.noteEl.focus()});
       td2.append(nt,el('div','rowx drvrowact')),td2.lastChild.append(eb,it.st);
       tr.append(td0,td1,td2,td3,td4);bd.append(tr,ed)});
-    tb.append(bd);const w=el('div','dtwrap dimplist');w.append(tb);pv.append(w);pv.items=L;pv.who=who;pv.bulk=bulk;run.hidden=false;run.disabled=false;
+    tb.append(bd);const w=el('div','dtwrap dimplist');w.append(tb);pv.append(w);pv.items=L;pv.who=who;pv.bulk=bulk;pv.mode=mode;pv.btitle=btitle;run.hidden=false;run.disabled=false;
     const cnt={};L.forEach(x=>{cnt[x.kind]=(cnt[x.kind]||0)+1});
     msg.textContent=Object.keys(cnt).map(k=>D_KIND_KO[k]+' '+cnt[k]+'건').join(' · ')+'. 보낼 곳을 고르고, 틀린 항목은 체크를 빼세요. 오류·검토의견은 담당자 의견이 있어야 등록됩니다.'}
   async function doImp(){const L=(pv.items||[]).filter(it=>it.chk.checked&&!it.done);if(!L.length){msg.textContent='등록할 항목을 고르세요.';return}
@@ -910,14 +938,22 @@ function dReview(box,s){
     if(miss.length){miss.forEach(it=>{it.st.textContent='담당자 의견 필요';it.st.className='warn'});msg.textContent='담당자 의견이 없는 항목이 '+miss.length+'건 있습니다. 항목별로 적거나 위 "일괄 담당자 의견"을 채우세요.';
       const f=miss[0];if(f.tr.nextSibling.hidden)f.tr.querySelector('.drvrowact button').click();f.tr.scrollIntoView({behavior:'smooth',block:'center'});return}
     run.disabled=true;let ok=0,bad=0;const cnt={};
-    const jobs=[];L.forEach(it=>{it.note=it.note||bulk;it.who=who;try{jobs.push({it:it,r:dAiRecord(s,it,P)})}catch(e){it.st.textContent=e.message;it.st.className='warn';bad++}});
+    L.forEach(it=>{it.note=it.note||bulk;it.who=who});
+    let units=L.map(it=>({it:it,members:[it]}));
+    if(pv.mode.value==='bundle'){units=[];const grp={issue:[],comment:[]};
+      L.forEach(it=>{if(grp[it.kind])grp[it.kind].push(it);else units.push({it:it,members:[it]})});
+      const both=grp.issue.length&&grp.comment.length;
+      Object.keys(grp).forEach(k=>{const G=grp[k];if(!G.length)return;if(G.length===1){units.push({it:G[0],members:G});return}
+        units.push({it:dAiBundle(G,k,pv.btitle.value.trim()+(both?(k==='issue'?' · 오류':' · 검토의견'):''),bulk,who),members:G})})}
+    const jobs=[];units.forEach(u=>{try{jobs.push({it:u.it,members:u.members,r:dAiRecord(s,u.it,P)})}catch(e){u.members.forEach(m=>{m.st.textContent=e.message;m.st.className='warn'});bad++}});
     for(let i=0;i<jobs.length;i+=50){const part=jobs.slice(i,i+50);msg.textContent=(i+part.length)+' / '+jobs.length+' 등록 중 (한 번에 보냄)';
       let res;try{res=(await api('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){part.forEach(j=>{j.it.st.textContent=e.message;j.it.st.className='warn';bad++});continue}
       part.forEach((j,k)=>{const x=res[k]||{},it=j.it;
-        if(x.error){it.st.textContent=x.error;it.st.className='warn';bad++;return}
+        if(x.error){j.members.forEach(m=>{m.st.textContent=x.error;m.st.className='warn'});bad++;return}
         if(j.r.old)DS.recs[DS.recs.indexOf(j.r.old)]=x.record;else DS.recs.push(x.record);
-        it.st.textContent=j.r.ok||'등록됨 '+x.record.id;it.done=true;it.chk.disabled=true;it.st.className='ok';ok++;cnt[it.kind]=(cnt[it.kind]||0)+1})}
-    msg.textContent='등록 '+ok+'건 ('+Object.keys(cnt).map(k=>(k==='issue'?'오류대장':D_KIND_KO[k])+' '+cnt[k]).join(', ')+')'+(bad?', 실패 '+bad+'건':'')+'.';
+        j.members.forEach(m=>{m.st.textContent=j.r.ok||(j.members.length>1?'묶음 '+x.record.id+'에 포함':'등록됨 '+x.record.id);m.done=true;m.chk.disabled=true;m.st.className='ok'});
+        ok++;cnt[it.kind]=(cnt[it.kind]||0)+1})}
+    msg.textContent='등록 '+ok+'건'+(pv.mode.value==='bundle'?' (묶음 포함)':'')+' ('+Object.keys(cnt).map(k=>(k==='issue'?'오류대장':D_KIND_KO[k])+' '+cnt[k]).join(', ')+')'+(bad?', 실패 '+bad+'건':'')+'.';
     if(ok){const go=el('div','rowx');[['issue','오류대장 보기'],['comment','검토의견 보기']].filter(([k])=>cnt[k]).forEach(([k,l])=>go.append(dBtn(l,'',()=>dGoIssues(s,k))));msg.append(go)}
     run.disabled=false;setSave('AI 검토 결과 '+ok+'건을 등록했습니다.')}
 }
@@ -1263,6 +1299,7 @@ function dForm(kind,rec,site,preset){
   if(!rec&&kind==='coverage')data.status=data.status||'미검토';
   if(!rec&&kind==='drawing'){const pj=dRec(site);data.stage=data.stage||(pj&&D_DRAW_STAGE.indexOf(pj.data.baselineStage)>=0?pj.data.baselineStage:'TD');data.dateNote=data.dateNote||'도면 발행일'}
   const h=el('div','dsec');h.append(el('h2','',esc((rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):''))));h.firstChild.id='dform-t';
+  if(rec&&rec.created)h.append(el('span','note dstamp','등록 '+esc(dTime(rec.created))+(rec.data.createdBy?' · '+esc(rec.data.createdBy):'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+esc(dTime(rec.updated))+(rec.data.updatedBy?' · '+esc(rec.data.updatedBy):''):'')));
   h.append(el('span','grow'));if(rec)h.append(el('span','mono note',esc(rec.id)));h.append(dBtn('닫기','icon',()=>dlg.close()));dlg.append(h);
   const ro=kind==='drawing'&&rec;
   if(ro)dlg.append(el('div','dbox note','등록된 도면은 덮어쓰지 않습니다. 내용이 바뀌면 "새 Revision 등록"으로 별도 등록합니다.'));
