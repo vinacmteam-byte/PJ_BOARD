@@ -750,58 +750,61 @@ async function dAiRegister(s,it,P){
 function dReview(box,s){
   const P=dP();
   const opt=DS.reqOpt&&DS.reqOpt.site===s.id?DS.reqOpt:(DS.reqOpt={site:s.id,types:[],scope:'',focus:'',lang:'ko',edited:false,attach:[]});
-  const steps=el('div','dsteps');
-  [['1','무엇을 검수할지 고르기','검토 종류를 고르면 그에 맞는 요청서가 바로 만들어집니다.'],['2','도면 PDF 고르고 신청','종류별로 안내하는 도면을 고르고 방식을 정해 신청합니다.'],['3','결과 확인 후 등록','결과가 오면 아래에 채워집니다. 골라서 등록합니다. 사람 확인 전에는 종결하지 않습니다.']]
-    .forEach(([n,t,d])=>{const c=el('div','dstep');c.append(el('b','dstepn',n),el('div','',' <b>'+esc(t)+'</b><br><span class="note">'+esc(d)+'</span>'));steps.append(c)});
-  box.append(steps);
-  // ① 검토 종류
-  const sec=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','','① 무엇을 검수할까요?'),el('span','note','여러 개 고를 수 있습니다. 한 번에 1~2개가 정확도가 좋습니다.'));sec.append(hd);
+  const g=el('div','drv2'),L=el('div','drvcol'),R=el('div','drvcol');g.append(L,R);box.append(g);
+  // ① 검토 종류 (왼쪽)
+  const sec=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','','① 무엇을 검수할까요?'),el('span','note','한 번에 1~2개가 정확합니다'));sec.append(hd);
   const grid=el('div','drvgrid');
-  D_RV.forEach(r=>{const w=el('label','drvopt');const c=el('input');c.type='checkbox';c.checked=opt.types.indexOf(r.k)>=0;
+  D_RV.forEach(r=>{const w=el('label','drvopt');w.title='필요 도면: '+r.need;const c=el('input');c.type='checkbox';c.checked=opt.types.indexOf(r.k)>=0;
     c.onchange=()=>{opt.types=c.checked?opt.types.concat(r.k):opt.types.filter(x=>x!==r.k);w.classList.toggle('on',c.checked);upd();if(DS.needUpd)DS.needUpd()};w.classList.toggle('on',c.checked);
-    w.append(c,el('span','',' <b>'+esc(r.t)+'</b><br><small class="note">'+esc(r.d)+'</small><br><small class="drvneed">필요 도면: '+esc(r.need)+'</small>'));grid.append(w)});
+    w.append(c,el('span','','<b>'+esc(r.t)+'</b><small class="note">'+esc(r.d)+'</small>'));grid.append(w)});
   sec.append(grid);
-  const ob=el('div','dfilter');
-  const sc=el('input');sc.placeholder='대상 범위 (예: B동 3~5층, 지하 1~2층)';sc.value=opt.scope;sc.setAttribute('aria-label','대상 범위');sc.style.flex='1 1 260px';sc.oninput=()=>{opt.scope=sc.value.trim();upd()};
-  const fc=el('input');fc.placeholder='중점 요청 (예: 주차 램프 유효높이 중점)';fc.value=opt.focus;fc.setAttribute('aria-label','중점 요청');fc.style.flex='1 1 260px';fc.oninput=()=>{opt.focus=fc.value.trim();upd()};
-  const lg=el('select');lg.setAttribute('aria-label','결과 언어');[['ko','결과: 한국어'],['ko-en','결과: 한국어 + 영어 (설계사 전달용)']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;lg.append(o)});lg.value=opt.lang;lg.onchange=()=>{opt.lang=lg.value;upd()};
-  ob.append(sc,fc,lg);sec.append(ob);
-  const ta=el('textarea','dreq');ta.rows=14;ta.setAttribute('aria-label','검토 요청서');ta.oninput=()=>{opt.edited=true;rs.hidden=false};
-  const lab=el('div','dsec');lab.append(el('b','','만들어진 요청서'),el('span','note','그대로 써도 되고, 고쳐도 됩니다.'),el('span','grow'));
-  const rs=dBtn('자동 작성으로 되돌리기','icon',()=>{opt.edited=false;rs.hidden=true;upd()});rs.hidden=!opt.edited;lab.append(rs);
-  const bar=el('div','rowx');
-  bar.append(dBtn('요청서 복사','',()=>dCopy(ta.value,'검토 요청서를 복사했습니다.')),
-    dBtn('관리대장 JSON 받기','',()=>{const recs=(DS.recs||[]).filter(r=>r.project===s.id).map(r=>({id:r.id,kind:r.kind,data:r.data}));
-      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({site:s.id,exported:dToday(),records:recs},null,1)],{type:'application/json'}));a.download=s.id+'_관리대장_'+dToday()+'.json';document.body.append(a);a.click();a.remove()},'채팅으로 검토할 때 함께 올리면 기존 ID를 정확히 참고합니다'));
-  const pw=el('div');pw.append(lab,ta,bar);sec.append(pw);
-  const empty=el('div','note drvempty','위에서 검토 종류를 고르면 요청서가 여기 만들어집니다.');sec.append(empty);
-  box.append(sec);
-  // 요청서 갱신: 직접 고쳤으면 [첨부 파일]만 바꾼다
+  const ob=el('div','drvopts');
+  const sc=el('input');sc.placeholder='대상 범위 (예: B동 3~5층)';sc.value=opt.scope;sc.setAttribute('aria-label','대상 범위');sc.oninput=()=>{opt.scope=sc.value.trim();upd()};
+  const fc=el('input');fc.placeholder='중점 요청 (예: 램프 유효높이)';fc.value=opt.focus;fc.setAttribute('aria-label','중점 요청');fc.oninput=()=>{opt.focus=fc.value.trim();upd()};
+  const lg=el('select');lg.setAttribute('aria-label','결과 언어');[['ko','결과: 한국어'],['ko-en','결과: 한국어 + 영어']].forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;lg.append(o)});lg.value=opt.lang;lg.onchange=()=>{opt.lang=lg.value;upd()};
+  ob.append(sc,fc,lg);sec.append(ob);L.append(sec);
+  dPdfCut(L,s,opt,()=>upd());
+  // 요청서 (오른쪽, 평소 접힘)
+  const rq=el('section','dbox');const rh=el('div','dsec');const rinfo=el('span','note');
+  const ta=el('textarea','dreq');ta.rows=18;ta.setAttribute('aria-label','검토 요청서');ta.hidden=true;ta.oninput=()=>{opt.edited=true;rs.hidden=false;info()};
+  const tg=dBtn('보기 · 고치기','icon',()=>{ta.hidden=!ta.hidden;tg.textContent=ta.hidden?'보기 · 고치기':'접기'});
+  const rs=dBtn('자동 작성으로','icon',()=>{opt.edited=false;rs.hidden=true;upd()},'직접 고친 내용을 버리고 다시 만듭니다');rs.hidden=!opt.edited;
+  const cp=dBtn('복사','icon',()=>dCopy(ta.value,'검토 요청서를 복사했습니다.'),'채팅으로 검토할 때 PDF와 함께 붙여 넣습니다');
+  const js=dBtn('관리대장 JSON','icon',()=>{const recs=(DS.recs||[]).filter(r=>r.project===s.id).map(r=>({id:r.id,kind:r.kind,data:r.data}));
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({site:s.id,exported:dToday(),records:recs},null,1)],{type:'application/json'}));a.download=s.id+'_관리대장_'+dToday()+'.json';document.body.append(a);a.click();a.remove()},'채팅 검토 때 함께 올리면 기존 ID를 정확히 참고합니다');
+  rh.append(el('h3','','요청서'),rinfo,el('span','grow'),rs,tg,cp,js);rq.append(rh,ta);R.append(rq);
+  function info(){const n=ta.value?ta.value.split('\n').length:0;rinfo.textContent=opt.types.length?(opt.edited?'직접 고침 · ':'자동 작성 · ')+n+'줄 · '+D_RV.filter(r=>opt.types.indexOf(r.k)>=0).map(r=>r.t).join(', '):'검토 종류를 고르면 자동으로 만들어집니다';
+    [tg,cp].forEach(b=>b.disabled=!opt.types.length);if(!opt.types.length){ta.hidden=true;tg.textContent='보기 · 고치기'}}
+  // 직접 고쳤으면 [첨부 파일]만 바꾼다
   function upd(){const auto=dReqText(s,opt);
-    empty.hidden=!!opt.types.length;pw.hidden=!opt.types.length;
-    if(!opt.edited||!ta.value){ta.value=auto;return}
-    const blk=auto.match(/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./);
-    if(blk)ta.value=/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./.test(ta.value)?ta.value.replace(/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./,blk[0]):ta.value.replace(/\n\n\[이번 검토\]/,'\n\n'+blk[0]+'\n\n[이번 검토]')}
+    if(!opt.edited||!ta.value){ta.value=auto;info();return}
+    const re=/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./,blk=auto.match(re);
+    if(blk)ta.value=re.test(ta.value)?ta.value.replace(re,blk[0]):ta.value.replace(/\n\n\[이번 검토\]/,'\n\n'+blk[0]+'\n\n[이번 검토]');info()}
   upd();
-  dPdfCut(box,s,opt,upd);
-  if(!P.external)dAiJobsBox(box,s);
-  // ③ 결과
-  const im=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','③ 검토 결과'),el('span','note','자동 검토 결과는 여기 채워집니다. 채팅으로 받은 답변은 직접 붙여 넣으세요. 등록 항목은 "사람 확인 전" 상태입니다'));im.append(ih);
-  if(P.external){im.append(el('div','note','외부 사용자는 검토 결과를 등록할 수 없습니다. 결과는 설계파트에 전달해 주세요.'));box.append(im);return}
-  const pa=el('textarea','dreq');pa.rows=8;pa.placeholder='AI 답변 전체 또는 ```json ... ``` 블록을 붙여 넣으세요.';pa.setAttribute('aria-label','AI 검토 결과');im.append(pa);
-  const msg=el('div','why');msg.setAttribute('role','status');
-  const pv=el('div');const b2=el('div','rowx');const run=dBtn('선택한 항목 등록','primary',()=>doImp());run.disabled=true;
-  b2.append(dBtn('내용 확인','',()=>{msg.textContent='';pv.innerHTML='';run.disabled=true;
-    let L;try{L=dParseAi(pa.value)}catch(e){msg.textContent=e.message;return}
-    if(!L.length){msg.textContent='등록할 항목이 없습니다. 요약 내용만 확인하세요.';return}
-    const t=el('table','dt');const th=el('tr');['','종류','제목 / 항목','중요도 · 상태','위치','내용'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
+  if(!P.external)dAiJobsBox(R,s);
+  // ③ 결과 (오른쪽)
+  const im=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','③ 검토 결과'),el('span','note','골라서 등록 · "사람 확인 전" 상태로 들어갑니다'));im.append(ih);R.append(im);
+  if(P.external){im.append(el('div','note','외부 사용자는 검토 결과를 등록할 수 없습니다. 결과는 설계파트에 전달해 주세요.'));return}
+  const sum=el('div','drvsum');sum.hidden=true;
+  const msg=el('div','why');msg.setAttribute('role','status');msg.textContent='자동 검토가 끝나면 여기에 요약과 등록할 항목이 나옵니다.';
+  const pv=el('div');const run=dBtn('선택한 항목 등록','primary',()=>doImp());run.hidden=true;
+  const raw=el('details','drvraw');const rsm=el('summary','','채팅 답변 붙여 넣기 · 원문 보기');
+  const pa=el('textarea','dreq');pa.rows=8;pa.placeholder='Claude 대화창에서 받은 답변 전체를 붙여 넣고 "내용 확인"을 누르세요.';pa.setAttribute('aria-label','AI 검토 결과');
+  raw.append(rsm,pa,dBtn('내용 확인','',()=>check()));
+  im.append(sum,msg,pv,run,raw);
+  DS.aiFill=t=>{pa.value=t;raw.open=false;check();im.scrollIntoView({behavior:'smooth',block:'start'})};
+  function check(){msg.textContent='';pv.innerHTML='';run.hidden=true;sum.hidden=true;
+    const t=pa.value||'';const cut=t.search(/```/);const sm=(cut>=0?t.slice(0,cut):'').trim();
+    if(sm){sum.textContent=sm;sum.hidden=false}
+    let L;try{L=dParseAi(t)}catch(e){msg.textContent=e.message;return}
+    if(!L.length){msg.textContent='등록할 항목이 없습니다. 위 요약만 확인하세요.';return}
+    const tb=el('table','dt');const th=el('tr');['','종류','내용','중요도','위치'].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);tb.append(thd);const bd=el('tbody');
     L.forEach(it=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',it.title);it.chk=c;it.st=el('small');
-      const td0=el('td');td0.append(c);const td2=el('td');td2.append(el('div','',esc(it.title)),it.st);
-      tr.append(td0,el('td','',esc(D_KIND_KO[it.kind])),td2,el('td','',it.priority?esc(D_PRI[it.priority])+'<br><small>'+esc(it.certainty)+'</small>':it.result?esc(it.result):''),
-        el('td','',esc([it.tower,it.floor,it.grid&&'Grid '+it.grid].filter(Boolean).join(' ')||'-')),el('td','',esc((it.desc||'').slice(0,140))));tb.append(tr)});
-    t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);pv.append(w);pv.items=L;run.disabled=false;
-    const cnt={};L.forEach(x=>{cnt[x.kind]=(cnt[x.kind]||0)+1});msg.textContent=Object.keys(cnt).map(k=>D_KIND_KO[k]+' '+cnt[k]+'건').join(' · ')+'을 읽었습니다. 확인 후 등록하세요.'}),run);
-  im.append(b2,msg,pv);box.append(im);
+      const td0=el('td');td0.append(c);const td2=el('td');td2.append(el('div','','<b>'+esc(it.title)+'</b>'),el('small','note',esc((it.desc||'').slice(0,160))),el('br'),it.st);
+      tr.append(td0,el('td','',esc(D_KIND_KO[it.kind])),td2,el('td','',it.priority?esc(it.priority)+'<br><small>'+esc(it.certainty)+'</small>':esc(it.result||'')),
+        el('td','',esc([it.tower,it.floor,it.grid&&'Grid '+it.grid].filter(Boolean).join(' ')||'-')));bd.append(tr)});
+    tb.append(bd);const w=el('div','dtwrap dimplist');w.append(tb);pv.append(w);pv.items=L;run.hidden=false;run.disabled=false;
+    const cnt={};L.forEach(x=>{cnt[x.kind]=(cnt[x.kind]||0)+1});msg.textContent=Object.keys(cnt).map(k=>D_KIND_KO[k]+' '+cnt[k]+'건').join(' · ')+'. 틀린 항목은 체크를 빼고 등록하세요.'}
   async function doImp(){const L=(pv.items||[]).filter(it=>it.chk.checked&&!it.done);if(!L.length){msg.textContent='등록할 항목을 고르세요.';return}
     run.disabled=true;let ok=0,bad=0;
     for(let i=0;i<L.length;i++){const it=L[i];msg.textContent=(i+1)+' / '+L.length+' 등록 중';
@@ -850,7 +853,7 @@ function dPdfCut(box,s,opt,updReq){
   const top=el('div','dfilter');top.append(fi,el('small','note','G: 드라이브 동기화 폴더의 원본을 바로 고르면 됩니다. 파일은 이 브라우저에서 자른 뒤 회사 드라이브를 거쳐 Claude로만 갑니다.'));sec.append(top);
   const tw=el('div');sec.append(tw);
   // 방식 하나 고르기 → 신청
-  const MODES=(staff?[['claude-sonnet-5-5','자동 검토 · Sonnet 5.5','추천. 몇 분 뒤 결과가 아래에 자동으로 채워짐'],['claude-opus-5-5','자동 검토 · Opus 5.5','더 정밀, 비용 약 2배']]:[])
+  const MODES=(staff?[['claude-sonnet-5-5','자동 검토 · Sonnet 5.5','추천. 몇 분 뒤 결과가 오른쪽에 자동으로 채워짐'],['claude-opus-5-5','자동 검토 · Opus 5.5','더 정밀, 비용 약 2배']]:[])
     .concat([['chat','채팅용 PDF 받기','100쪽 이하로 잘라 내려받고, Claude 대화창에 직접 첨부']]);
   if(!MODES.some(m=>m[0]===st.model))st.model=MODES[0][0];
   const mb=el('div','dmode dmode3');const md={get value(){return st.model}};
@@ -912,7 +915,7 @@ function dPdfCut(box,s,opt,updReq){
         files.push({id:up.fileKey.slice(6),name:o.name,pages:o.count})}
       say('Claude에 보내는 중');
       await api('d_ai_submit',{project:s.id,files:files,model:md.value,prompt:prompt});
-      msg.textContent='보냈습니다. 결과가 나오면 아래 "검토 결과"에 자동으로 채워집니다. 이 화면을 떠나도 되고, 돌아오면 이어서 받습니다.';
+      msg.textContent='보냈습니다. 결과가 나오면 오른쪽 "③ 검토 결과"에 자동으로 채워집니다. 이 화면을 떠나도 되고, 돌아오면 이어서 받습니다.';
       setSave('AI 검토를 보냈습니다 ('+parts.reduce((a,o)=>a+o.count,0)+'쪽, 파일 '+parts.length+'개).');
       if(DS.aiReload)DS.aiReload()}
     catch(e){msg.textContent='보내지 못했습니다: '+dErrMsg(e)}
@@ -945,16 +948,17 @@ function dAiJobsBox(box,s){
       info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+r.limit:'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
       clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,20000)}
     catch(e){info.textContent=e.message}}
-  function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 위에서 PDF를 고르고 "신청"을 누르세요.'));return}
+  function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 왼쪽에서 PDF를 고르고 "신청"을 누르세요.'));return}
     const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패',empty:'답변 없음 · 다시 신청'};
-    tw.append(dTable(['보낸 시각 / 요청자','파일','모델','상태','비용',''],jobs.map(j=>{const act=el('div','rowx');
+    tw.append(dTable(['보낸 시각','파일','상태','비용',''],jobs.map(j=>{const act=el('div','rowx');
       if(j.status==='ended')act.append(dBtn('결과 불러오기','primary',async e=>{e.stopPropagation();const b=e.currentTarget;b.disabled=true;b.textContent='불러오는 중';
         try{const r=await api('d_ai_result',{id:j.id});if(r.status!=='ended'){setSave('아직 검토 중입니다.');b.disabled=false;b.textContent='결과 불러오기';return}
           if(!String(r.text||'').trim()){setSave(r.stop==='max_tokens'?'AI가 생각하다 출력 한도에 걸려 답변이 비었습니다. 한도를 늘렸으니 같은 PDF로 다시 신청해 주세요.':'답변이 비어 있습니다 ('+r.stop+'). 다시 신청해 주세요.',true);load();return}
-          const pa=document.querySelector('textarea[aria-label="AI 검토 결과"]');if(pa){pa.value=r.text;pa.scrollIntoView({behavior:'smooth',block:'center'});const ck=[...document.querySelectorAll('button')].find(x=>x.textContent==='내용 확인');if(ck)ck.click()}
+          if(DS.aiFill)DS.aiFill(r.text);
           setSave('AI 검토 결과를 불러왔습니다'+(r.cost!=null?' · 비용 약 $'+r.cost:'')+(r.stop==='max_tokens'?' · 답변이 길어 끝이 잘렸을 수 있습니다':''));load()}
         catch(x){setSave(x.message,true);b.disabled=false;b.textContent='결과 불러오기'}}));
-      return {rec:j,cells:[[String(j.at).replace('T',' ').slice(0,16),j.by],[j.files.join(', ')],[j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
+      const fl=el('span','',j.files.length+'개 · '+(j.pages||'?')+'쪽');fl.title=j.files.join('\n');
+      return {rec:j,cells:[[new Date(j.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),j.by],[fl,j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
   load();
 }
 
