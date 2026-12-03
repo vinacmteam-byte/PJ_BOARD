@@ -318,7 +318,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031346">
+<link rel="stylesheet" href="design.css?v=12031349">
 </head>
 <body class="home">
 <div class="top">
@@ -339,9 +339,6 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
         <button id="base" type="button" role="menuitem">초기 상태 불러오기</button>
         <button id="baseset" type="button" role="menuitem">지금을 초기 상태로</button>
         <hr>
-        <button id="calbtn" type="button" role="menuitem">휴일 관리</button>
-        <button id="partbtn" type="button" role="menuitem">파트 관리</button>
-        <hr>
         <button id="tplbtn" type="button" role="menuitem" title="T0 상품 확정부터 현장 비딩 가능까지 일정 틀을 넣습니다">특화도서 일정 틀 넣기</button>
       </div>
     </div>
@@ -349,6 +346,12 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
       <button id="admbtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="admpop">관리자 ▾</button>
       <div class="menu-pop" id="admpop" role="menu" hidden>
         <button id="admkeys" type="button" role="menuitem" title="사내·외부 접속 열쇠 발급, 권한, 만료, 교체">열쇠 관리</button>
+        <button id="admaccess" type="button" role="menuitem" title="열쇠별 최근 접속, 만료 임박, 미사용 열쇠">접속 기록</button>
+        <hr>
+        <button id="admparts" type="button" role="menuitem" title="사업별 파트 추가·순서·삭제">파트 관리</button>
+        <button id="admcal" type="button" role="menuitem" title="전체 일정 계산에 쓰는 휴일">휴일 관리</button>
+        <hr>
+        <button id="admai" type="button" role="menuitem" title="월별·현장별 AI 검토 비용과 한도">AI 사용량</button>
       </div>
     </div>
     <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
@@ -811,8 +814,7 @@ function updateTools(){
   $('undo').disabled=busy||!undoStack.length;$('redo').disabled=busy||!redoStack.length;
   $('savebtn').disabled=busy||!dirty();$('savebtn').textContent=saving?'저장 중':'저장';$('reload').disabled=busy;$('base').disabled=busy||!project;
   $('baseset').style.display=PERMS.all?'':'none';$('baseset').disabled=busy;
-  $('partbtn').style.display=PERMS.all?'':'none';$('partbtn').disabled=busy;
-  $('calbtn').style.display=PERMS.all?'':'none';$('calbtn').disabled=busy;
+  $('admparts').disabled=busy;$('admcal').disabled=busy;
   $('tplbtn').disabled=busy||!project||!PARTS.some(canPart);
   {const m=document.querySelector('#filter [data-v="mine"]');if(m)m.style.display=PERMS.all?'none':''}
   if(!busy&&!saving&&dirty())setSave('저장하지 않은 변경 '+undoStack.length+'건',true);
@@ -835,7 +837,11 @@ async function partCall(action,payload,done){
 }
 function renderParts(){
   const box=$('parts-body');box.innerHTML='';
-  $('parts-title').textContent='파트 관리: '+project;
+  const pt=$('parts-title');pt.textContent='파트 관리: ';const psel=document.createElement('select');psel.setAttribute('aria-label','사업 선택');
+  PROJECTS.forEach(p=>{const o=document.createElement('option');o.value=p;o.textContent=p;psel.append(o)});psel.value=project;
+  psel.onchange=()=>{if(dirty()){psel.value=project;partErr='저장하지 않은 변경이 있어 다른 사업으로 바꿀 수 없습니다.';renderParts();return}
+    project=psel.value;$('proj').value=project;openProject(false);if(view!=='board'){if(view==='home')renderHome()}partErr='';renderParts()};
+  pt.append(psel);
   box.append(el('div','note','여기서 정한 파트 구성과 순서는 이 사업에만 적용됩니다. 바꾸면 바로 저장됩니다.'));
   const mine=PPARTS[project]||[];const cnt={},tot={},used={};
   ALL.forEach(r=>{tot[r.part]=(tot[r.part]||0)+1;if(r.project===project)cnt[r.part]=(cnt[r.part]||0)+1});
@@ -1441,7 +1447,7 @@ $('proj').onchange=ev=>{
 };
 $('undo').onclick=undo;$('redo').onclick=redo;$('savebtn').onclick=save;
 $('reload').onclick=()=>{if(saving)return;if(dirty()&&!window.confirm('저장하지 않은 변경을 버리고 마지막 저장본을 불러올까요?'))return;load()};
-$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('partbtn').onclick=openParts;$('calbtn').onclick=openCal;$('tplbtn').onclick=openTpl;
+$('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('admparts').onclick=openParts;$('admcal').onclick=openCal;$('tplbtn').onclick=openTpl;
 function setFilter(v){filter=v;document.querySelectorAll('#filter button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));render()}
 document.querySelectorAll('#filter button').forEach(b=>b.onclick=()=>setFilter(filter===b.dataset.v&&v0(b)?'all':b.dataset.v));
 function v0(b){return b.dataset.v!=='all'}
@@ -1459,6 +1465,8 @@ admPop.addEventListener('click',ev=>{if(ev.target.closest('button'))admMenu(fals
 document.addEventListener('click',ev=>{if(!admPop.hidden&&!ev.target.closest('.admmenu'))admMenu(false)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!admPop.hidden){admMenu(false);admBtn.focus()}});
 $('admkeys').onclick=()=>{if(typeof showAdmin==='function')showAdmin('keys')};
+$('admaccess').onclick=()=>{if(typeof showAdmin==='function')showAdmin('access')};
+$('admai').onclick=()=>{if(typeof showAdmin==='function')showAdmin('aiuse')};
 
 /* 여러 업무 선택: 한 번에 삭제, 상태 변경 */
 let picking=false,lastPick=null;const multi=new Set();
@@ -1511,7 +1519,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 load();
 </script>
-<script src="design.js?v=12031346"></script>
+<script src="design.js?v=12031349"></script>
 <dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
 <dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
 </body>

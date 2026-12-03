@@ -58,14 +58,15 @@ async function loadDesign(){
   try{const d=await api('d_data');DS.recs=d.records;DS.perm=d.perm;DS.ver=d.version||'이전 버전'}catch(e){DS.recs=null;DS.err=e.message}
 }
 async function showDesign(){
-  if(DS.page==='keys')DS.page=DS.back&&DS.back.page!=='keys'?DS.back.page:'list';document.body.classList.remove('admin');
+  if(D_ADMIN[DS.page])DS.page=DS.back&&!D_ADMIN[DS.back.page]?DS.back.page:'list';document.body.classList.remove('admin');
   view='design';document.body.classList.remove('home');document.body.classList.add('design');setTabs();
   if(!DS.recs)await loadDesign();renderDesign();
 }
 /** 관리자 화면 (오른쪽 위 관리자 메뉴에서 연다) */
+const D_ADMIN={keys:'열쇠 관리',access:'접속 기록',aiuse:'AI 사용량'};
 function showAdmin(page){
   if(!dP().all)return;
-  if(DS.page!=='keys')DS.back={view:view,page:DS.page||'list'};
+  if(!D_ADMIN[DS.page])DS.back={view:view,page:DS.page||'list'};
   DS.page=page;view='design';document.body.classList.remove('home');document.body.classList.add('design','admin');
   $('tabPM').setAttribute('aria-pressed','false');$('tabDS').setAttribute('aria-pressed','false');renderDesign();$('design').scrollTop=0;
 }
@@ -77,7 +78,9 @@ function dGo(page,site,sub){DS.page=page;if(site!==undefined)DS.site=site;if(sub
 function renderDesign(){
   const box=$('design');box.innerHTML='';
   const P=dP();
-  if(DS.page==='keys'&&P.all){const nv=el('div','dnav dadmin');nv.append(dBtn('← 돌아가기','',()=>adminBack()),el('h2','','관리자 · 열쇠 관리'),el('span','grow'),el('span','note','관리자 열쇠로 접속한 경우에만 보입니다'));box.append(nv);return dKeysPage(box)}
+  if(D_ADMIN[DS.page]&&P.all){const nv=el('div','dnav dadmin');nv.append(dBtn('← 돌아가기','',()=>adminBack()),el('h2','','관리자 · '+D_ADMIN[DS.page]),el('span','grow'));
+    const sw=el('div','tabs');Object.keys(D_ADMIN).forEach(k=>{const b=dBtn(D_ADMIN[k],'',()=>showAdmin(k));b.setAttribute('aria-pressed',String(DS.page===k));sw.append(b)});nv.append(sw);box.append(nv);
+    return DS.page==='keys'?dKeysPage(box):DS.page==='access'?dAccessPage(box):dAiUsagePage(box)}
   const nav=el('div','dnav');
   const t1=dBtn('현장 목록','',()=>dGo('list',null));t1.setAttribute('aria-pressed',String(DS.page==='list'));
   const t2=dBtn('단계 Tracker','',()=>dGo('track',null));t2.setAttribute('aria-pressed',String(DS.page==='track'));
@@ -1061,6 +1064,43 @@ function dAiJobsBox(box,s){
       const fl=el('span','',j.files.length+'개 · '+(j.pages||'?')+'쪽');fl.title=j.files.join('\n');
       return {rec:j,cells:[[new Date(j.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),j.by],[fl,j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
   load();
+}
+
+/* ---------- 관리자: 접속 기록 ---------- */
+async function dAccessPage(box){
+  const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
+  let K;try{K=await api('d_keys')}catch(e){wrap.textContent=e.message;return}
+  wrap.innerHTML='';const today=K.today||dToday(),dd=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
+  const ks=K.keys.slice().sort((a,b)=>(b.last||'')<(a.last||'')?-1:(b.last||'')>(a.last||'')?1:0);
+  const ext=k=>D_ROLES_EX.indexOf(k.role)>=0;
+  const state=k=>k.status==='중지'?['중지','warn']:k.expiry&&k.expiry<today?['만료','warn']:k.expiry&&dd(k.expiry,today)<=30?['만료 '+dd(k.expiry,today)+'일 전','chk']:!k.last?['접속 없음','chk']:['사용 중','ok'];
+  const n30=ks.filter(k=>k.last&&dd(today,k.last.slice(0,10))<=30).length,soon=ks.filter(k=>k.status!=='중지'&&k.expiry&&k.expiry>=today&&dd(k.expiry,today)<=30).length,
+    never=ks.filter(k=>!k.last&&k.status!=='중지').length,dead=ks.filter(k=>k.status==='중지'||k.expiry&&k.expiry<today).length;
+  const kp=el('div','dkpis');[['열쇠',ks.length],['30일 안 접속',n30],['만료 30일 이내',soon],['한 번도 안 씀',never],['중지·만료',dead]].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',String(v)),el('span','',l));kp.append(c)});
+  wrap.append(kp,el('div','note','최근 접속은 한 시간에 한 번만 기록됩니다. 외부 열쇠가 만료 임박이면 열쇠 관리에서 연장하고, 쓰지 않는 열쇠는 중지하세요.'));
+  wrap.append(dTable(['이름','역할 · 소속','현장','최근 접속','만료일','상태'],ks.map(k=>{const st=state(k);
+    return {rec:k,cells:[[k.name,k.key.slice(0,4)+'…'],[k.role,k.org||(ext(k)?'외부':'사내')],[k.sites==='*'||k.role==='관리자'?'전체':k.sites||'-'],[k.last||'기록 없음',k.last?dd(today,k.last.slice(0,10))+'일 전':''],[k.expiry||'없음'],[dTag(st[0],st[1])]]}}),()=>showAdmin('keys')));
+}
+/* ---------- 관리자: AI 사용량 ---------- */
+async function dAiUsagePage(box){
+  const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
+  let U;try{U=await api('d_ai_usage')}catch(e){wrap.textContent=e.message;return}
+  wrap.innerHTML='';const m=x=>x.slice(0,4)+'.'+x.slice(4);
+  const kp=el('div','dkpis');const pct=U.limit?Math.round(U.spent/U.limit*100):0;
+  [['이번 달 사용','$'+U.spent],['월 한도','$'+U.limit],['사용률',pct+'%'],['누적 검토',U.log.length+'건'],['API 열쇠',U.ready?'등록됨':'없음']].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',v),el('span','',l));kp.append(c)});
+  wrap.append(kp);
+  const bar=el('div','dusebar');const f=el('i');f.style.width=Math.min(100,pct)+'%';if(pct>=80)f.className='hi';bar.append(f);wrap.append(bar,
+    el('div','note','한도를 넘으면 새 신청이 막힙니다. 한도는 Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. 비용은 배치 50% 할인이 반영된 추정치이며, 실제 청구는 Claude Console에서 확인합니다.'));
+  const g=el('div','drv2');const L=el('div','drvcol'),R=el('div','drvcol');g.append(L,R);wrap.append(g);
+  const sec=(t,c)=>{const b=el('section','dbox');b.append(el('h3','',t),c);return b};
+  const mk=Object.keys(U.months).sort().reverse();
+  L.append(sec('월별',mk.length?dTable(['월','비용'],mk.map(k=>({cells:[[m(k)],['$'+U.months[k]]]}))):el('div','note','기록 없음')));
+  const bySite={};U.log.forEach(x=>{const o=bySite[x.site]=bySite[x.site]||{n:0,p:0,c:0};o.n++;o.p+=x.pages;o.c+=x.cost});
+  const sk=Object.keys(bySite).sort((a,b)=>bySite[b].c-bySite[a].c);
+  R.append(sec('현장별 (누적)',sk.length?dTable(['현장','검토','쪽수','비용'],sk.map(k=>({cells:[[k],[bySite[k].n+'건'],[bySite[k].p+'쪽'],['$'+Math.round(bySite[k].c*100)/100]]}))):el('div','note','기록 없음')));
+  wrap.append(sec('검토 기록 (최근 100건)',U.log.length?dTable(['날짜','현장','요청자','모델','쪽수','토큰 (입력 / 출력)','비용'],U.log.slice(0,100).map(x=>({cells:[[x.at],[x.site],[x.by],[x.model.indexOf('opus')>=0?'Opus':'Sonnet'],[x.pages+'쪽'],[x.inTok.toLocaleString()+' / '+x.outTok.toLocaleString()],['$'+x.cost]]}))):el('div','note','아직 기록이 없습니다. 이번 배포 뒤 끝난 검토부터 기록됩니다.')));
+  const pend=U.jobs.filter(j=>j.status!=='ended');
+  if(pend.length)wrap.append(sec('진행 중·실패 작업',dTable(['보낸 시각','현장','요청자','상태','예상 최대'],pend.map(j=>({cells:[[String(j.at).replace('T',' ').slice(0,16)],[j.site],[j.by],[j.status,j.err],['$'+j.est]]})))));
 }
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
