@@ -320,7 +320,7 @@ body.picking #pickbar{display:inline-flex}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12071500">
+<link rel="stylesheet" href="design.css?v=12071706">
 </head>
 <body class="home">
 <div class="top">
@@ -558,6 +558,7 @@ function setRange(){
   START=a-10;END=Math.max(b+45,START+150);W=(END-START+1)*PX;TODAY=Math.min(END,Math.max(START,NOW));
 }
 function openProject(scrollToday,noRender){   // T001-U01/U02: noRender = 바로 뒤에 화면 전환 함수가 다시 그릴 때
+  uiAskCloseStale();   // T009 (C-01): 사업이 바뀌었으면 앞 사업에 대해 떠 있는 확인 창을 닫는다
   multi.clear();lastPick=null;
   PARTS=(PPARTS[project]||PARTDEF.map(p=>p.name)).slice();sel=null;
   fromRows(ALL.filter(r=>r.project===project));
@@ -573,7 +574,8 @@ function updPmLink(){const b=$('pmlink');const site=project&&siteOf(project);con
 /* 브라우저 뒤로·앞으로(Alt+←/→)로 화면 이동을 되짚는다 */
 let NAVLOCK=false;
 function navState(){const D=typeof DS!=='undefined'?DS:{};return {v:view,p:project,dp:D.page,ds:D.site,dsub:D.sub,ik:D.ik}}
-function navPush(){if(NAVLOCK||typeof history==='undefined')return;const st=navState(),cur=history.state;
+function navPush(){uiAskCloseStale();   // T009 (C-01): 화면이 바뀌었으면 떠 있는 확인 창을 닫는다
+  if(NAVLOCK||typeof history==='undefined')return;const st=navState(),cur=history.state;
   if(cur&&JSON.stringify(cur)===JSON.stringify(st))return;if(!cur)history.replaceState(st,'');else history.pushState(st,'')}
 /* T004: 확인을 창 (uiAsk) 으로 묻는 동안은 주소를 지금 화면으로 되돌려 두고 (옛 [취소] 와 같은 상태), [버리고 이동] 이면 history.back() 으로 그 기록에 다시 간다 (NAVGO 가 같은 기록이면 묻지 않음) */
 let NAVASK=false,NAVGO=null;
@@ -586,7 +588,7 @@ window.addEventListener('popstate',ev=>{const st=ev.state;if(!st)return;NAVLOCK=
           return}
         project=st.p;$('proj').value=st.p;openProject(false,true);setSave('저장된 상태입니다')}   // T001-U02: 아래 showHome/showBoard 가 그린다
       if(st.v==='home')showHome();else showBoard()}}
-  finally{NAVLOCK=false}});
+  finally{NAVLOCK=false;uiAskCloseStale()}});   // T009 (C-01): 뒤로 · 앞으로 가기로 대상이 바뀌었으면 떠 있는 확인 창을 닫는다
 function showHome(){view='home';document.body.classList.remove('design','admin');document.body.classList.add('home');setTabs();renderHome();navPush()}
 function showBoard(){if(!project){showHome();return}   // T002-B112: 사업이 하나도 없으면 일정표를 열지 않는다 (뒤로 가기 등)
   view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday();navPush()}
@@ -626,7 +628,7 @@ async function moveProject(p,dir){
   catch(e){PROJECTS=before;fillProjSelect();renderHome();setSave('순서를 저장하지 못했습니다: '+e.message,true)}
 }
 function openTask(p,id){
-  const r=openCard(p);if(r&&r.then){r.then(()=>openTask0(id));return}openTask0(id);
+  const r=openCard(p);if(r&&r.then){r.then(ok=>{if(ok)openTask0(id)});return}openTask0(id);   // T009 fix1 (V1R1-01): 사업 열기를 취소 · 대상이 바뀌어 취소했으면 업무도 고르지 않는다
 }
 function openTask0(id){
   if(view!=='board'||!T[id])return;
@@ -1257,13 +1259,21 @@ window.addEventListener('keydown',ev=>{
     ev.preventDefault();ev.stopPropagation();c.close(false)}
 },true);
 /* 확인 · 입력 창 (window.confirm · prompt 대신). 확인 = true 또는 입력값, 취소 · Esc · 창 밖 = false (입력이면 null) */
+/* T009 (C-01): 확인 창이 뜰 때의 대상 (화면 · 사업 · 설계도서 현장 · 탭 = navState) 을 기억해 두고, 답을 받은 뒤 지금과 다르면 아무것도 하지 않는다 (취소와 같은 값).
+   뒤로 가기 · 사업 바꾸기로 대상이 바뀌면 떠 있는 확인 창을 닫는다 (uiAskCloseStale). 알림 창 (uiNote) 은 답이 없어 대상 확인을 하지 않는다 */
+function uiCtx(){return JSON.stringify(navState())}
+function uiGone(){setTimeout(()=>setSave('대상이 바뀌어 취소했습니다.',true),0)}   // 뒤따르는 화면 그리기 · 상태 문구보다 나중에 보인다
+function uiAskCloseStale(){const cur=uiCtx();let n=0;UIW.slice().forEach(c=>{if(c._ctx&&c.dlg.open&&c._ctx!==cur){c._fin();c.close(true);n++}});if(n)uiGone();return n}
 function uiAsk(msg,o){o=o||{};
   return new Promise(res=>{
     let done=false,inp=null;const fin=v=>{if(!done){done=true;res(v)}};const no=o.input?null:false;
+    const ctx=o.note?null:uiCtx();   // T009 (C-01)
     const c=uiWin({title:o.title||(o.input?'입력':o.note?'알림':'확인'),cls:'uiw-ask',wideBtn:false,noX:true,ask:true,saveText:o.ok||'확인',saveCls:o.danger?'danger':'primary',danger:!!o.danger,
       isDirty:()=>false,focus:false,
-      onSave:()=>{fin(o.input?inp.value:true);c.close(true);return {ok:true}},
+      onSave:()=>{if(ctx&&uiCtx()!==ctx){fin(no);c.close(true);uiGone();return {ok:true}}   // T009 (C-01): 대상이 바뀌었으면 [확인] 도 취소로
+        fin(o.input?inp.value:true);c.close(true);return {ok:true}},
       onClose:()=>{fin(o.note?true:no);c.dlg.remove()}});
+    c._ctx=ctx;c._fin=()=>fin(no);   // T009 (C-01): uiAskCloseStale 가 쓴다
     const cb=o.note?null:uiBtn(o.cancel||'취소','uiw-cancel',()=>c.close(true));c.setExtra([cb]);
     const p=el('div','uiw-msg');p.id=c.dlg.id+'-msg';p.textContent=msg;c.body.append(p);c.dlg.setAttribute('aria-describedby',p.id);
     if(o.input){const lb=el('label','uiw-field');const sp=el('span','note');sp.textContent=o.input.label||'';inp=el('input');inp.type='text';inp.value=o.input.value||'';
@@ -1371,9 +1381,9 @@ function endDrag(){
           msg=moved?(np?d.id+' 업무를 "'+T[np].name+'" 그룹 안으로 옮겼습니다.':d.id+' 업무를 그룹 밖으로 옮겼습니다.'):d.id+' 업무의 순서를 바꿨습니다.'}
         else if(!canPart(tp))msg=tp+' 파트의 편집 권한이 없어 옮기지 않았습니다.';
         else{   // T004: confirm 대신 창. 묻는 동안 막대는 제자리로 그리고, 답을 받은 뒤 다시 확인해 옮긴다
-          const from=t.part;
+          const from=t.part,nv0=uiCtx();   // T009 fix1 (V1R1-02): 묻는 동안 대상 (사업 · 화면) 이 바뀌어 취소됐으면 취소 길의 업무 고르기 · 다시 그리기도 하지 않는다
           uiAsk(d.id+' '+t.name+' 업무를 "'+from+'"에서 "'+tp+'" 파트로 옮깁니다.'+(sub.length?' 하위 업무 '+sub.length+'건도 함께 옮겨집니다.':'')+' 계속할까요?',{ok:'옮기기'}).then(ok=>{
-            const t2=T[d.id];
+            if(uiCtx()!==nv0)return;const t2=T[d.id];
             if(!ok||!t2||t2.part!==from||!canEdit(t2)||!canPart(tp)||(tid&&!T[tid])){msg='파트 이동을 취소했습니다.';sel=d.id;render();return}
             KIDS=kidsOf(T,ORDER);const sub2=descendants(d.id);if(tid&&sub2.includes(tid)){msg='파트 이동을 취소했습니다.';render();return}
             t2.part=tp;sub2.forEach(c=>{T[c].part=tp});t2.p=np;folded[tp]=false;place();sel=d.id;msg=d.id+' 업무를 '+tp+' 파트로 옮겼습니다. 되돌리기로 취소할 수 있습니다.';changed()});
@@ -1736,7 +1746,7 @@ window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.r
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12071500"></script>
-<script src="wizard.js?v=12071500"></script>
+<script src="design.js?v=12071706"></script>
+<script src="wizard.js?v=12071706"></script>
 </body>
 </html>

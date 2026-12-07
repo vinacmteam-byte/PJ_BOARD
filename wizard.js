@@ -108,6 +108,7 @@ function wzPlusMenu(n,anchor){
     WZ.nodes.push({key:'n'+(++WZ.seq),title:inp.value.trim(),days:+d.value||0,milestone:!(+d.value),after:n.key==='root'?[]:[n.key],link:'FS',state:'chosen',src:'user',fresh:true,rootChild:n.key==='root'});m.remove();wzRender()};
   inp.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing)add.click()};   // T002-B108: 한글 입력 중 Enter 는 무시
   const row=el('div','rowx');row.append(inp,d,add);m.append(a,row);
+  row.setAttribute('data-own-save','1');row._ownSave=()=>add.click();   // T009 (C-17): 직접 추가 줄의 Ctrl+Enter 는 [추가] (머리줄 [일정표에 넣기] 로 가지 않음, index.html 창 단축키가 data-own-save 를 먼저 봄)
   anchor.closest('.wznode').append(m);inp.focus();
   setTimeout(()=>document.addEventListener('click',function off(ev){if(!m.contains(ev.target)){m.remove();document.removeEventListener('click',off)}}),0);
 }
