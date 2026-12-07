@@ -96,9 +96,6 @@ table.dtrack td.dcell:focus-visible{outline:2px solid var(--accent);outline-offs
 .dkv2 b{font-family:var(--font-mono);font-weight:500;text-align:right}
 .dlink{border:0;background:none;padding:0;font-weight:700;color:var(--accent);cursor:pointer;font-size:14.5px}
 .dlink:hover{text-decoration:underline}
-dialog#dform{border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(860px,96vw);max-height:92vh}
-dialog#dform::backdrop{background:rgba(0,0,0,.35)}
-dialog#dform h2{margin:0;font-size:20px}
 .dfm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin:10px 0}
 @media (max-width:640px){.dfm{grid-template-columns:1fr}}
 .dff{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -216,12 +213,15 @@ textarea.dreq{width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas
 /* 창 공통: 닫기는 오른쪽 위 ✕, 취소·저장은 오른쪽 아래 고정 */
 dialog .dx{width:34px;height:34px;padding:0;font-size:16px;line-height:1;margin-left:6px}
 dialog .dfoot{position:sticky;bottom:-18px;background:var(--surface);margin:14px -18px -18px;padding:12px 18px;border-top:1px solid var(--rule);z-index:2}
-dialog#dform .dstamp{margin:-2px 0 10px;font-size:12.5px}
 /* AI 업무 마법사 */
 .wzbtn{border-color:#c4b5fd!important;color:#5b21b6!important;background:#f5f3ff!important;font-weight:600}
-dialog#wz{width:min(1320px,97vw);height:min(880px,94vh);border:1px solid var(--rule);border-radius:12px;padding:16px 18px;background:var(--surface);color:var(--ink);display:flex;flex-direction:column}
-dialog#wz:not([open]){display:none}
-dialog#wz::backdrop{background:rgba(0,0,0,.35)}
+/* T004: 마법사는 공통 창 틀 (uiWin) + 큰 그림판 크기 (uiw-wz). 본문 = 세로 배치, 그림판 · 오른쪽 칸이 각자 스크롤 */
+dialog.uiwin.uiw-wz{width:min(1320px,97vw);height:min(880px,94vh)}
+.uiw-wz .uiw-body{display:flex;flex-direction:column;gap:6px}
+.wznode.editing{gap:4px;z-index:4}
+.wznode.editing input{width:100%;box-sizing:border-box;min-width:0}
+.wznode.editing .wzed-d{display:flex;align-items:center;gap:6px}
+.wznode.editing .wzed-d input{width:72px;flex:none}
 .wzhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.wzhead h2{margin:0;font-size:20px}
 .wzsetup{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
 .wzsetup label{display:flex;flex-direction:column;gap:3px}.wzsetup label.wide{grid-column:1/-1}
@@ -256,3 +256,64 @@ dialog#wz::backdrop{background:rgba(0,0,0,.35)}
 .wzplan ol{margin:0 0 6px;padding-left:20px}.wzplan li{margin:2px 0}
 .wzplan .rowx input{flex:1;min-width:0}
 @media (max-width:900px){.wzbody{grid-template-columns:1fr}.wzsetup{grid-template-columns:1fr}}
+/* T002-B207: 띄어쓰기 없는 긴 이름 (현장명 · 항목명 · 파일명) 이 옆 칸 위로 넘쳐 덮지 않게 줄을 바꾼다 */
+.dsitehead>div:first-child{min-width:0;max-width:100%}
+.dsitehead h2,.dsitehead .note,.dcard .note,.deyebrow,.dbase,.dinfo dd,.dttitle,.dcard h3,.dnext,dialog#dform h2,.dsec h3,.dban b{overflow-wrap:anywhere}
+.dinfo{grid-template-columns:84px minmax(0,1fr)}
+table.dtrack tbody th{white-space:normal;min-width:110px;max-width:240px;overflow-wrap:anywhere}
+/* T002-B208: 좁은 화면 (모바일) 에서 탭 줄이 화면보다 길면 설계도서 화면 전체가 옆으로 밀리던 것: 탭을 다음 줄로 내린다 */
+#design .tabs{flex-wrap:wrap;max-width:100%}
+@media (max-width:640px){.dhrow{grid-template-columns:52px minmax(0,1fr)}}
+
+/* ===== T004: 공통 창 틀 (index.html 의 uiWin · uiAsk · uiNote). 배치 · 크기만 (색 · 글꼴은 기존 변수) ===== */
+dialog.uiwin{padding:0;border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);box-sizing:border-box;width:min(760px,96vw);max-width:96vw;max-height:92vh;overflow:hidden}
+dialog.uiwin.wide{width:min(1100px,96vw)}
+dialog.uiwin[open]{display:flex;flex-direction:column}
+dialog.uiwin::backdrop{background:rgba(0,0,0,.35)}
+.uiw-head{position:sticky;top:0;z-index:3;flex:none;display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:10px 12px 10px 18px;border-bottom:1px solid var(--rule);background:var(--surface)}
+.uiw-tl{flex:1 1 220px;min-width:0;display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+.uiw-title{margin:0;font-size:17px;overflow-wrap:anywhere}
+.uiw-title select{font-size:14px;margin-left:4px}
+.uiw-status{font-size:12.5px;color:var(--muted)}
+.uiw-status.bad{color:var(--late)}
+.uiw-acts{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.uiw-extra{display:inline-flex;gap:6px;flex-wrap:wrap}
+.uiw-extra:empty{display:none}
+dialog.uiwin .uiw-x{margin-left:0}
+.uiw-band{flex:none;display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;padding:8px 18px;border-bottom:1px solid var(--rule);background:var(--bg);font-size:13.5px}
+.uiw-band[hidden]{display:none}
+.uiw-band .uiw-bmsg{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;max-height:30vh;max-height:30dvh;overflow-y:auto}   /* T004 fix1 (V1R1-08): 긴 문구는 띠 안에서 스크롤, 띠 단추는 늘 보임 (띠 = 문구 30% + 단추 줄) */
+.uiw-band.bad .uiw-bmsg{color:var(--late);font-weight:600}
+.uiw-body{flex:1 1 auto;min-height:0;overflow:auto;padding:14px 18px 18px;overflow-wrap:anywhere}
+dialog.uiwin.uiw-ask{width:min(460px,94vw)}
+.uiw-ask .uiw-msg{white-space:pre-wrap;line-height:1.55}
+.uiw-ask .uiw-field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
+.uiw-ask .uiw-field input{width:100%;box-sizing:border-box}
+@media (max-width:480px){
+  dialog.uiwin,dialog.uiwin.wide,dialog.uiwin.uiw-wz{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}
+  dialog.uiwin.uiw-ask{width:94vw;height:fit-content;max-height:92dvh;margin:auto;border:1px solid var(--rule);border-radius:10px}
+  .uiw-head{padding:8px 8px 8px 12px}
+  dialog.uiwin .uiw-wide{display:none}   /* T004 fix1 (V1R1-10): 전체 화면에서는 [넓게] 효과가 없으므로 숨김 */
+  .uiw-body{padding:12px}
+}
+/* T004 impl2: 설계도서 창 (dForm) 읽기 보기 · 고치기 보기. 배치 · 크기만 (색은 기존 변수). 창 틀 (폭 · 높이 · 머리줄) 은 위 uiwin 규칙 */
+.dfw{container-type:inline-size;display:flex;flex-direction:column;gap:12px;min-width:0}
+.dfw>.dstamp{margin:0;font-size:12.5px}
+.dfw>.dbox,.dfw>.why{margin:0}
+.dgrp{border-top:1px solid var(--rule);padding-top:10px;min-width:0}
+.dgrph{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.dgrph h3{margin:0;font-size:15px}
+.dacts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.dgrp>.dbox{margin-top:10px}
+.drd,.dfm2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+@container (max-width:559px){.drd,.dfm2{grid-template-columns:minmax(0,1fr)}}
+.drd>.wide,.dfm2>.wide{grid-column:1/-1}
+.drf{min-width:0;display:flex;flex-direction:column;gap:2px}
+.drl{font-size:12.5px;font-weight:600;color:var(--muted)}
+.drv{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.55}
+.dgrp:not(.showempty) .dempty{display:none}
+.dempty-btn{font-size:12.5px}
+.dfw textarea.dgrow{resize:none;overflow-y:hidden}
+#dform .dchk{max-height:none}   /* 체크 목록도 창 본문 하나로 스크롤 (inventory F09) */
+.dff .dchk input[type=checkbox]{width:auto;margin:0 6px 0 0}   /* 체크 칸이 글과 한 줄에 (예전 .dff input 폭 100% 때문에 따로 줄이 되던 것) */
+#dform .uiw-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}   /* 띄어쓰기 없는 긴 제목이 머리줄을 다 차지하지 않게 2줄까지 (전체 제목은 본문 '기본 정보' 와 title 풍선) */

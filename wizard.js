@@ -3,24 +3,35 @@
    여러 개를 고르면 가지가 갈라지고, 앞 업무가 여럿이면 합쳐진다. 마무리하면 일정표에 그룹으로 들어간다.
    index.html의 전역(T, ORDER, C, nextId, iso, day, PARTS, canPart, api, el, esc, changed …)을 쓴다. */
 const WZ={nodes:[],seq:0,busy:false,advice:'',question:'',answer:'',cons:[],cost:0,calls:0};
+let WZ_ED=null;   // T004 fix1: 지금 카드 안 편집의 done (없으면 null)
 const WZ_W=210,WZ_GX=26,WZ_GY=70;
 
 function openWizard(){
   if(typeof EXTERNAL!=='undefined'&&EXTERNAL)return;
-  let dlg=$('wz');if(!dlg){dlg=el('dialog');dlg.id='wz';dlg.setAttribute('aria-labelledby','wz-t');document.body.append(dlg)}
-  if(!dlg.open)dlg.showModal();
+  /* T004: 공통 창 틀 (uiWin). [넓게] 없음 (그림판 크기 고정).
+     T004 fix2 (V1R2-02) · fix3 (V1R3-02): 고친 것 = 처음 화면 입력 (연 때 값과 다름), 또는 만들어 둔 노드 (일정표에 아직 안 넣음). 있으면 Esc · ✕ · 창 밖 누름에 띠.
+     띠는 2단추 : [저장하고 닫기] (= 일정표에 넣기) 는 두지 않는다 (닫기 길에서 일정표에 업무가 들어가면 놀라움이 큼).
+     노드는 닫아도 새로 고침 전까지 남으므로 노드 화면의 띠는 그 사실을 알리고 [닫기] 로 (버리지 않음). 처음 화면 글은 닫으면 사라지므로 [버리고 닫기] */
+  uiWin({id:'wz',title:'✦ AI 업무 마법사',cls:'uiw-wz',wideBtn:false,isDirty:wzDirty,noSaveClose:true,saveText:'일정표에 넣기',onSave:null,
+    dirtyMsg:()=>WZ.nodes.length?'일정표에 아직 넣지 않았습니다. 만든 노드는 새로 고침 전까지 남습니다.':'적은 내용이 있습니다. 닫으면 지워집니다.',
+    discardText:()=>WZ.nodes.length?'닫기':'버리고 닫기',
+    status:'목표를 적고 시작하면, 노드의 + 로 다음 업무를 제안받아 고르면서 이어 갑니다'});
   wzRender();
 }
+/* T004 fix2 (V1R2-02): 마법사 고친 것 = 만든 노드, 또는 처음 화면 입력.
+   T004 fix3 (V1R3-02): 처음 화면은 파트 · 시작일 · 담당 · 업무 설명 등 모든 입력을 그린 때 값 (기본값 포함, WZ_SNAP) 과 비교 */
+let WZ_SNAP=null;
+function wzDirty(){if(WZ.nodes.length)return true;const f=$('wz')&&$('wz').querySelector('.wzsetup');return !!(f&&WZ_SNAP!=null&&uiSnap(f)!==WZ_SNAP)}
 function wzReset(){Object.assign(WZ,{nodes:[],seq:0,advice:'',question:'',answer:'',cons:[],cost:0,calls:0,goal:'',start:'',part:'',owner:'',group:''})}
 
 /* ---------- 그리기 ---------- */
 function wzRender(){
-  const dlg=$('wz');dlg.innerHTML='';
-  const h=el('div','wzhead');const t=el('h2','','✦ AI 업무 마법사');t.id='wz-t';
-  const x=el('button','icon','✕');x.type='button';x.setAttribute('aria-label','닫기');x.title='닫기 (만든 내용은 새로 고침 전까지 남습니다)';x.onclick=()=>dlg.close();
-  h.append(t,el('span','note','목표를 적고 시작하면, 노드의 + 로 다음 업무를 제안받아 고르면서 이어 갑니다'),el('span','grow'));
-  if(WZ.nodes.length){const r=el('button','','처음부터');r.type='button';r.onclick=()=>{if(confirm('지금까지 만든 노드를 모두 지울까요?')){wzReset();wzRender()}};h.append(r)}
-  h.append(x);dlg.append(h);
+  WZ_ED=null;   // T004 fix1: 다시 그리면 열려 있던 카드 편집은 없어짐
+  const ctl=$('wz')&&$('wz')._uiw;if(!ctl)return;const dlg=ctl.body;dlg.innerHTML='';ctl.hideBand();   // T004 fix4 (V1R4-01): 화면이 바뀌면 옛 닫기 띠 (글 · 단추) 를 지움
+  ctl._x.title='닫기 (만든 내용은 새로 고침 전까지 남습니다)';
+  let r=null;if(WZ.nodes.length){r=el('button','','처음부터');r.type='button';r.onclick=()=>{uiAsk('지금까지 만든 노드를 모두 지울까요?',{ok:'모두 지우기',danger:true}).then(ok=>{if(ok){wzReset();wzRender()}})}}   // T004: confirm 대신 창
+  ctl.setExtra([r]);
+  ctl.opt.onSave=WZ.nodes.length?wzHeadSave:null;ctl.refresh();   // T004 impl2: [일정표에 넣기] = 머리줄 저장 자리 (노드 화면에서만, Ctrl+S · Ctrl+Enter 도 같음)
   if(!WZ.nodes.length)return wzSetup(dlg);
   const body=el('div','wzbody');const L=el('div','wzgraph'),R=el('div','wzside');body.append(L,R);dlg.append(body);
   wzGraph(L);wzSide(R);
@@ -36,9 +47,11 @@ function wzSetup(dlg){
   const go=el('button','primary','✦ 시작하기');go.type='button';
   const msg=el('div','why');msg.setAttribute('role','status');
   go.onclick=()=>{if(!ps.value){msg.textContent='편집할 수 있는 파트가 없습니다.';return}if(g.value.trim().length<5){msg.textContent='업무 설명을 조금 더 적어 주세요.';g.focus();return}
+    if(isNaN(day(st.value))){msg.textContent='시작일을 고르세요.';st.focus();return}   // T002-B103
     Object.assign(WZ,{part:ps.value,start:st.value,owner:ow.value.trim(),goal:g.value.trim(),group:g.value.trim().split(/[.\n]/)[0].slice(0,40)});
     WZ.nodes=[{key:'root',title:WZ.group||'목표',detail:WZ.goal,state:'root',after:[]}];wzRender();wzAsk('root')};
   const row=el('div','rowx');row.append(el('span','grow'),go);
+  WZ_SNAP=uiSnap(f);   // T004 fix3 (V1R3-02): 그린 때 값 (기본값) = 안 고친 상태
   dlg.append(f,el('div','note','한 번 제안받을 때 약 10~30초, 약 2센트가 듭니다. 기존 일정표의 업무를 참고해 다른 파트와의 연결도 함께 제안합니다.'),msg,row);
   setTimeout(()=>g.focus(),50);
 }
@@ -72,14 +85,14 @@ function wzCard(n,by){
   if(n.state==='root'){c.append(el('b','',esc(n.title)),el('small','',esc(WZ.part+' · '+WZ.start)));c.append(wzPlus(n));return c}
   const top=el('div','wzt');if(n.milestone)top.append(el('span','wzms','◆'));top.append(el('b','',esc(n.title)));c.append(top);
   const meta=[n.milestone?'핵심 일정':(n.days||1)+'일',n.group&&n.group!=='병행'?n.group:'',n.role||''].filter(Boolean).join(' · ');c.append(el('small','',esc(meta)));
-  const ext=(n.after||[]).filter(k=>!by[k]&&T[k]);if(ext.length)c.append(el('small','wzext','← '+ext.map(k=>k+' '+(T[k].name||'')).join(', ')));
+  const ext=(n.after||[]).filter(k=>!by[k]&&T[k]);if(ext.length)c.append(el('small','wzext',esc('← '+ext.map(k=>k+' '+(T[k].name||'')).join(', '))));   // T002-B102
   c.title=[n.detail,n.why].filter(Boolean).join('\n');
   if(n.state==='sugg'){
     const r=el('div','wzact');const pick=el('button','primary','고르기');pick.type='button';pick.onclick=()=>{n.state='chosen';n.fresh=true;wzRender()};
     const no=el('button','','빼기');no.type='button';no.onclick=()=>{n.state='skip';wzRender()};r.append(pick,no);c.append(r);c.onclick=ev=>{if(ev.target===c){n.state='chosen';wzRender()}};
   }else{
     const r=el('div','wzact');
-    const ed=el('button','icon','✎');ed.type='button';ed.title='이름·기간 고치기';ed.onclick=()=>wzEdit(n);
+    const ed=el('button','icon','✎');ed.type='button';ed.title='이름·기간 고치기';ed.setAttribute('aria-label',n.title+' 이름·기간 고치기');ed.onclick=ev=>{ev.stopPropagation();wzEdit(n,c)};
     const rm=el('button','icon','✕');rm.type='button';rm.title='빼기';rm.onclick=()=>{n.state='skip';WZ.nodes.forEach(m=>{if(m.state==='sugg'&&(m.after||[]).indexOf(n.key)>=0)m.state='skip'});wzRender()};
     r.append(ed,rm,el('span','grow'),wzPlus(n));c.append(r);
   }
@@ -93,14 +106,34 @@ function wzPlusMenu(n,anchor){
   const inp=el('input');inp.placeholder='직접 추가: 업무 이름';const d=el('input');d.type='number';d.min='0';d.value='5';d.title='근무일 (0이면 핵심 일정)';d.style.width='64px';
   const add=el('button','','추가');add.type='button';add.onclick=()=>{if(!inp.value.trim())return;
     WZ.nodes.push({key:'n'+(++WZ.seq),title:inp.value.trim(),days:+d.value||0,milestone:!(+d.value),after:n.key==='root'?[]:[n.key],link:'FS',state:'chosen',src:'user',fresh:true,rootChild:n.key==='root'});m.remove();wzRender()};
-  inp.onkeydown=ev=>{if(ev.key==='Enter')add.click()};
+  inp.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing)add.click()};   // T002-B108: 한글 입력 중 Enter 는 무시
   const row=el('div','rowx');row.append(inp,d,add);m.append(a,row);
   anchor.closest('.wznode').append(m);inp.focus();
   setTimeout(()=>document.addEventListener('click',function off(ev){if(!m.contains(ev.target)){m.remove();document.removeEventListener('click',off)}}),0);
 }
-function wzEdit(n){
-  const t=prompt('업무 이름',n.title);if(t===null)return;const d=prompt('근무일 (0이면 핵심 일정)',n.milestone?0:n.days||1);if(d===null)return;
-  n.title=t.trim()||n.title;n.days=Math.max(0,+d||0);n.milestone=!n.days;wzRender();
+/* T004 (P01 · F13): 브라우저 입력창 2번 대신 카드 안에서 이름 · 근무일을 바로 고친다. Enter = 저장, Esc = 취소 (창 닫기로 새지 않음), 카드 밖 클릭 = 취소. 근무일 0 = 핵심 일정 */
+function wzEdit(n,card){
+  if(!card)return;document.querySelectorAll('.wzmenu').forEach(x=>x.remove());
+  card.replaceChildren();card.classList.add('editing');card.setAttribute('data-own-esc','1');card.setAttribute('data-own-save','1');card.onclick=null;
+  const nm=el('input');nm.type='text';nm.value=n.title;nm.setAttribute('aria-label','업무 이름');
+  const dd=el('input');dd.type='number';dd.min='0';dd.value=n.milestone?0:n.days||1;dd.setAttribute('aria-label','근무일 (0이면 핵심 일정)');dd.title='근무일 (0이면 핵심 일정)';
+  const drow=el('label','wzed-d');drow.append(dd,el('small','','근무일 (0 = 핵심 일정)'));
+  const ok=el('button','primary','저장');ok.type='button';const no=el('button','','취소');no.type='button';
+  let over=false;
+  const out=ev=>{if(!card.isConnected){document.removeEventListener('pointerdown',out,true);return}
+    if(ev.target&&ev.target.closest&&ev.target.closest('#wz .uiw-save'))return;   // T004 fix1 (V1R1-04): 머리줄 [일정표에 넣기] 는 편집을 먼저 반영 (wzHeadSave), 버리지 않음
+    if(!card.contains(ev.target))done(false)};
+  const done=save=>{if(over)return;over=true;if(WZ_ED===done)WZ_ED=null;document.removeEventListener('pointerdown',out,true);
+    if(save){n.title=nm.value.trim()||n.title;n.days=Math.max(0,+dd.value||0);n.milestone=!n.days}wzRender()};
+  const key=ev=>{if(ev.isComposing||ev.keyCode===229)return;   // 한글 입력 중 Enter 는 무시 (T002-B108)
+    if(ev.key==='Enter'&&!(ev.ctrlKey||ev.metaKey)){ev.preventDefault();ev.stopPropagation();done(true)}
+    else if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();done(false)}};
+  WZ_ED=done;card._ownSave=()=>done(true);   // T004 fix1 (V1R1-03): 편집 중 Ctrl+Enter · Ctrl+S = 카드 저장 (index.html 창 단축키가 data-own-save 를 먼저 봄)
+  nm.addEventListener('keydown',key);dd.addEventListener('keydown',key);
+  ok.onclick=ev=>{ev.stopPropagation();done(true)};no.onclick=ev=>{ev.stopPropagation();done(false)};
+  const r=el('div','wzact');r.append(ok,no);card.append(nm,drow,r);
+  setTimeout(()=>{if(!over)document.addEventListener('pointerdown',out,true)},0);
+  nm.focus();nm.select();
 }
 /* 오른쪽: 어드바이저 + 일정 미리보기 */
 function wzSide(R){
@@ -119,8 +152,7 @@ function wzSide(R){
     p.append(el('div','note','완료 예상 '+iso(plan.end)+' · 근무일 기준'))}
   else p.append(el('div','note','고른 업무가 여기에 순서대로 쌓입니다.'));
   const gi=el('input');gi.value=WZ.group||'';gi.setAttribute('aria-label','그룹 이름');gi.placeholder='그룹 이름';gi.oninput=()=>WZ.group=gi.value;
-  const go=el('button','primary','일정표에 넣기');go.type='button';go.disabled=!plan.list.length;go.onclick=()=>wzCommit(plan);
-  const row=el('div','rowx');row.append(gi,go);p.append(row);
+  const row=el('div','rowx');row.append(gi);p.append(row);   // T004 impl2: [일정표에 넣기] 는 머리줄 한곳 (wzHeadSave)
   p.append(el('small','note','AI 사용 '+WZ.calls+'회 · 약 $'+WZ.cost.toFixed(2)));
   R.append(p);
 }
@@ -157,8 +189,13 @@ async function wzAsk(key){
   WZ.busy=false;wzRender();
 }
 /* ---------- 일정표에 넣기 ---------- */
+/** 머리줄 [일정표에 넣기]. 고른 업무가 없으면 띠로 알림 (예전에는 단추가 잠겨 있었음) */
+function wzHeadSave(){
+  if(WZ_ED)WZ_ED(true);   // T004 fix1 (V1R1-04): 카드 편집 중이면 그 내용을 먼저 반영한 뒤 넣는다
+  const plan=wzPlan();if(!plan.list.length)return {ok:false,error:'일정표에 넣을 업무를 먼저 고르세요.'};
+  wzCommit(plan);return true}
 function wzCommit(plan){
-  const part=WZ.part;if(!canPart(part)){alert('이 파트를 편집할 권한이 없습니다.');return}
+  const part=WZ.part;if(!canPart(part)){uiNote('이 파트를 편집할 권한이 없습니다.');return}   // T004: alert 대신 창
   const list=plan.list;if(!list.length)return;
   const gid=nextId(part),ids={};
   T[gid]={id:gid,part:part,p:'',name:(WZ.group||'AI 업무').slice(0,60),owner:WZ.owner,s:list[0].s,e:plan.end,status:'todo',delay:0,move:0,deps:[],ms:[]};

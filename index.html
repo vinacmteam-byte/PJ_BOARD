@@ -139,15 +139,9 @@ body.colresizing{cursor:col-resize;user-select:none}
 .cal-row{display:grid;grid-template-columns:130px 1fr 88px 1fr auto;gap:6px;align-items:center;padding:4px 0;border-top:1px solid var(--rule)}
 .cal-row input,.cal-row select{min-width:0;width:100%}
 .cal-wd{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 4px}
-dialog#tpl{border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(560px,94vw)}
-dialog#tpl::backdrop{background:rgba(0,0,0,.35)}
-dialog#tpl h2{margin:0 0 4px;font-size:17px}
 dialog#tpl .tplf{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:12px 0}
 dialog#tpl label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 dialog#tpl ol{margin:6px 0 0;padding-left:20px;font-size:13px;line-height:1.7}
-dialog#cal{border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(760px,94vw);max-height:88vh}
-dialog#cal::backdrop{background:rgba(0,0,0,.35)}
-dialog#cal h2{margin:0 0 4px;font-size:17px}
 .task .left{font-size:13px;cursor:pointer}
 .task .left .id{font-family:var(--font-mono);font-size:11px;color:var(--muted);flex:none;width:38px}
 .task .left .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -232,7 +226,8 @@ body.home .top button.primary{background:#fff;color:#14213a;border-color:#fff}
 .pitem{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:7px 0 2px;text-align:left;white-space:normal;cursor:pointer;border-radius:0}
 .pitem:hover .t{text-decoration:underline}
 .pitem .t{flex:1;min-width:0}
-.pitem .pj{font-size:12px;color:var(--muted);white-space:nowrap}
+.pitem .pj{font-size:12px;color:var(--muted);white-space:nowrap;max-width:40%;overflow:hidden;text-overflow:ellipsis}   /* T002-B105: 긴 사업 이름이 업무 이름 칸을 누르지 않게 */
+.person .ph .c{flex:none;white-space:nowrap}
 .ptl{overflow-x:auto}
 .ptl-in{min-width:760px}
 .ptl-head,.prow2{display:grid;grid-template-columns:260px minmax(0,1fr)}
@@ -318,9 +313,6 @@ body.picking #pickbar{display:inline-flex}
 #pickbar b{font-family:var(--font-mono);font-weight:500}
 
 
-dialog#parts{border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:18px;width:min(560px,92vw);max-height:86vh}
-dialog#parts::backdrop{background:rgba(0,0,0,.35)}
-dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow{display:grid;grid-template-columns:1fr 76px auto;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
 .prow input{width:100%;min-width:0}
 .prow .acts{display:flex;gap:4px;flex-wrap:wrap}
@@ -328,7 +320,7 @@ dialog#parts h2{margin:0 0 4px;font-size:17px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12031516">
+<link rel="stylesheet" href="design.css?v=12071500">
 </head>
 <body class="home">
 <div class="top">
@@ -429,7 +421,8 @@ const stOut=t=>isMs(t)?(t.status==='done'?'마일스톤 달성':'마일스톤'):
 const TYPEKO={FS:'앞 업무가 끝나야 시작',SS:'앞 업무가 시작해야 시작',FF:'앞 업무가 끝나야 종료',SF:'앞 업무가 시작해야 종료'};
 const TYPENEXT={FS:'SS',SS:'FF',FF:'SF',SF:'FS'};
 const LABEL={done:'완료',doing:'진행',todo:'예정',push:'밀림',late:'기한 초과'};
-let PSITE={};let ALL=[],PROJECTS=[],PARTDEF=[],PPARTS={},REVS={},PERMS={name:'',all:false,parts:[]},project=null,T={},ORDER=[],PARTS=[],SUCC={},sel=null,msg='',drag=null;
+let PSITE={},NODATE=[],NDAFTER={};   // T002-B104: 날짜가 비어 일정표에 그리지 못한 업무 (화면에는 없지만 저장 때 함께 보냄)
+let ALL=[],PROJECTS=[],PARTDEF=[],PPARTS={},REVS={},PERMS={name:'',all:false,parts:[]},project=null,T={},ORDER=[],PARTS=[],SUCC={},sel=null,msg='',drag=null;
 let undoStack=[],redoStack=[],lastSnap='',savedSnap='',busy=false,focusName=false;
 let CAL={workdays:[1,2,3,4,5],holidays:[]},C=null,HOLNAME={};
 let filter='all',showLines=true,view='home',loaded=null;const folded={};
@@ -475,32 +468,49 @@ async function api(action,payload){
 function parseDeps(s){return String(s||'').split(';').map(a=>a.trim()).filter(Boolean).map(a=>{const p=a.split(/\s+/);const t=(p[1]||'FS').toUpperCase();return {id:p[0],type:TYPEKO[t]?t:'FS'}})}
 function parseMs(s){return String(s||'').split(';').map(a=>a.trim()).filter(Boolean).map(a=>{const p=a.split('|');return {d:day(p[0]),label:p[1]||'',key:p[2]==='1'}}).filter(m=>!isNaN(m.d))}
 
-function toRows(){return ORDER.map(id=>{const t=T[id];return {project:project,id:t.id,part:t.part,name:t.name,owner:t.owner,s:iso(t.s),e:iso(t.e),status:stOut(t),delay:isMs(t)?0:t.delay,move:t.move,
-  deps:t.deps.map(d=>d.id+' '+d.type).join('; '),ms:t.ms.map(m=>iso(m.d)+'|'+m.label.replace(/[|;]/g,' ')+'|'+(m.key?1:0)).join('; '),p:t.p||''}})}
+function ndOrder(t,hd){const l=t.deps.concat(hd);if(!hd.length||!t.hdo)return l;const k=d=>{const i=t.hdo.indexOf(d.id);return i<0?1e9:i};return l.map((d,i)=>[d,i]).sort((a,b)=>k(a[0])-k(b[0])||a[1]-b[1]).map(a=>a[0])}   // T002-V1R2-01: 숨은 연결을 끝에 붙이지 않고 처음 읽은 순서대로 (손대지 않은 업무는 시트 글자 그대로)
+function ndCut(set){let n=0;NODATE.forEach(r=>{if(!T[r.id])n+=parseDeps(r.deps).filter(d=>set.has(d.id)).length});return n}   // T002-V1R2-02: 지울 업무를 가리키는 숨은 업무 연결 수
+function ndDrop(set){NODATE=NODATE.map(r=>{if(T[r.id]||!canPart(r.part))return r;const dp=parseDeps(r.deps),k=dp.filter(d=>!set.has(d.id)),p=String(r.p||'').trim();if(k.length===dp.length&&!set.has(p))return r;
+  return Object.assign({},r,{deps:k.length===dp.length?r.deps:k.map(d=>d.id+' '+d.type).join('; '),p:set.has(p)?'':r.p})})}   // T002-V1R2-02: 지운 업무 ID 를 숨은 업무의 연결 · 상위 그룹에서도 뺀다 (서버와 같은 규칙, 복사본으로 바꿔 되돌리기 · 원본 보존)
+function toRows(){const nd=NODATE.filter(r=>!T[r.id]),ndp={},out=[];nd.forEach(r=>{ndp[r.id]=r});const ndRow=r=>Object.assign({},r,{project:project});
+  const put=a=>nd.filter(r=>NDAFTER[r.id]===a).forEach(r=>out.push(ndRow(r)));   // T002-V1B-05: 날짜 빈 업무는 원래 앞 업무 뒤에 끼워 보낸다 (시트 행 순서 유지)
+  put('');
+  ORDER.forEach(id=>{const t=T[id];const hd=(t.hd||[]).filter(d=>ndp[d.id]&&!t.deps.some(x=>x.id===d.id)),hp=!t.p&&t.hp&&ndp[t.hp]&&ndp[t.hp].part===t.part?t.hp:'';   // T002-V1B-01: 날짜 빈 업무를 가리키던 연결 · 상위 그룹을 되붙인다
+    out.push({project:project,id:t.id,part:t.part,name:t.name,owner:t.owner,s:iso(t.s),e:iso(t.e),status:stOut(t),delay:isMs(t)?0:t.delay,move:t.move,
+  deps:t.rd!=null&&!canPart(t.part)?t.rd:ndOrder(t,hd).map(d=>d.id+' '+d.type).join('; '),ms:t.ms.map(m=>iso(m.d)+'|'+m.label.replace(/[|;]/g,' ')+'|'+(m.key?1:0)).join('; '),p:t.p||hp});put(id)});   // T002-V1R3-01: 편집 권한 없는 업무 (t.rd) 는 처음 읽은 연결 글자를 그대로 보낸다 (다른 업무를 지워 화면에서 끊겨도 서버가 권한 없는 변경으로 세지 않게)
+  nd.filter(r=>NDAFTER[r.id]!==''&&!T[NDAFTER[r.id]]).forEach(r=>out.push(ndRow(r)));   // 앞 업무가 지워졌으면 맨 끝
+  return out}   // T002-B104: 날짜가 빈 업무는 그대로 돌려보내 저장 때 지워지지 않게
 function build(rows){
-  const Tm={},ord=[];
-  rows.forEach(r=>{const s=day(r.s),e=day(r.e);if(isNaN(s)||isNaN(e)||Tm[r.id])return;
-    Tm[r.id]={id:r.id,part:r.part,name:r.name,owner:r.owner,s:s,e:Math.max(s,e),status:ST[r.status]||'todo',delay:+r.delay||0,move:+r.move||0,deps:parseDeps(r.deps),ms:parseMs(r.ms),p:String(r.p||'').trim(),kind:String(r.status||'').indexOf('마일스톤')===0?'ms':''};if(Tm[r.id].kind)Tm[r.id].e=Tm[r.id].s;ord.push(r.id)});
+  const Tm={},ord=[],bad=[],after={};
+  rows.forEach(r=>{const s=day(r.s),e=day(r.e);if(isNaN(s)||isNaN(e)){if(r.id&&!Tm[r.id]&&!bad.some(q=>q.id===r.id)){bad.push(r);after[r.id]=ord.length?ord[ord.length-1]:''}return}if(Tm[r.id])return;
+    Tm[r.id]={id:r.id,part:r.part,name:r.name,owner:r.owner,s:s,e:Math.max(s,e),status:ST[r.status]||'todo',delay:+r.delay||0,move:+r.move||0,deps:parseDeps(r.deps),ms:parseMs(r.ms),p:String(r.p||'').trim(),kind:String(r.status||'').indexOf('마일스톤')===0?'ms':''};if(!canPart(r.part))Tm[r.id].rd=String(r.deps||'');   // T002-V1R3-01: 편집 권한 없는 업무의 처음 읽은 연결 글자
+    if(Tm[r.id].kind)Tm[r.id].e=Tm[r.id].s;ord.push(r.id)});
+  const hid={};bad.forEach(r=>{if(!Tm[r.id])hid[r.id]=1});   // T002-V1B-01: 날짜 빈 업무를 가리키는 상위 그룹 · 연결은 따로 보관 (계산 · 그리기에서는 빼고 저장 때 되붙임)
+  ord.forEach(id=>{const t=Tm[id];if(t.p&&hid[t.p]&&t.p!==id)t.hp=t.p;const hd=t.deps.filter(d=>hid[d.id]&&d.id!==id);if(hd.length){t.hd=hd;t.hdo=t.deps.map(d=>d.id)}});   // T002-V1R2-01: 처음 읽은 연결 순서 (숨은 연결을 원래 자리에 끼우려고)
   ord.forEach(id=>{const t=Tm[id];if(!t.p||!Tm[t.p]||t.p===id||Tm[t.p].part!==t.part||Tm[t.p].kind==='ms')t.p=''});
   ord.forEach(id=>{let d=0,q=Tm[id].p;const seen={[id]:1};while(q){if(seen[q]||d>=2){Tm[id].p='';break}seen[q]=1;d++;q=Tm[q]?Tm[q].p:''}});
   ord.forEach(id=>{Tm[id].deps=Tm[id].deps.filter(d=>Tm[d.id]&&d.id!==id)});
-  return {T:Tm,ORDER:ord};
+  return {T:Tm,ORDER:ord,bad:bad.filter(r=>!Tm[r.id]),after:after};
 }
 function fromRows(rows){
-  const b=build(rows);T=b.T;ORDER=b.ORDER;
+  const b=build(rows);T=b.T;ORDER=b.ORDER;NODATE=b.bad;NDAFTER=b.after;
   ORDER.forEach(id=>{if(PARTS.indexOf(T[id].part)<0)PARTS.push(T[id].part)});
   if(sel&&!T[sel])sel=null;
 }
 const snap=()=>JSON.stringify(toRows());
 const dirty=()=>lastSnap!==savedSnap;
 
+let loading=false;   // T001-U08: 불러오는 중에 새로 고침을 또 눌러도 요청을 한 번만 보낸다
 async function load(){
   if(!KEY){setSave('주소에 접속 열쇠(?k=...)가 없습니다. 전달받은 주소로 들어오세요.',true);renderPanelEmpty('접속 열쇠가 필요합니다','전달받은 주소 전체를 그대로 여세요.',true);return}
+  if(loading)return;loading=true;try{await load0()}finally{loading=false}
+}
+async function load0(){
   setSave('불러오는 중');busy=true;updateTools();
   const dPre=typeof loadDesign==='function'&&!DS.recs?loadDesign():null;   // 설계도서도 동시에 불러온다
   try{
     const d=await api('data');
-    if(d.external){EXTERNAL=true;PERMS=d.perm;document.body.classList.add('ext');busy=false;showDesign();return}
+    if(d.external){EXTERNAL=true;PERMS=d.perm;document.body.classList.add('ext');busy=false;setSave('');showDesign();return}   // T002-B109: 외부 사용자 화면에 '불러오는 중' 이 남지 않게
     ALL=d.tasks;PROJECTS=d.projects;PERMS=d.perm;setCal(d.cal);PARTDEF=d.parts||[];PPARTS=d.pparts||{};REVS=d.revs||{};PSITE=d.psite||{};
     if(!project||PROJECTS.indexOf(project)<0)project=PROJECTS[0]||null;
     const s=$('proj');s.innerHTML='';
@@ -509,9 +519,9 @@ async function load(){
     $('admwrap').hidden=!PERMS.all;
     $('who').textContent=PERMS.name+' · 편집: '+(PERMS.all?'전체':(PERMS.parts.length?PERMS.parts.join(', '):'없음'));
     $('who2').textContent=$('who').textContent;
-    openProject(true);setSave('저장된 상태입니다');
+    openProject(true,view==='home');setSave('저장된 상태입니다');   // T001-U01: 전체 현황이면 아래 showHome 이 그리므로 여기서는 안 그린다
     if(view==='home')showHome();
-    if(typeof loadDesign==='function')(dPre||(DS.recs?null:loadDesign())||Promise.resolve()).then(()=>{updPmLink();if(view==='design')renderDesign();else{render();if(view==='home')renderHome()}});   // 설계도서 일정을 일정표에 함께 표시
+    if(typeof loadDesign==='function')(dPre||(DS.recs?null:loadDesign())||Promise.resolve()).then(()=>{updPmLink();if(view==='design')renderDesign();else render()});   // 설계도서 일정을 일정표에 함께 표시 (T001-U01: render 가 전체 현황도 그리므로 renderHome 중복 제거)
   }catch(e){setSave('불러오지 못했습니다: '+e.message,true)}
   busy=false;updateTools();
 }
@@ -547,13 +557,13 @@ function setRange(){
   let a=NOW,b=NOW;ORDER.forEach(id=>{a=Math.min(a,T[id].s+Math.min(0,T[id].move));b=Math.max(b,T[id].e+T[id].move+Math.max(0,T[id].delay))});
   START=a-10;END=Math.max(b+45,START+150);W=(END-START+1)*PX;TODAY=Math.min(END,Math.max(START,NOW));
 }
-function openProject(scrollToday){
+function openProject(scrollToday,noRender){   // T001-U01/U02: noRender = 바로 뒤에 화면 전환 함수가 다시 그릴 때
   multi.clear();lastPick=null;
   PARTS=(PPARTS[project]||PARTDEF.map(p=>p.name)).slice();sel=null;
   fromRows(ALL.filter(r=>r.project===project));
   setRange();
   undoStack=[];redoStack=[];lastSnap=savedSnap=snap();
-  render();
+  if(!noRender)render();
   if(scrollToday)goToday();
   updPmLink();if(view==='board')navPush();
 }
@@ -565,19 +575,31 @@ let NAVLOCK=false;
 function navState(){const D=typeof DS!=='undefined'?DS:{};return {v:view,p:project,dp:D.page,ds:D.site,dsub:D.sub,ik:D.ik}}
 function navPush(){if(NAVLOCK||typeof history==='undefined')return;const st=navState(),cur=history.state;
   if(cur&&JSON.stringify(cur)===JSON.stringify(st))return;if(!cur)history.replaceState(st,'');else history.pushState(st,'')}
+/* T004: 확인을 창 (uiAsk) 으로 묻는 동안은 주소를 지금 화면으로 되돌려 두고 (옛 [취소] 와 같은 상태), [버리고 이동] 이면 history.back() 으로 그 기록에 다시 간다 (NAVGO 가 같은 기록이면 묻지 않음) */
+let NAVASK=false,NAVGO=null;
 window.addEventListener('popstate',ev=>{const st=ev.state;if(!st)return;NAVLOCK=true;
-  try{if(st.v==='design'&&typeof showDesign==='function'){DS.page=st.dp||'list';DS.site=st.ds;DS.sub=st.dsub||'overview';DS.ik=st.ik;showDesign()}
-    else{if(st.p&&st.p!==project&&PROJECTS.indexOf(st.p)>=0){if(dirty()&&!window.confirm('"'+project+'"에 저장하지 않은 변경이 있습니다. 버리고 이동할까요?')){NAVLOCK=false;history.pushState(navState(),'');return}
-        project=st.p;$('proj').value=st.p;openProject(false);setSave('저장된 상태입니다')}
+  try{if(st.v==='design'&&typeof showDesign==='function'){NAVGO=null;DS.page=st.dp||'list';DS.site=st.ds;DS.sub=st.dsub||'overview';DS.ik=st.ik;showDesign()}
+    else{if(st.p&&st.p!==project&&PROJECTS.indexOf(st.p)>=0){const go=NAVGO===JSON.stringify(st);NAVGO=null;
+        if(!go&&dirty()){NAVLOCK=false;history.pushState(navState(),'');
+          if(!NAVASK){NAVASK=true;const from=project;uiAsk('"'+from+'"에 저장하지 않은 변경이 있습니다. 버리고 이동할까요?',{ok:'버리고 이동'}).then(ok=>{NAVASK=false;
+            if(!ok||project!==from)return;if(saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}NAVGO=JSON.stringify(st);history.back()})}
+          return}
+        project=st.p;$('proj').value=st.p;openProject(false,true);setSave('저장된 상태입니다')}   // T001-U02: 아래 showHome/showBoard 가 그린다
       if(st.v==='home')showHome();else showBoard()}}
   finally{NAVLOCK=false}});
 function showHome(){view='home';document.body.classList.remove('design','admin');document.body.classList.add('home');setTabs();renderHome();navPush()}
-function showBoard(){view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday();navPush()}
+function showBoard(){if(!project){showHome();return}   // T002-B112: 사업이 하나도 없으면 일정표를 열지 않는다 (뒤로 가기 등)
+  view='board';document.body.classList.remove('home','design','admin');setTabs();render();goToday();navPush()}
+/* T004: 저장 안 한 변경이 있으면 창 (uiAsk) 으로 묻고 Promise 를 돌려준다 (묻지 않으면 바로 열고 true) */
 function openCard(p){
-  if(p!==project&&saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}
+  if(p!==project&&saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return false}
+  if(p!==project&&dirty()){const from=project;return uiAsk('"'+from+'"에 저장하지 않은 변경이 있습니다. 버리고 다른 사업을 열까요?',{ok:'버리고 열기'}).then(ok=>{
+    if(!ok||project!==from)return false;if(saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return false}openCard0(p);return true})}
+  openCard0(p);return true;
+}
+function openCard0(p){
   if(p!==project){
-    if(dirty()&&!window.confirm('"'+project+'"에 저장하지 않은 변경이 있습니다. 버리고 다른 사업을 열까요?'))return;
-    project=p;$('proj').value=p;openProject(false);setSave('저장된 상태입니다');
+    project=p;$('proj').value=p;openProject(false,true);setSave('저장된 상태입니다');   // T001-U02: 전체 현황을 한 번 더 그리지 않고 아래 showBoard 만 그린다
   }
   showBoard();
 }
@@ -604,8 +626,11 @@ async function moveProject(p,dir){
   catch(e){PROJECTS=before;fillProjSelect();renderHome();setSave('순서를 저장하지 못했습니다: '+e.message,true)}
 }
 function openTask(p,id){
-  openCard(p);if(view!=='board'||!T[id])return;
-  folded[T[id].part]=false;sel=id;render();
+  const r=openCard(p);if(r&&r.then){r.then(()=>openTask0(id));return}openTask0(id);
+}
+function openTask0(id){
+  if(view!=='board'||!T[id])return;
+  folded[T[id].part]=false;ancestors(id).forEach(a=>{folded['g:'+a]=false});sel=id;render();   // T002-B107: 접힌 그룹 안 업무도 보이게
   const r=compute()[id];if(r)$('scroll').scrollLeft=Math.max(0,x(r.s)-200);
 }
 function renderHome(){
@@ -636,7 +661,7 @@ function renderHome(){
     const ph=el('div','ph');ph.append(el('b','',esc(o)),el('span','note',esc(g.parts.join(', '))),el('span','c st '+(g.late?'bad':'warn'),g.items.length+'건'));box.append(ph);
     g.items.sort((a,z)=>(z.late-a.late)||(a.e-z.e)).forEach(it=>{
       const bt=el('button','pitem');bt.type='button';
-      bt.append(el('span','pill '+(it.late?'late':'push'),it.late?'기한 초과':'밀림 +'+it.sh),el('span','t',esc(it.name)),el('span','pj',esc(it.p)));
+      const pj=el('span','pj',esc(it.p));pj.title=it.p;bt.append(el('span','pill '+(it.late?'late':'push'),it.late?'기한 초과':'밀림 +'+it.sh),el('span','t',esc(it.name)),pj);
       bt.setAttribute('aria-label',o+', '+it.p+' '+it.name+', '+(it.late?'기한 초과':it.sh+'근무일 밀림')+'. 열기');
       bt.onclick=()=>openTask(it.p,it.id);box.append(bt)});
     pp.append(box)});
@@ -722,14 +747,18 @@ function addCard(){
 }
 async function deleteProject(p,count){
   if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장하거나 저장본을 불러오세요.',true);return}
-  if(!window.confirm('"'+p+'" 사업과 업무 '+count+'건, 초기 상태까지 모두 삭제합니다. 되돌릴 수 없습니다. 계속할까요?'))return;
-  if(window.prompt('확인을 위해 사업 이름을 그대로 입력하세요.')!==p){setSave('이름이 일치하지 않아 삭제하지 않았습니다.',true);return}
+  if(!await uiAsk('"'+p+'" 사업과 업무 '+count+'건, 초기 상태까지 모두 삭제합니다. 되돌릴 수 없습니다. 계속할까요?',{ok:'삭제',danger:true}))return;   // T004: confirm · prompt 대신 창
+  if(await uiAsk('확인을 위해 사업 이름을 그대로 입력하세요.',{input:{label:'사업 이름',value:'',placeholder:p},ok:'삭제',danger:true})!==p){setSave('이름이 일치하지 않아 삭제하지 않았습니다.',true);return}
+  if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장하거나 저장본을 불러오세요.',true);return}
+  setSave('"'+p+'" 사업을 삭제하는 중');   // T001-U11
   try{const d=await api('project_delete',{name:p});applyData(d);setSave('"'+p+'" 사업을 삭제했습니다');showHome()}
   catch(e){setSave('삭제하지 못했습니다: '+e.message,true)}
 }
 async function renameProject(p){
   if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장하세요.',true);return}
-  const to=(window.prompt('새 사업 이름',p)||'').trim();if(!to||to===p)return;
+  const to=(await uiAsk('새 사업 이름을 입력하세요.',{input:{label:'새 사업 이름',value:p},ok:'이름 바꾸기'})||'').trim();if(!to||to===p)return;   // T004: prompt 대신 창
+  if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장하세요.',true);return}
+  setSave('사업 이름을 바꾸는 중');   // T001-U11
   try{const d=await api('project_rename',{name:p,to:to});if(project===p)project=to;applyData(d);setSave('이름을 "'+to+'"(으)로 바꿨습니다');showHome()}
   catch(e){setSave('이름을 바꾸지 못했습니다: '+e.message,true)}
 }
@@ -825,21 +854,24 @@ async function save(){
 }
 async function loadBaseline(){
   if(busy)return;busy=true;updateTools();
+  const sv=$('save'),pt=sv.textContent,pc=sv.className,wait='초기 상태를 불러오는 중';setSave(wait);   // T001-U11
+  const back=()=>{if(sv.textContent===wait){sv.textContent=pt;sv.className=pc}};   // T001-V1-01: 끝난 뒤 다른 문구로 바뀌지 않았으면 원래 문구로 되돌린다
   try{
     const r=await api('baseline_get',{project:project});
     if(!r.tasks.length)msg='이 프로젝트에는 지정된 초기 상태가 없습니다.';
     else{const mine=r.tasks.filter(t=>canPart(t.part));
       if(PERMS.all){fromRows(r.tasks)}
       else{const keep=toRows().filter(t=>!canPart(t.part));fromRows(keep.concat(mine))}
-      msg='초기 상태를 불러왔습니다'+(PERMS.all?'':' (내 편집 파트만)')+'. 저장을 눌러야 확정되고, 그 전에는 되돌리기로 취소할 수 있습니다.';busy=false;changed();return}
+      msg='초기 상태를 불러왔습니다'+(PERMS.all?'':' (내 편집 파트만)')+'. 저장을 눌러야 확정되고, 그 전에는 되돌리기로 취소할 수 있습니다.';busy=false;changed();back();return}
   }catch(e){setSave('초기 상태를 불러오지 못했습니다: '+e.message,true)}
-  busy=false;render();
+  busy=false;render();back();
 }
 async function setBaseline(){
   if(busy)return;
   if(dirty()){msg='저장하지 않은 변경이 있습니다. 먼저 저장한 뒤 초기 상태로 지정하세요.';render();return}
-  if(!window.confirm('지금 저장된 상태를 "'+project+'"의 초기 상태로 지정할까요? 이전 초기 상태는 지워집니다.'))return;
-  busy=true;updateTools();
+  if(!await uiAsk('지금 저장된 상태를 "'+project+'"의 초기 상태로 지정할까요? 이전 초기 상태는 지워집니다.',{ok:'초기 상태로 지정'}))return;   // T004
+  if(busy||dirty())return;
+  busy=true;updateTools();setSave('초기 상태로 지정하는 중');   // T001-U11
   try{const r=await api('baseline_set',{project:project});setSave('초기 상태로 지정했습니다 ('+r.count+'건)')}
   catch(e){setSave('지정하지 못했습니다: '+e.message,true)}
   busy=false;updateTools();
@@ -861,21 +893,25 @@ let partErr='';
 function openParts(){
   if(!PERMS.all)return;
   if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장한 뒤 파트를 관리하세요.',true);return}
-  partErr='';renderParts();const d=$('parts');if(!d.open)d.showModal();
+  /* T004: 공통 창 틀. 바꾸면 바로 저장되는 창이라 [저장] 없음. 고친 것 = 칸에 적고 [적용] 안 누른 값 (그릴 때마다 기준을 새로 잡음) */
+  partErr='';uiWin({id:'parts',title:'파트 관리',lock:()=>busy});
+  renderParts();
 }
 async function partCall(action,payload,done){
-  if(busy)return;busy=true;partErr='처리하는 중';renderParts();
-  try{const d=await api(action,payload);const keep=project;applyData(d);project=keep;partErr=done;setSave(done)}
-  catch(e){partErr=e.message}
+  if(busy)return;busy=true;partErr='처리하는 중';
+  const ctl=$('parts')&&$('parts')._uiw;if(ctl){ctl.hideBand();ctl.setStatus('저장 중...')}   // T004 fix2 (V1R2-04): 처리 중 · 실패를 머리줄 상태 · 띠로 (본문 맨 아래 글은 화면 밖일 수 있음)
+  renderParts();
+  try{const d=await api(action,payload);const keep=project;applyData(d);project=keep;partErr=done;setSave(done);if(ctl)ctl.setStatus(done)}
+  catch(e){partErr=e.message;if(ctl&&ctl.dlg.open){ctl.setStatus('저장 실패','bad');ctl.showBand(e.message||'저장하지 못했습니다.','bad')}}
   busy=false;renderParts();updateTools();
 }
 function renderParts(){
-  const box=$('parts-body');box.innerHTML='';
-  const pt=$('parts-title');pt.textContent='파트 관리: ';const psel=document.createElement('select');psel.setAttribute('aria-label','사업 선택');
+  const ctl=$('parts')._uiw,box=ctl.body;box.innerHTML='';
+  const psel=document.createElement('select');psel.setAttribute('aria-label','사업 선택');
   PROJECTS.forEach(p=>{const o=document.createElement('option');o.value=p;o.textContent=p;psel.append(o)});psel.value=project;
   psel.onchange=()=>{if(dirty()){psel.value=project;partErr='저장하지 않은 변경이 있어 다른 사업으로 바꿀 수 없습니다.';renderParts();return}
     project=psel.value;$('proj').value=project;openProject(false);if(view!=='board'){if(view==='home')renderHome()}partErr='';renderParts()};
-  pt.append(psel);
+  ctl.setTitle(['파트 관리: ',psel]);
   box.append(el('div','note','여기서 정한 파트 구성과 순서는 이 사업에만 적용됩니다. 바꾸면 바로 저장됩니다.'));
   const mine=PPARTS[project]||[];const cnt={},tot={},used={};
   ALL.forEach(r=>{tot[r.part]=(tot[r.part]||0)+1;if(r.project===project)cnt[r.part]=(cnt[r.part]||0)+1});
@@ -888,9 +924,10 @@ function renderParts(){
     const px=el('input');px.type='text';px.value=p.prefix;px.maxLength=5;px.setAttribute('aria-label',p.name+' ID 접두어');px.title='새 업무 ID 앞글자';
     const acts=el('div','acts');const others=(used[p.name]||1)-1;
     const sv=el('button','','적용');sv.title='이름과 ID 접두어 변경 적용';
-    sv.onclick=()=>{const to=nm.value.trim(),pre=px.value.trim().toUpperCase();if(!to){partErr='파트 이름을 입력하세요.';renderParts();return}
+    sv.onclick=async()=>{const to=nm.value.trim(),pre=px.value.trim().toUpperCase();if(!to){partErr='파트 이름을 입력하세요.';renderParts();return}
       if(to===p.name&&pre===p.prefix)return;
-      if(to!==p.name&&others&&!window.confirm('"'+p.name+'" 파트는 다른 사업 '+others+'곳에서도 씁니다. 이름을 바꾸면 그 사업들에서도 같이 바뀝니다. 계속할까요?'))return;
+      if(to!==p.name&&others&&!await uiAsk('"'+p.name+'" 파트는 다른 사업 '+others+'곳에서도 씁니다. 이름을 바꾸면 그 사업들에서도 같이 바뀝니다. 계속할까요?',{ok:'이름 바꾸기'}))return;   // T004: window.confirm 대신
+      if(busy)return;
       if(to!==p.name&&folded[p.name]!=null){folded[to]=folded[p.name];delete folded[p.name]}
       partCall('part_rename',{name:p.name,to:to,prefix:pre},'"'+to+'" 파트를 고쳤습니다.')};
     const up=el('button','icon','↑');up.title='위로';up.setAttribute('aria-label',p.name+' 위로');up.disabled=i===0;up.onclick=()=>partCall('part_move',{project:project,name:p.name,dir:-1},'순서를 바꿨습니다.');
@@ -911,7 +948,7 @@ function renderParts(){
       const ad=el('button','','이 사업에 추가');ad.onclick=()=>partCall('part_add',{project:project,name:p.name},'"'+p.name+'" 파트를 이 사업에 추가했습니다.');
       acts.append(ad);
       if(!tot[p.name]){const rm=el('button','danger','완전 삭제');rm.title='모든 사업에서 이 파트를 없앱니다';
-        rm.onclick=()=>{if(!window.confirm('"'+p.name+'" 파트를 모든 사업에서 완전히 삭제합니다. 이 파트의 편집 권한도 함께 지워집니다. 계속할까요?'))return;
+        rm.onclick=async()=>{if(!await uiAsk('"'+p.name+'" 파트를 모든 사업에서 완전히 삭제합니다. 이 파트의 편집 권한도 함께 지워집니다. 계속할까요?',{ok:'완전 삭제',danger:true}))return;   // T004
           partCall('part_delete',{name:p.name},'"'+p.name+'" 파트를 완전히 삭제했습니다.')};acts.append(rm)}
       row.append(el('div','',esc(p.name)+' <span class="note">'+esc(p.prefix)+' · 사용 사업 '+(used[p.name]||0)+'곳</span>'),acts);box.append(row);
     });
@@ -926,8 +963,8 @@ function renderParts(){
   const aa=el('div','acts');aa.append(ab);add.append(an,ap,aa,el('div','cnt','이 사업에만 추가됩니다. ID 접두어는 영문 1~5자이며 비우면 자동으로 정합니다.'));
   box.append(add);
   const er=el('div','why');er.textContent=partErr;er.setAttribute('role','status');box.append(er);
-  const foot=el('div','rowx');const cl=el('button','','닫기');cl.onclick=()=>$('parts').close();foot.append(el('span','grow'),cl);box.append(foot);
   box.querySelectorAll('button,input').forEach(n=>{if(busy)n.disabled=true});
+  ctl.markClean();ctl.refresh();   // T004: 아래 닫기 줄 없음 (머리줄 ✕). T001-V1R2-02: 처리 중에는 ✕ 도 잠금
 }
 
 
@@ -938,10 +975,20 @@ function openCal(){
   if(dirty()){setSave('저장하지 않은 변경이 있습니다. 먼저 저장한 뒤 휴일을 관리하세요.',true);return}
   calDraft={workdays:CAL.workdays.slice(),holidays:CAL.holidays.map(h=>Object.assign({},h))};calErr='';
   calYear=calYear||new Date((NOW)*864e5).getUTCFullYear();
-  renderCal();const d=$('cal');if(!d.open)d.showModal();
+  /* T004: 공통 창 틀. 고친 것 = 연 때 값 (calOpen) 과 다름. 저장 중에는 ✕ · Esc 로 닫지 않음 (lock, T001-V1R2-02) */
+  const calOpen=JSON.stringify(calDraft);
+  uiWin({id:'cal',title:'휴일 관리',lock:()=>busy,isDirty:()=>JSON.stringify(calDraft)!==calOpen,onSave:calSave});
+  renderCal();
+}
+async function calSave(){
+  if(busy)return {ok:false,error:'다른 작업이 끝난 뒤 저장하세요.'};
+  if(!calDraft.workdays.length)return {ok:false,error:'근무요일을 하루 이상 고르세요.',field:document.querySelector('#cal .cal-wd input')};
+  busy=true;calErr='';renderCal();
+  try{const d=await api('cal_save',{workdays:calDraft.workdays,holidays:calDraft.holidays});const keep=project;applyData(d);project=keep;calErr='';busy=false;$('cal')._uiw.close(true);setSave('휴일을 저장했습니다. 모든 사업의 근무일 계산에 반영됩니다.');updateTools();return {ok:true}}
+  catch(e){busy=false;renderCal();updateTools();throw e}
 }
 function renderCal(){
-  const box=$('cal-body');box.innerHTML='';
+  const ctl=$('cal')._uiw,box=ctl.body;box.innerHTML='';
   box.append(el('div','note','모든 사업의 근무일 계산에 함께 적용됩니다. 설 연휴처럼 회사가 정한 날짜가 정부 안과 다르면 여기서 고치세요.'));
   box.append(el('div','psec','근무요일'));
   const wd=el('div','cal-wd');
@@ -977,15 +1024,8 @@ function renderCal(){
   add.append(ad,an,at,anote,ab);box.append(add);
   box.append(el('div','note','구분: 휴무 = 쉬는 날 · 근무 = 주말이지만 일하는 대체근무일 · 미적용 = 기록만 하고 계산에서 뺌'));
   const er=el('div','why');er.textContent=calErr;er.setAttribute('role','status');box.append(er);
-  const foot=el('div','rowx');const sv=el('button','primary','저장');const cl=el('button','','취소');
-  sv.onclick=async()=>{if(busy)return;if(!calDraft.workdays.length){calErr='근무요일을 하루 이상 고르세요.';renderCal();return}
-    busy=true;calErr='저장하는 중';renderCal();
-    try{const d=await api('cal_save',{workdays:calDraft.workdays,holidays:calDraft.holidays});const keep=project;applyData(d);project=keep;calErr='';busy=false;$('cal').close();setSave('휴일을 저장했습니다. 모든 사업의 근무일 계산에 반영됩니다.')}
-    catch(e){busy=false;calErr=e.message;renderCal()}
-    updateTools()};
-  cl.onclick=()=>$('cal').close();
-  foot.append(el('span','grow'),cl,sv);box.append(foot);
   box.querySelectorAll('button,input,select').forEach(n=>{if(busy)n.disabled=true});
+  ctl.refresh();   // T001-V1R2-02: 저장 중에는 머리줄 ✕ · 저장도 잠금
 }
 
 /* 업무 추가와 삭제 */
@@ -993,7 +1033,9 @@ function prefixOf(part){const p=PARTDEF.find(a=>a.name===part);return (p&&p.pref
 function nextId(part){
   const pre=prefixOf(part);let max=0;
   ORDER.forEach(id=>{const m=id.match(/^([A-Za-z]+)(\d+)$/);if(m&&m[1].toUpperCase()===pre.toUpperCase())max=Math.max(max,+m[2])});
-  let n=max+1,id;do{id=pre+String(n).padStart(2,'0');n++}while(T[id]);return id;
+  NODATE.forEach(r=>{const m=String(r.id).match(/^([A-Za-z]+)(\d+)$/);if(m&&m[1].toUpperCase()===pre.toUpperCase())max=Math.max(max,+m[2])});   // T002-B104: 숨은 업무 ID 와 겹치지 않게
+  const ref=new Set();NODATE.forEach(r=>{parseDeps(r.deps).forEach(d=>ref.add(d.id));if(r.p)ref.add(String(r.p).trim())});ORDER.forEach(i=>{if(T[i].rd)parseDeps(T[i].rd).forEach(d=>ref.add(d.id))});   // T002-V1R2-02: 숨은 업무가 가리키는 ID 를 새 업무에 주지 않음. T002-V1R4-01: 편집 권한 없는 업무가 보관한 연결 글자 (t.rd) 의 ID 도 다시 주지 않음
+  let n=max+1,id;do{id=pre+String(n).padStart(2,'0');n++}while(T[id]||NODATE.some(r=>r.id===id)||ref.has(id));return id;
 }
 /* 업무 칸 너비: 끌기, 두 번 눌러 자동 맞춤, 키보드 ←→ */
 function setLeft(v,save){LEFT=Math.round(Math.max(LEFT_MIN,Math.min(LEFT_MAX,v)));if(save){try{localStorage.setItem('decv-left',String(LEFT))}catch(e){}}render()}
@@ -1051,11 +1093,12 @@ function indent(id){
   changed();
 }
 /* 마일스톤 (MS Project와 같은 규칙: 기간 0, 앞 업무 종료일에 찍힘) */
-function toMilestone(id){
-  const t=T[id];if(!t||!canEdit(t)||isMs(t))return;
+async function toMilestone(id){
+  let t=T[id];if(!t||!canEdit(t)||isMs(t))return;
   if(isGrp(id)){msg='그룹은 마일스톤으로 바꿀 수 없습니다. 그룹 안에 마일스톤 업무를 따로 만드세요.';render();return}
-  const P=planOf(t),day0=C.add(P.S,t.move+Math.max(0,P.D-1+t.delay));
-  if(!window.confirm('마일스톤은 업무의 주요 기점이므로 기간을 가지지 않습니다.\n이 업무의 기간('+P.D+'근무일)을 없애고 '+fmt(day0)+' 하루짜리 기점으로 바꿉니다. 계속할까요?'))return;
+  let P=planOf(t),day0=C.add(P.S,t.move+Math.max(0,P.D-1+t.delay));
+  if(!await uiAsk('마일스톤은 업무의 주요 기점이므로 기간을 가지지 않습니다.\n이 업무의 기간('+P.D+'근무일)을 없애고 '+fmt(day0)+' 하루짜리 기점으로 바꿉니다. 계속할까요?',{ok:'마일스톤으로 바꾸기'}))return;   // T004
+  t=T[id];if(!t||!canEdit(t)||isMs(t)||isGrp(id))return;P=planOf(t);day0=C.add(P.S,t.move+Math.max(0,P.D-1+t.delay));   // 묻는 동안 저장이 끝나 업무가 새로 읽혔을 수 있어 다시 계산
   t.kind='ms';t.s=t.e=day0;t.move=0;t.delay=0;if(t.status!=='done')t.status='todo';
   msg='마일스톤으로 바꿨습니다. 달성하면 "달성"을 누르세요.';changed();
 }
@@ -1108,10 +1151,133 @@ function addTask(part){
  * T0 상품 확정 → T0+3~4개월 견적도서 납품 D0 → D0+2개월 적산 → D0+6개월 이내 현장 비딩 가능 */
 function addMonthsDay(n,m){const x=new Date(n*864e5);const d=x.getUTCDate();x.setUTCDate(1);x.setUTCMonth(x.getUTCMonth()+m);
   const last=new Date(Date.UTC(x.getUTCFullYear(),x.getUTCMonth()+1,0)).getUTCDate();x.setUTCDate(Math.min(d,last));return Math.floor(x.getTime()/864e5)}
+/* T001-V1R2-01: ✕ 를 머리줄에 두어도 처음 포커스는 원본처럼 첫 입력 칸. T004: 공통 창 틀이면 본문에서 먼저 찾는다 */
+function focusFirst(dlg){const ok=x=>!x.classList.contains('dx')&&!x.disabled&&x.getClientRects().length,q='input,select,textarea,button,a[href]';
+  const b=dlg.querySelector(':scope>.uiw-body');let n=b&&[...b.querySelectorAll(q)].find(ok);if(!n)n=[...dlg.querySelectorAll(q)].find(ok);if(n)n.focus()}
+/* ===== T004: 공통 창 틀 (uiWin · uiAsk · uiNote) =====
+   머리줄 (고정) = 왼쪽 제목 + 상태, 오른쪽 [추가 버튼] [넓게] [저장] [닫기 ✕]. 그 아래 띠, 본문만 스크롤. 아래쪽 버튼 줄 없음.
+   닫기 = ✕ · Esc · 창 밖 클릭. 고친 내용이 있으면 닫지 않고 띠로 묻는다. 저장 = [저장] · Ctrl+S · Ctrl+Enter (창 저장만).
+   design.js · wizard.js 도 쓴다. 사용법 : work/t004/frame_api.md */
+const UIW=[];let uiSeq=0;   // 열린 창 (뒤쪽이 맨 위)
+function uiTop(){for(let i=UIW.length-1;i>=0;i--){if(UIW[i].dlg.open)return UIW[i]}return null}
+function uiBtn(text,cls,fn){const b=el('button',cls||'');b.type='button';b.textContent=text;if(fn)b.onclick=fn;return b}
+function uiSnap(box){return JSON.stringify([...box.querySelectorAll('input,select,textarea')].map(n=>n.type==='checkbox'||n.type==='radio'?n.checked:n.value))}
+function uiNarrow(){try{return matchMedia('(max-width:480px)').matches}catch(e){return false}}   // T004 fix1 (V1R1-10): 전체 화면 폭에서는 [넓게] 숨김 · 기억 값 안 바꿈
+function uiWideOn(){try{return localStorage.getItem('brd.winWide')==='1'}catch(e){return false}}
+function uiWin(opt){
+  opt=opt||{};
+  let dlg=opt.id?$(opt.id):null,c=dlg&&dlg._uiw;
+  if(dlg&&!c){if(dlg.open)dlg.close();dlg.remove();dlg=null}   // 같은 id 의 옛 틀 창은 새 틀로 다시 만든다
+  if(!c){
+    const id=opt.id||('uiw'+(++uiSeq));dlg=el('dialog','uiwin');dlg.id=id;   // T004 fix1 (V1R1-07): id 없는 창 (확인 창) 도 고유 id, 글 id 겹침 0
+    const head=el('div','uiw-head'),tl=el('div','uiw-tl'),h=el('h2','uiw-title');h.id=id+'-title';
+    const st=el('span','uiw-status');st.setAttribute('role','status');st.setAttribute('aria-live','polite');tl.append(h,st);
+    const acts=el('div','uiw-acts'),extra=el('span','uiw-extra');
+    const wide=uiBtn('넓게','uiw-wide');wide.title='창을 넓게 (다시 누르면 기본 폭)';
+    const sv=uiBtn('저장','primary uiw-save');
+    const x=uiBtn('✕','icon dx uiw-x');x.setAttribute('aria-label','닫기');x.title='닫기 (Esc)';
+    acts.append(extra,wide,sv,x);head.append(tl,acts);
+    const band=el('div','uiw-band');band.hidden=true;band.setAttribute('role','alert');
+    const body=el('div','uiw-body');body.id=id+'-body';
+    dlg.setAttribute('aria-labelledby',h.id);dlg.append(head,band,body);document.body.append(dlg);
+    c={dlg:dlg,head:head,band:band,body:body,opt:{},ro:false,_h:h,_st:st,_extra:extra,_wide:wide,_sv:sv,_x:x,_saving:false,_snap:null};dlg._uiw=c;
+    c.setTitle=t=>{h.replaceChildren(...[].concat(t).map(a=>a instanceof Node?a:document.createTextNode(String(a))))};
+    c.setStatus=(t,kind)=>{st.textContent=t||'';st.className='uiw-status'+(kind?' '+kind:'')};
+    c.setExtra=list=>{extra.replaceChildren(...(list||[]).filter(Boolean))};
+    c.showBand=(msg,kind,buttons)=>{band.replaceChildren();const m=el('span','uiw-bmsg');m.textContent=msg||'';band.append(m);
+      (buttons||[]).forEach(b=>{band.append(b instanceof Node?b:uiBtn(b.text,b.cls||'',b.onClick))});
+      band.className='uiw-band'+(kind?' '+kind:'');band.hidden=false;return band};
+    c.hideBand=()=>{band.hidden=true;band.replaceChildren()};
+    c.markClean=()=>{c._snap=uiSnap(body)};
+    c.setRo=v=>{c.ro=!!v;c.refresh()};
+    c.setDirtyFn=fn=>{c.opt.isDirty=fn};
+    c.isDirty=()=>{if(c.opt.roDirty&&c.opt.roDirty())return true;if(c.ro)return false;   // T004 fix1 (V1R1-11): 읽기 전용 창의 즉시 동작 칸 (예: 원본 파일 연결에 고른 파일) 도 고친 것
+      if(c.opt.isDirty)return !!c.opt.isDirty();return c._snap!=null&&uiSnap(body)!==c._snap};
+    c.locked=()=>!!(c.opt.lock&&c.opt.lock());
+    c.refresh=()=>{   // 쓰지 않는 단추는 숨기지 않고 빼 둔다 (읽기 전용 · 저장 없는 창에 [저장] 이 DOM 에 남지 않게)
+      let prev=extra;[[wide,c.opt.wideBtn!==false],[sv,!!c.opt.onSave&&!c.ro],[x,!c.opt.noX]].forEach(([n,on])=>{
+        if(!on){n.remove();return}if(n.previousSibling!==prev)prev.after(n);prev=n});   // 순서 = [추가] [넓게] [저장] [✕], 이미 제자리면 옮기지 않음 (포커스 유지)
+      sv.disabled=c._saving||c.locked();x.disabled=c._saving||c.locked();
+      const w=c.opt.wideBtn!==false&&uiWideOn();dlg.classList.toggle('wide',w);wide.classList.toggle('on',w);wide.setAttribute('aria-pressed',String(w))};
+    c.save=async()=>{
+      if(!c.opt.onSave||c.ro||c._saving||c.locked())return false;
+      const prev=st.textContent,prevK=st.className,seq=c._seq;c._saving=true;c.hideBand();c.setStatus('저장 중...');c.refresh();
+      let r,err=null;try{r=await c.opt.onSave()}catch(e){err=e}
+      if(seq!==c._seq)return !(err||r===false||(r&&r.ok===false));   // T004 impl2: 저장 중 강제로 닫히고 같은 창이 새 내용으로 다시 열렸으면 새 창 상태 (저장 중 · 띠) 를 건드리지 않는다
+      c._saving=false;if(st.textContent==='저장 중...'){st.textContent=prev;st.className=prevK}c.refresh();
+      const bad=err||r===false||(r&&r.ok===false);
+      if(!bad)return true;
+      if(!dlg.open)return false;
+      const why=err?(err.message||String(err)):(r&&r.error)||'';
+      if(why)c.showBand(why,'bad');
+      const f=r&&r.field;if(f&&f.isConnected){try{f.scrollIntoView({block:'center'})}catch(e){}if(f.focus)f.focus()}
+      return false};
+    c.close=force=>{
+      if(!dlg.open)return true;
+      if(!force&&(c._saving||c.locked()))return false;   // 저장 중에는 ✕ · Esc 로 닫지 않는다 (T001-V1R2-02 규칙)
+      if(!force&&c.isDirty()){
+        const keep=uiBtn('계속 고치기','',()=>{c.hideBand();focusFirst(dlg)});
+        const list=[keep,uiBtn((typeof c.opt.discardText==='function'?c.opt.discardText():c.opt.discardText)||'버리고 닫기','danger',()=>c.close(true))];   // T004 fix2 (V1R2-02): discardText · dirtyMsg · noSaveClose (마법사)
+        if(c.opt.onSave&&!c.ro&&!c.opt.noSaveClose)list.push(uiBtn('저장하고 닫기','primary',async()=>{if(await c.save()&&dlg.open)c.close(true)}));
+        c.showBand((c.opt.dirtyMsg&&c.opt.dirtyMsg())||'저장하지 않은 내용이 있습니다.','warn',list);keep.focus();return false}
+      dlg.close();return true};
+    x.onclick=()=>c.close(false);
+    sv.onclick=()=>c.save();
+    wide.onclick=()=>{if(uiNarrow())return;const w=!uiWideOn();try{localStorage.setItem('brd.winWide',w?'1':'0')}catch(e){}c.refresh()};
+    dlg.addEventListener('cancel',ev=>{ev.preventDefault();c.close(false)});   // Esc 등 브라우저 닫기 요청도 같은 길로
+    /* 창 밖 클릭 : 누른 곳 · 뗀 곳 모두 창 밖이고, 두 번 누름의 둘째 이후가 아닐 때만 (T004 fix1 V1R1-01 : 행 · 단추를 두 번 누르면 둘째 누름이 방금 연 창을 닫던 것).
+       확인 창 (uiAsk) 은 창 밖 클릭으로 닫지 않는다 (V1R1-02 : [삭제] 두 번 누름에 확인 창이 사라지던 것). 고친 것 있으면 닫지 않고 띠 (close 규칙) */
+    let downOut=false;const outside=ev=>{if(ev.target!==dlg||c.opt.ask||(ev.detail||0)>1)return false;const r=dlg.getBoundingClientRect();return ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom};
+    dlg.addEventListener('mousedown',ev=>{downOut=outside(ev)});
+    dlg.addEventListener('click',ev=>{if(downOut&&outside(ev))c.close(false);downOut=false});
+    dlg.addEventListener('close',()=>{const i=UIW.indexOf(c);if(i>=0)UIW.splice(i,1);c.hideBand();c._saving=false;
+      const o=c._opener,fn=c.opt.onClose;c._opener=null;if(fn){try{fn()}catch(e){setSave(e.message,true)}}
+      if(o&&o.isConnected&&o.focus)setTimeout(()=>{if(!uiTop()||uiTop().dlg.contains(o))o.focus()},0);else{const t=uiTop();if(t)setTimeout(()=>focusFirst(t.dlg),0)}});   // 연 단추로 포커스 복귀
+  }
+  c._seq=(c._seq||0)+1;c.opt=opt;c.ro=!!opt.ro;dlg.className='uiwin'+(opt.cls?' '+opt.cls:'');
+  if(opt.ask){dlg.setAttribute('role','alertdialog')}
+  c.setTitle(opt.title||'');c.setStatus(opt.status||'');c.setExtra(opt.extraHead);
+  c._sv.textContent=opt.saveText||'저장';c._sv.className=(opt.saveCls||'primary')+' uiw-save';c._sv.title=(opt.saveText||'저장')+(opt.ask?' (Enter)':' (Ctrl+S · Ctrl+Enter)');
+  if(!opt.keep){c.body.replaceChildren();c.hideBand()}
+  c._snap=null;c.refresh();
+  if(!dlg.open){c._opener=document.activeElement;dlg.showModal();UIW.push(c);
+    queueMicrotask(()=>{if(c._snap==null)c.markClean();const a=document.activeElement;if(opt.focus!==false&&dlg.open&&!(a&&c.body.contains(a)))focusFirst(dlg)})}   // 처음 포커스 = 본문 첫 입력 칸 (focusFirst 규칙)
+  else queueMicrotask(()=>{if(c._snap==null)c.markClean()});
+  return c;
+}
+/* 창 안 단축키 : 맨 위 창에만. Ctrl+S · Ctrl+Enter = 그 창 저장 (일정표 저장 아님, 브라우저 저장 대화 막음), Esc = 닫기 요청 */
+window.addEventListener('keydown',ev=>{
+  const c=uiTop();if(!c||ev.isComposing||ev.keyCode===229)return;
+  if(document.querySelector('dialog[open]:not(.uiwin)'))return;   // 옛 틀 창이 함께 열려 있으면 그 창 규칙대로 (T004 impl2 뒤로 옛 틀 창은 없음 : 설계도서 dForm · 드라이브 · 열쇠도 공통 틀)
+  const k=(ev.key||'').toLowerCase(),mod=ev.ctrlKey||ev.metaKey;
+  if(mod&&(k==='s'||k==='enter')){ev.preventDefault();ev.stopPropagation();
+    const own=ev.target&&ev.target.closest&&ev.target.closest('[data-own-save]');if(own&&c.dlg.contains(own)&&typeof own._ownSave==='function'){own._ownSave();return}   // T004 fix1 (V1R1-03): 카드 안 편집처럼 저장을 스스로 쓰는 곳은 그 저장만 (창 저장 아님)
+    if(!c.opt.ask||(k==='enter'&&!c.opt.danger))c.save();return}   // T004 fix2 (V1R2-01): 위험 확인 창은 Ctrl+Enter · Ctrl+S 로 확인하지 않음 ([확인] 누름 · 그 단추 Enter 만)
+  if(k==='escape'&&!mod){if(ev.target&&ev.target.closest&&ev.target.closest('[data-own-esc]'))return;   // 카드 안 편집처럼 Esc 를 스스로 쓰는 곳
+    ev.preventDefault();ev.stopPropagation();c.close(false)}
+},true);
+/* 확인 · 입력 창 (window.confirm · prompt 대신). 확인 = true 또는 입력값, 취소 · Esc · 창 밖 = false (입력이면 null) */
+function uiAsk(msg,o){o=o||{};
+  return new Promise(res=>{
+    let done=false,inp=null;const fin=v=>{if(!done){done=true;res(v)}};const no=o.input?null:false;
+    const c=uiWin({title:o.title||(o.input?'입력':o.note?'알림':'확인'),cls:'uiw-ask',wideBtn:false,noX:true,ask:true,saveText:o.ok||'확인',saveCls:o.danger?'danger':'primary',danger:!!o.danger,
+      isDirty:()=>false,focus:false,
+      onSave:()=>{fin(o.input?inp.value:true);c.close(true);return {ok:true}},
+      onClose:()=>{fin(o.note?true:no);c.dlg.remove()}});
+    const cb=o.note?null:uiBtn(o.cancel||'취소','uiw-cancel',()=>c.close(true));c.setExtra([cb]);
+    const p=el('div','uiw-msg');p.id=c.dlg.id+'-msg';p.textContent=msg;c.body.append(p);c.dlg.setAttribute('aria-describedby',p.id);
+    if(o.input){const lb=el('label','uiw-field');const sp=el('span','note');sp.textContent=o.input.label||'';inp=el('input');inp.type='text';inp.value=o.input.value||'';
+      if(o.input.placeholder)inp.placeholder=o.input.placeholder;lb.append(sp,inp);c.body.append(lb);
+      inp.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing&&ev.keyCode!==229){ev.preventDefault();c.save()}}}
+    const f=inp||(o.danger&&cb?cb:c._sv);setTimeout(()=>{if(c.dlg.open){f.focus();if(inp)inp.select()}},0);
+  });
+}
+function uiNote(msg,o){return uiAsk(msg,Object.assign({},o||{},{note:true,ok:(o&&o.ok)||'확인'}))}
 function openTpl(){
-  let dlg=$('tpl');if(!dlg){dlg=el('dialog');dlg.id='tpl';dlg.setAttribute('aria-labelledby','tpl-t');document.body.append(dlg)}
-  dlg.innerHTML='';const parts=PARTS.filter(canPart);
-  const h=el('h2','','특화도서 일정 틀 넣기');h.id='tpl-t';dlg.append(h,el('div','note','T0(모델하우스 건립 후 상품 확정일)만 넣으면 아래 6개 업무가 그룹으로 들어가고 FS로 이어집니다. 넣은 뒤 날짜와 이름은 자유롭게 고치면 됩니다.'));
+  const parts=PARTS.filter(canPart);
+  /* T004: 공통 창 틀. [일정 틀 넣기] 는 머리줄 저장 자리 (Ctrl+Enter · Ctrl+S 도 같음), 아래쪽 취소 · 넣기 줄 없음 */
+  const ctl=uiWin({id:'tpl',title:'특화도서 일정 틀 넣기',saveText:'일정 틀 넣기',onSave:()=>go()}),dlg=ctl.body;
+  dlg.append(el('div','note','T0(모델하우스 건립 후 상품 확정일)만 넣으면 아래 6개 업무가 그룹으로 들어가고 FS로 이어집니다. 넣은 뒤 날짜와 이름은 자유롭게 고치면 됩니다.'));
   const f=el('div','tplf');
   const mk=(lab,node)=>{const l=el('label');l.append(document.createTextNode(lab),node);f.append(l);return node};
   const ps=mk('넣을 파트',el('select'));parts.forEach(p=>{const o=el('option');o.value=o.textContent=p;ps.append(o)});
@@ -1129,30 +1295,26 @@ function openTpl(){
       {n:'현장 비딩 가능 (D0+6개월 이내)',s:E5,e:E5,ms:1}]};
   const show=()=>{pv.innerHTML='';if(isNaN(day(t0.value)))return;plan().forEach(x=>pv.append(el('li','',(x.ms?'◆ ':'')+esc(x.n)+' · '+(x.ms?iso(x.s):iso(x.s)+' ~ '+iso(x.e)))))};
   t0.oninput=show;mo.onchange=show;show();
-  const row=el('div','rowx');row.style.marginTop='14px';row.append(el('span','grow'));
-  const cancel=el('button','','취소');cancel.type='button';cancel.onclick=()=>dlg.close();
-  const go=el('button','primary','일정 틀 넣기');go.type='button';
-  go.onclick=()=>{if(isNaN(day(t0.value)))return;const part=ps.value;if(!canPart(part))return;
+  const go=()=>{if(isNaN(day(t0.value)))return {ok:false,error:'T0 상품 확정일을 고르세요.',field:t0};const part=ps.value;if(!canPart(part))return {ok:false,error:'일정 틀을 넣을 수 있는 파트가 없습니다.',field:ps};
     const P=plan(),gid=nextId(part);
     T[gid]={id:gid,part:part,p:'',name:'특화도서 (T0 '+iso(P[0].s)+')',owner:ow.value.trim(),s:P[0].s,e:P[5].e,status:'todo',delay:0,move:0,deps:[],ms:[]};
     let at=ORDER.length;for(let i=ORDER.length-1;i>=0;i--){if(T[ORDER[i]]&&T[ORDER[i]].part===part){at=i+1;break}}
     ORDER.splice(at++,0,gid);let prev=null;
     P.forEach(x=>{const id=nextId(part);T[id]={id:id,part:part,p:gid,name:x.n,owner:ow.value.trim(),s:x.s,e:x.e,status:'todo',delay:0,move:0,deps:prev?[{id:prev,type:'FS'}]:[],ms:[],kind:x.ms?'ms':''};
       if(!x.ms)delete T[id].kind;ORDER.splice(at++,0,id);prev=id});
-    folded[part]=false;folded['g:'+gid]=false;sel=gid;dlg.close();
+    folded[part]=false;folded['g:'+gid]=false;sel=gid;ctl.close(true);
     msg='특화도서 일정 틀을 "'+part+'"에 넣었습니다. T0부터 현장 비딩 가능까지 FS로 이어져 있습니다. 저장을 눌러 확정하세요.';
-    if(P[5].e>END-10)setRange();changed()};
-  row.append(cancel,go);dlg.append(row);
-  if(!dlg.open)dlg.showModal();
+    if(P[5].e>END-10)setRange();changed();return {ok:true}};
 }
-function deleteTask(id){
-  const t=T[id];if(!t||!canEdit(t))return;
-  const sub=descendants(id),all=new Set([id].concat(sub));
-  let cut=0;ORDER.forEach(i=>{if(!all.has(i))cut+=T[i].deps.filter(d=>all.has(d.id)).length});
-  if(!window.confirm(id+' '+t.name+(sub.length?' 그룹과 하위 업무 '+sub.length+'건을':' 업무를')+' 삭제할까요?'+(cut?' 이어진 연결 '+cut+'개도 함께 끊깁니다.':'')))return;
+async function deleteTask(id){
+  let t=T[id];if(!t||!canEdit(t))return;
+  const plan=()=>{KIDS=kidsOf(T,ORDER);const sub=descendants(id),all=new Set([id].concat(sub));let cut=ndCut(all);ORDER.forEach(i=>{if(!all.has(i))cut+=T[i].deps.filter(d=>all.has(d.id)).length});return {sub,all,cut}};
+  let {sub,all,cut}=plan();
+  if(!await uiAsk(id+' '+t.name+(sub.length?' 그룹과 하위 업무 '+sub.length+'건을':' 업무를')+' 삭제할까요?'+(cut?' 이어진 연결 '+cut+'개도 함께 끊깁니다.':''),{ok:'삭제',danger:true}))return;   // T004
+  t=T[id];if(!t||!canEdit(t))return;({sub,all,cut}=plan());   // 묻는 동안 저장이 끝나 업무가 새로 읽혔을 수 있어 다시 계산
   const R0=compute(),par=t.p;
   ORDER=ORDER.filter(i=>!all.has(i));all.forEach(i=>delete T[i]);
-  ORDER.forEach(i=>{T[i].deps=T[i].deps.filter(d=>!all.has(d.id))});
+  ORDER.forEach(i=>{T[i].deps=T[i].deps.filter(d=>!all.has(d.id))});ndDrop(all);
   KIDS=kidsOf(T,ORDER);revertIfEmpty(par,R0);
   sel=null;msg=(sub.length?(sub.length+1)+'건':id+' 업무')+'을 삭제했습니다. 되돌리기로 복구할 수 있습니다.';changed();
 }
@@ -1208,9 +1370,14 @@ function endDrag(){
         else if(tp===t.part){const moved=np!==(t.p||'');t.p=np;place();
           msg=moved?(np?d.id+' 업무를 "'+T[np].name+'" 그룹 안으로 옮겼습니다.':d.id+' 업무를 그룹 밖으로 옮겼습니다.'):d.id+' 업무의 순서를 바꿨습니다.'}
         else if(!canPart(tp))msg=tp+' 파트의 편집 권한이 없어 옮기지 않았습니다.';
-        else if(window.confirm(d.id+' '+t.name+' 업무를 "'+t.part+'"에서 "'+tp+'" 파트로 옮깁니다.'+(sub.length?' 하위 업무 '+sub.length+'건도 함께 옮겨집니다.':'')+' 계속할까요?')){
-          t.part=tp;sub.forEach(c=>{T[c].part=tp});t.p=np;folded[tp]=false;place();msg=d.id+' 업무를 '+tp+' 파트로 옮겼습니다. 되돌리기로 취소할 수 있습니다.'}
-        else msg='파트 이동을 취소했습니다.';
+        else{   // T004: confirm 대신 창. 묻는 동안 막대는 제자리로 그리고, 답을 받은 뒤 다시 확인해 옮긴다
+          const from=t.part;
+          uiAsk(d.id+' '+t.name+' 업무를 "'+from+'"에서 "'+tp+'" 파트로 옮깁니다.'+(sub.length?' 하위 업무 '+sub.length+'건도 함께 옮겨집니다.':'')+' 계속할까요?',{ok:'옮기기'}).then(ok=>{
+            const t2=T[d.id];
+            if(!ok||!t2||t2.part!==from||!canEdit(t2)||!canPart(tp)||(tid&&!T[tid])){msg='파트 이동을 취소했습니다.';sel=d.id;render();return}
+            KIDS=kidsOf(T,ORDER);const sub2=descendants(d.id);if(tid&&sub2.includes(tid)){msg='파트 이동을 취소했습니다.';render();return}
+            t2.part=tp;sub2.forEach(c=>{T[c].part=tp});t2.p=np;folded[tp]=false;place();sel=d.id;msg=d.id+' 업무를 '+tp+' 파트로 옮겼습니다. 되돌리기로 취소할 수 있습니다.';changed()});
+        }
       }
     }else if(d.dd){const r=compute()[d.id];const tg=Math.max(r.s,d.dd>0?C.next(r.e+d.dd):C.prev(r.e+d.dd));t.delay=Math.max(-(planOf(t).D-1),t.delay+C.diff(r.e,tg))}
   }
@@ -1220,6 +1387,7 @@ function endDrag(){
 /* 그리기 */
 function renderStats(R){
   const box=$('stats');box.innerHTML='';
+  if(NODATE.length){const nd=el('div','kpi bad',esc('날짜가 없어 표시하지 않은 업무 '+NODATE.length+'건: '+NODATE.slice(0,5).map(r=>r.id+' '+(r.name||'')).join(', ')+(NODATE.length>5?' 외':'')));nd.title='시트에서 시작일과 종료일을 넣으면 표시됩니다. 저장해도 지워지지 않습니다.';box.append(nd)}   // T002-B104
   if(!ORDER.length){box.append(el('div','kpi','업무가 없습니다. 파트 이름 옆 + 버튼으로 추가하세요.'));return}
   let pe=-Infinity,fe=-Infinity;ORDER.forEach(id=>{pe=Math.max(pe,R[id].E);fe=Math.max(fe,R[id].e)});const g=C.diff(pe,fe);
   const big=el('div','kpi big '+(g>0?'warn':'ok'));
@@ -1254,7 +1422,7 @@ function renderPanelEmpty(title,text,force){
   lg.append(el('div','note','일수는 모두 근무일 기준입니다(주말과 공휴일 제외). 날짜 줄의 빨간 점에 마우스를 올리면 공휴일 이름이 나옵니다.'));
   lg.append(el('div','note','연결 종류: FS 앞이 끝나야 시작 · SS 앞이 시작해야 시작 · FF 앞이 끝나야 종료 · SF 앞이 시작해야 종료'));
   const hp=el('div','sec');hp.append(el('h3','','쓰는 법'));
-  ['막대를 좌우로 끌면 일정 이동','막대 오른쪽 끝을 끌면 기간 변경','막대를 위아래로 끌면 같은 파트 안에서는 순서 변경, 다른 파트로는 확인 후 이동','막대 오른쪽 동그라미를 다른 업무에 놓으면 연결','파트 이름 옆 + 버튼으로 업무 추가','업무 이름을 두 번 누르면 바로 고치기','업무 칸 오른쪽 끝(머리줄)을 끌면 너비 조정, 두 번 누르면 가장 긴 이름에 맞춤','업무 줄에 마우스를 올리면 + 하위 추가, ▶ 한 단계 아래로, ◀ 한 단계 위로, − 삭제','하위 업무가 생기면 그 업무는 그룹이 되고 ▼로 접고 펼 수 있음','상태에서 ◆ 마일스톤을 고르면 기간 없는 기점이 됨 (MS Project 마일스톤과 같은 규칙)','막대를 다른 그룹의 업무 위로 끌면 그 그룹 안으로 이동','파트 이름을 누르면 접기와 펴기','바꾼 내용은 저장을 눌러야 반영'].forEach(s=>hp.append(el('div','note','· '+s)));
+  ['막대를 좌우로 끌면 일정 이동','막대 오른쪽 끝을 끌면 기간 변경','막대를 위아래로 끌면 같은 파트 안에서는 순서 변경, 다른 파트로는 확인 후 이동','막대 오른쪽 동그라미를 다른 업무에 놓으면 연결','파트 이름 옆 + 버튼으로 업무 추가','업무 이름을 두 번 누르면 바로 고치기','업무 칸 오른쪽 끝(머리줄)을 끌면 너비 조정, 두 번 누르면 가장 긴 이름에 맞춤','업무 줄에 마우스를 올리면 + 하위 추가, ▶ 한 단계 아래로, ◀ 한 단계 위로, - 삭제','하위 업무가 생기면 그 업무는 그룹이 되고 ▼로 접고 펼 수 있음','상태에서 ◆ 마일스톤을 고르면 기간 없는 기점이 됨 (MS Project 마일스톤과 같은 규칙)','막대를 다른 그룹의 업무 위로 끌면 그 그룹 안으로 이동','파트 이름을 누르면 접기와 펴기','바꾼 내용은 저장을 눌러야 반영'].forEach(s=>hp.append(el('div','note','· '+s)));
   p.append(lg,hp);
 }
 function field(label,node){const f=el('div','f');const l=el('label','',label);if(node.id)l.htmlFor=node.id;f.append(l,node);return f}
@@ -1306,7 +1474,7 @@ function renderPanel(R){
     ss.append(mr,el('div','note','마일스톤은 업무의 주요 기점이므로 기간을 가지지 않습니다. 앞 업무가 끝나는 날에 찍히고, 뒤에 FS로 걸린 업무는 다음 근무일에 시작합니다.'))}
   if(!g)p.append(ss);
   const dl=el('div','sec');dl.append(el('h3','','일정 조정 (계획 대비, 근무일)'));const dr=el('div','rowx');
-  [[-1,'−1일'],[1,'+1일'],[5,'+5일']].forEach(a=>{const b=el('button','',a[1]);b.title='종료일을 근무일 기준 '+a[1];b.disabled=!ed;b.onclick=()=>{t.delay=Math.max(-(planOf(t).D-1),t.delay+a[0]);changed()};dr.append(b)});
+  [[-1,'-1일'],[1,'+1일'],[5,'+5일']].forEach(a=>{const b=el('button','',a[1]);b.title='종료일을 근무일 기준 '+a[1];b.disabled=!ed;b.onclick=()=>{t.delay=Math.max(-(planOf(t).D-1),t.delay+a[0]);changed()};dr.append(b)});
   dr.append(el('span','mono note','기간 '+(t.delay>=0?'+':'')+t.delay+' · 이동 '+(t.move>=0?'+':'')+t.move));dl.append(dr);
   const fix=el('button','','지금 위치를 새 계획으로 확정');fix.title='점선(원래 계획)을 현재 막대 위치로 옮깁니다';fix.disabled=!ed||(!t.move&&!t.delay);
   fix.onclick=()=>{const P=planOf(t);const ns=C.add(P.S,t.move);t.e=C.add(ns,Math.max(0,P.D-1+t.delay));t.s=ns;t.move=0;t.delay=0;changed()};dl.append(fix);
@@ -1347,6 +1515,7 @@ function renderPanel(R){
     mm.append(row)});
   if(ed){const add=el('div','rowx');const md=el('input');md.type='date';md.id='ms-d';md.value=iso(t.e);const ml=el('input');ml.type='text';ml.id='ms-l';ml.placeholder='이름';ml.style.flex='1';
     const mb=el('button','','추가');mb.onclick=()=>{const v=day(md.value);if(isNaN(v)||!ml.value.trim())return;t.ms.push({d:v,label:ml.value.trim(),key:false});changed()};
+    ml.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing){ev.preventDefault();mb.click()}};   // T001-U09: 이름 칸에서 Enter 로 추가
     add.append(md,ml,mb);mm.append(add)}
   if(ed&&!isMs(t)){const eb=el('button','','◆ 이 업무 끝에 마일스톤 만들기');eb.title='이 업무가 끝나는 날에 마일스톤을 만들고 FS로 연결합니다';eb.onclick=()=>endMilestone(sel);mm.append(eb)}
   p.append(mm);
@@ -1367,7 +1536,7 @@ function renderBoard(R){
   const head=el('div','row head');const hl=el('div','left','업무');hl.style.width=LEFT+'px';hl.append(colHandle());
   const hr=el('div','right');hr.style.width=W+'px';
   for(let n=START;n<=END;n++){const dt=new Date(n*864e5);
-    if(n===START||dt.getUTCDate()===1){const m=el('div','month',dt.getUTCFullYear()+'년 '+(dt.getUTCMonth()+1)+'월');m.style.left=x(n)+'px';hr.append(m)}
+    if((n===START&&(Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,1)/864e5-START)*PX>=90)||dt.getUTCDate()===1){const m=el('div','month',dt.getUTCFullYear()+'년 '+(dt.getUTCMonth()+1)+'월');m.style.left=x(n)+'px';hr.append(m)}
     if(PX>=4?dt.getUTCDay()===1:(dt.getUTCDate()===1||dt.getUTCDate()===15)){const k=el('div','tick',String(dt.getUTCDate()));k.style.left=x(n)+'px';hr.append(k)}}
   for(let n=START;n<=END;n++)if(HOLNAME[n]){const hm=el('div','holmark');hm.style.left=(x(n)+PX/2-3)+'px';hm.title=fmt(n)+' '+HOLNAME[n];hr.append(hm)}
   const tt=el('div','todaylab','오늘 '+fmt(TODAY));tt.style.left=(x(TODAY)+PX/2+3)+'px';hr.append(tt);
@@ -1420,7 +1589,7 @@ function renderBoard(R){
         if(d<2&&!mk){const ad=el('button','icon','+');ad.type='button';ad.title='하위 업무 추가';ad.setAttribute('aria-label',id+' 아래에 하위 업무 추가');ad.onclick=ev=>{ev.stopPropagation();addSub(id)};rb.append(ad)}
         if(indentTarget(id)){const ib=el('button','icon','▶');ib.type='button';ib.title='한 단계 아래로 (바로 위 업무의 하위로)';ib.setAttribute('aria-label',id+' 한 단계 아래로');ib.onclick=ev=>{ev.stopPropagation();indent(id)};rb.append(ib)}
         if(t.p){const ob=el('button','icon','◀');ob.type='button';ob.title='한 단계 위로';ob.setAttribute('aria-label',id+' 한 단계 위로');ob.onclick=ev=>{ev.stopPropagation();outdent(id)};rb.append(ob)}
-        const dl=el('button','icon','−');dl.type='button';dl.title=g?'그룹과 하위 업무 삭제':'업무 삭제';dl.setAttribute('aria-label',id+' 삭제');dl.onclick=ev=>{ev.stopPropagation();deleteTask(id)};rb.append(dl);
+        const dl=el('button','icon','-');dl.type='button';dl.title=g?'그룹과 하위 업무 삭제':'업무 삭제';dl.setAttribute('aria-label',id+' 삭제');dl.onclick=ev=>{ev.stopPropagation();deleteTask(id)};rb.append(dl);
         l.append(rb)}
       if(ed)nmS.ondblclick=ev=>{ev.stopPropagation();editName(id,nmS)};
       if(inlineEdit===id){inlineEdit=null;setTimeout(()=>editName(id,nmS),0)}
@@ -1436,7 +1605,7 @@ function renderBoard(R){
       bar.onpointerdown=ev=>{if(picking){ev.preventDefault();togglePick(id,ev.shiftKey);return}startDrag(ev,id,bar)};
       bar.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){sel=id;render()}};rt.append(bar);
       t.ms.forEach(m=>{const dd=el('div','ms'+(m.key?' key':''));const md=Math.min(END,msDay(m.d,m.d>=t.e?r.endShift:r.startShift));dd.style.left=(x(md)+PX-6)+'px';dd.title=m.label+' '+fmt(md);rt.append(dd)});
-      const lab=el('div','blab',(mk?fmt(r.s)+' '+t.name+(t.status==='done'?' (달성)':''):fmt(r.s)+'~'+fmt(r.e))+(r.endShift>0?' +'+r.endShift+'일':''));
+      const lab=el('div','blab',esc((mk?fmt(r.s)+' '+t.name+(t.status==='done'?' (달성)':''):fmt(r.s)+'~'+fmt(r.e))+(r.endShift>0?' +'+r.endShift+'일':'')));   // T002-B101: 업무 이름을 글자로만
       lab.style.left=(x(r.e)+PX+20)+'px';if(x(r.e)+PX+130>W){lab.style.left='';lab.style.right=(W-x(r.s)+6)+'px'}
       rt.append(lab);
       row.append(l,rt);b.append(row);
@@ -1476,17 +1645,21 @@ function render(){if(view==='home'){renderHome();updateTools();return}buildSucc(
 
 $('proj').onchange=ev=>{
   if(saving){ev.target.value=project;setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}
-  if(dirty()&&!window.confirm('저장하지 않은 변경이 있습니다. 버리고 다른 프로젝트를 열까요?')){ev.target.value=project;return}
-  project=ev.target.value;openProject(true);setSave('저장된 상태입니다');
+  const to=ev.target.value;
+  if(dirty()){ev.target.value=project;const from=project;   // T004: 묻는 동안 선택칸은 지금 사업으로 두고, [버리고 열기] 면 바꾼다
+    uiAsk('저장하지 않은 변경이 있습니다. 버리고 다른 프로젝트를 열까요?',{ok:'버리고 열기'}).then(ok=>{if(!ok||project!==from)return;
+      if(saving){setSave('저장이 끝난 뒤 다른 사업을 여세요.',true);return}$('proj').value=to;project=to;openProject(true);setSave('저장된 상태입니다')});return}
+  project=to;openProject(true);setSave('저장된 상태입니다');
 };
 $('undo').onclick=undo;$('redo').onclick=redo;$('savebtn').onclick=save;
-$('reload').onclick=()=>{if(saving)return;if(dirty()&&!window.confirm('저장하지 않은 변경을 버리고 마지막 저장본을 불러올까요?'))return;load()};
+$('reload').onclick=async()=>{if(saving)return;if(dirty()&&(!await uiAsk('저장하지 않은 변경을 버리고 마지막 저장본을 불러올까요?',{ok:'버리고 불러오기'})||saving))return;load()};   // T004
 $('base').onclick=loadBaseline;$('baseset').onclick=setBaseline;$('wzbtn').onclick=()=>{if(typeof openWizard==='function')openWizard()};$('admparts').onclick=openParts;$('admcal').onclick=openCal;$('tplbtn').onclick=openTpl;
 function setFilter(v){filter=v;document.querySelectorAll('#filter button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));render()}
 document.querySelectorAll('#filter button').forEach(b=>b.onclick=()=>setFilter(filter===b.dataset.v&&v0(b)?'all':b.dataset.v));
 function v0(b){return b.dataset.v!=='all'}
 const menuBtn=$('menubtn'),menuPop=$('menupop');
-function menu(open){menuPop.hidden=!open;menuBtn.setAttribute('aria-expanded',String(open));if(open){const f=menuPop.querySelector('button:not([disabled]):not([style*="none"])');if(f)f.focus()}}
+function menu(open){menuPop.hidden=!open;menuBtn.setAttribute('aria-expanded',String(open));if(open){menuPop.style.left=menuPop.style.right='';if(menuPop.getBoundingClientRect().left<0){menuPop.style.right='auto';menuPop.style.left='0'}   // T002-B110: 좁은 화면에서 메뉴가 왼쪽 밖으로 잘리지 않게
+    const f=menuPop.querySelector('button:not([disabled]):not([style*="none"])');if(f)f.focus()}}
 menuBtn.onclick=ev=>{ev.stopPropagation();menu(menuPop.hidden)};
 menuPop.addEventListener('click',ev=>{if(ev.target.closest('button'))menu(false)});
 document.addEventListener('click',ev=>{if(!menuPop.hidden&&!ev.target.closest('.menu'))menu(false)});
@@ -1517,19 +1690,21 @@ function updatePickbar(){
   [...multi].forEach(i=>{if(!T[i])multi.delete(i)});
   $('pickn').textContent=multi.size;$('pickdel').disabled=!multi.size;$('pickst').disabled=!multi.size;$('pickclr').disabled=!multi.size;
 }
-function deletePicked(){
-  KIDS=kidsOf(T,ORDER);const base=[...multi].filter(i=>T[i]&&canEdit(T[i]));if(!base.length)return;
-  const set=new Set(base);base.forEach(i=>descendants(i).forEach(c=>set.add(c)));const ids=[...set];let cut=0;ORDER.forEach(i=>{if(!set.has(i))cut+=T[i].deps.filter(d=>set.has(d.id)).length});
-  if(!window.confirm(ids.length+'건의 업무를 삭제합니다.'+(cut?' 남는 업무와 이어진 연결 '+cut+'개도 함께 끊깁니다.':'')+'\n저장 전에는 되돌리기로 복구할 수 있습니다. 계속할까요?'))return;
+async function deletePicked(){
+  const plan=()=>{KIDS=kidsOf(T,ORDER);const base=[...multi].filter(i=>T[i]&&canEdit(T[i]));
+    const set=new Set(base);base.forEach(i=>descendants(i).forEach(c=>set.add(c)));const ids=[...set];let cut=ndCut(set);ORDER.forEach(i=>{if(!set.has(i))cut+=T[i].deps.filter(d=>set.has(d.id)).length});return {base,set,ids,cut}};
+  let {base,set,ids,cut}=plan();if(!base.length)return;
+  if(!await uiAsk(ids.length+'건의 업무를 삭제합니다.'+(cut?' 남는 업무와 이어진 연결 '+cut+'개도 함께 끊깁니다.':'')+'\n저장 전에는 되돌리기로 복구할 수 있습니다. 계속할까요?',{ok:'삭제',danger:true}))return;   // T004
+  ({base,set,ids,cut}=plan());if(!base.length)return;
   ORDER=ORDER.filter(i=>!set.has(i));ids.forEach(i=>delete T[i]);
-  ORDER.forEach(i=>{T[i].deps=T[i].deps.filter(d=>!set.has(d.id))});
-  multi.clear();sel=null;setSave(ids.length+'건을 삭제했습니다. 저장을 눌러야 반영됩니다.',true);changed();
+  ORDER.forEach(i=>{T[i].deps=T[i].deps.filter(d=>!set.has(d.id))});ndDrop(set);
+  multi.clear();sel=null;changed();setSave(ids.length+'건을 삭제했습니다. 저장을 눌러야 반영됩니다.',true);   // T001-U12: changed() 안의 updateTools 가 문구를 덮어쓰지 않도록 뒤에 표시
 }
 $('pickbtn').onclick=()=>setPicking(!picking);
 $('pickclr').onclick=()=>{multi.clear();render()};
 $('pickall').onclick=()=>{visibleIds().forEach(i=>{if(canEdit(T[i]))multi.add(i)});render()};
 $('pickdel').onclick=deletePicked;
-$('pickst').onchange=ev=>{const v=ev.target.value;ev.target.value='';if(!v)return;let n=0;multi.forEach(i=>{if(!T[i]||!canEdit(T[i]))return;const nv=isMs(T[i])?(v==='done'?'done':'todo'):v;if(T[i].status!==nv){T[i].status=nv;n++}});setSave(n+'건의 상태를 바꿨습니다. 저장을 눌러야 반영됩니다.',true);changed()};
+$('pickst').onchange=ev=>{const v=ev.target.value;ev.target.value='';if(!v)return;let n=0;multi.forEach(i=>{if(!T[i]||!canEdit(T[i]))return;const nv=isMs(T[i])?(v==='done'?'done':'todo'):v;if(T[i].status!==nv){T[i].status=nv;n++}});changed();setSave(n+'건의 상태를 바꿨습니다. 저장을 눌러야 반영됩니다.',true)};   // T001-U12
 
 
 /* 설계도서 관리 화면은 design.js */
@@ -1539,23 +1714,29 @@ $('addproj').onclick=()=>{adding=!adding;renderHome();if(adding){const n=$('np-n
 $('lines').onchange=ev=>{showLines=ev.target.checked;render()};
 $('gotoday').onclick=goToday;
 $('homebtn').onclick=showHome;
-$('reload2').onclick=()=>{if(dirty()&&!window.confirm('저장하지 않은 변경을 버리고 새로 불러올까요?'))return;load()};
+$('reload2').onclick=async()=>{if(dirty()&&!await uiAsk('저장하지 않은 변경을 버리고 새로 불러올까요?',{ok:'버리고 불러오기'}))return;load()};   // T004
 $('zoom').onchange=ev=>{const sc=$('scroll');const center=START+(sc.scrollLeft+sc.clientWidth/2-LEFT)/PX;PX=parseFloat(ev.target.value);W=(END-START+1)*PX;render();sc.scrollLeft=Math.max(0,(center-START)*PX-sc.clientWidth/2+LEFT)};
 window.addEventListener('keydown',ev=>{
   if(!(ev.ctrlKey||ev.metaKey)||view==='home')return;const k=ev.key.toLowerCase();
   const typing=/^(INPUT|SELECT|TEXTAREA)$/.test((document.activeElement||{}).tagName||'');
+  if(k==='s'&&document.querySelector('dialog[open]')){ev.preventDefault();return}   // T004: 공통 틀 창은 위 uiWin 단축키 (잡는 단계) 가 먼저 받아 창 저장. 여기 오는 것은 옛 틀 창 (T004 impl2 뒤로 없음, 남겨 둔 안전장치) : 일정표 저장 안 함 · 브라우저 저장 대화만 막음
+  if((k==='z'||k==='y')&&document.querySelector('dialog[open]'))return;   // T002-V1B-04: 창이 열려 있으면 창 뒤 일정표를 되돌리지 않는다 (입력 칸 자체 되돌리기는 그대로)   // T001-V1-07: 입력 창이 열려 있으면 일정표를 몰래 저장하지 않는다 (브라우저 저장 대화도 막음)
   if(k==='s'){ev.preventDefault();if(typing)document.activeElement.blur();save()}
   else if(typing)return;
   else if(k==='z'&&!ev.shiftKey){ev.preventDefault();undo()}
   else if(k==='y'||(k==='z'&&ev.shiftKey)){ev.preventDefault();redo()}
 });
+/* T001-U07: 일정표에서 Esc = 업무 선택 해제 (패널의 닫기와 같음). 입력 중 · 창 열림 · 메뉴 안에서는 하지 않는다 */
+document.addEventListener('keydown',ev=>{
+  if(ev.key!=='Escape'||view!=='board'||ev.defaultPrevented||document.querySelector('dialog[open]'))return;
+  const a=document.activeElement||{};if(/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName||'')||(ev.target.closest&&ev.target.closest('.menu')))return;
+  if(sel){sel=null;render()}else if(helpOpen){helpOpen=false;render()}
+});
 window.addEventListener('beforeunload',ev=>{if(dirty()){ev.preventDefault();ev.returnValue=''}});
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12031516"></script>
-<script src="wizard.js?v=12031516"></script>
-<dialog id="parts" aria-labelledby="parts-title"><h2 id="parts-title">파트 관리</h2><div id="parts-body"></div></dialog>
-<dialog id="cal" aria-labelledby="cal-title"><h2 id="cal-title">휴일 관리</h2><div id="cal-body"></div></dialog>
+<script src="design.js?v=12071500"></script>
+<script src="wizard.js?v=12071500"></script>
 </body>
 </html>

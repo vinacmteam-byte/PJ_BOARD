@@ -45,7 +45,7 @@ const dBy=(site,kind)=>(DS.recs||[]).filter(r=>r.project===site&&r.kind===kind);
 const dRec=id=>(DS.recs||[]).find(r=>r.id===id);
 const dSites=()=>(DS.recs||[]).filter(r=>r.kind==='project').sort((a,b)=>(a.data.referenceOnly?1:0)-(b.data.referenceOnly?1:0)||(a.id<b.id?-1:1));
 const dImg=src=>!src?'':String(src).replace(/^\//,'');
-function dTag(text,cls){return el('span','dtag '+(cls||''),esc(text))}
+function dTag(text,cls){return el('span','dtag '+(cls||''),esc(text==null||text===''?'-':text))}   // T002-B206: 값이 없으면 '-'
 function dStCls(s){return s==='승인'||s==='검토 완료'||s==='종결'?'ok':['보완 요청','재접수','재제출','재발','A'].indexOf(s)>=0?'warn':['확인 필요','진행 중','부분반영','설계사 확인','수정 예정'].indexOf(s)>=0?'chk':s==='해당 없음'||s==='자료 부족'?'na':''}
 function dBtn(text,cls,fn,title){const b=el('button',cls||'',esc(text));b.type='button';if(title)b.title=title;b.onclick=fn;return b}
 function dCsv(name,head,rows){
@@ -69,7 +69,8 @@ async function showDesign(){
 const D_ADMIN={keys:'열쇠 관리',access:'접속 기록',aiuse:'AI 사용량'};
 function showAdmin(page){
   if(!dP().all)return;
-  if(!D_ADMIN[DS.page])DS.back={view:view,page:DS.page||'list'};
+  if(!D_ADMIN[DS.page]){DS.back={view:view,page:DS.page||'list'};DS.keysAt=0;DS.keysP=null}   // T001-V1-03 · T001-V1R3-02 (받는 중 요청도 버림): 바깥에서 새로 들어오면 열쇠 목록을 새로 받는다
+  else if(page===DS.page){DS.keysAt=0;DS.keysP=null}   // T001-V1R2-03 · T001-V1R3-02: 보고 있는 메뉴를 다시 누르면 새로 받는다 (원본과 같음)
   DS.page=page;view='design';document.body.classList.remove('home');document.body.classList.add('design','admin');
   $('tabPM').setAttribute('aria-pressed','false');$('tabDS').setAttribute('aria-pressed','false');renderDesign();$('design').scrollTop=0;
 }
@@ -94,8 +95,6 @@ function dCrumb(P){const c=$('dcrumb'),r=$('dcrumbR');if(!c)return;c.innerHTML='
   r.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||''))));
   r.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
 }
-/** 창 오른쪽 위 닫기(✕) */
-function dX(dlg){const b=dBtn('✕','icon dx',()=>dlg.close());b.setAttribute('aria-label','닫기');b.title='닫기 (Esc)';return b}
 function dGo(page,site,sub){DS.page=page;if(site!==undefined&&site!==null)DS.site=site;if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
 
 /* ---------- 바깥 틀 ---------- */
@@ -239,7 +238,7 @@ function dOverview(box,s,x){
   // 제출도서
   const sb=el('section','dbox');const sh=el('div','dsec');sh.append(el('h3','','설계도서 제출·검토 계획'),el('span','grow'));if(dCan('submission'))sh.append(dBtn('도서 계획 추가','icon',()=>dForm('submission',null,s.id)));sb.append(sh);
   if(!x.sb.length)sb.append(el('div','note','제출도서 계획을 등록합니다.'));
-  else sb.append(dTable(['제출·검토 도서','단계 / Revision','목표','상태'],x.sb.map(r=>{const p=r.data;return {rec:r,cells:[[p.title,p.discipline],[p.stage+' · '+(p.revision||'-')],[p.targetDate||dPeriodLabel(p.targetPeriod)],[dTag(p.status,dStCls(p.status)),dLate(p)?el('small','late','기한 경과'):'']]}}),r=>dForm('submission',r,s.id)));
+  else sb.append(dTable(['제출·검토 도서','단계 / Revision','목표','상태'],x.sb.map(r=>{const p=r.data;return {rec:r,cells:[[p.title,p.discipline],[(p.stage||'-')+' · '+(p.revision||'-')],[p.targetDate||dPeriodLabel(p.targetPeriod)],[dTag(p.status,dStCls(p.status)),dLate(p)?el('small','late','기한 경과'):'']]}}),r=>dForm('submission',r,s.id)));
   R.append(sb);
   // 단계별 일정 대조
   const sg=el('section','dbox');const gh=el('div','dsec');gh.append(el('h3','','단계별 일정 대조'),el('span','note','출도 완료와 최종 완료·승인은 서로 다른 기록'),el('span','grow'),dBtn('단계 Tracker','icon',()=>dGo('track',null)));sg.append(gh);
@@ -288,7 +287,7 @@ function dLedger(box,s,kind){
         const stc=[dTag(p.status,dStCls(p.status)),n+'개 도서 연결',p.reportedState||(p.checkedDate?'확인 '+p.checkedDate:'증빙 확인 전')];
         return {rec:r,cells:isP?[[el('small','mono',esc(r.id)),p.title,p.category],[p.authority||'기관 확인 필요',p.owner||'담당 미지정'],tgt,
           [p.submittedDate?'접수 '+p.submittedDate:'접수일 미입력',p.approvedDate?'승인 '+p.approvedDate+(p.approvalNumber?' · '+p.approvalNumber:''):'승인일 미확인'],[p.supplement||p.preconditions||'-',p.replyDue?'회신기한 '+p.replyDue:''],stc]
-          :[[el('small','mono',esc(r.id)),p.title,p.transmittal||'제출번호 미기재'],[p.stage+' · '+p.discipline+' · '+(p.revision||'-')],tgt,[p.submittedDate?'접수 '+p.submittedDate:'접수일 미입력',p.reviewer||''],[p.scope||'-'],stc]}}),
+          :[[el('small','mono',esc(r.id)),p.title,p.transmittal||'제출번호 미기재'],[(p.stage||'-')+' · '+(p.discipline||'-')+' · '+(p.revision||'-')],tgt,[p.submittedDate?'접수 '+p.submittedDate:'접수일 미입력',p.reviewer||''],[p.scope||'-'],stc]}}),
       r=>dForm(kind,r,s.id)));
     tw.append(el('div','note dfoot','월 단위 목표는 해당 월 말일, 분기 목표는 분기 말일에 기한을 비교합니다. 정확한 목표일을 입력하면 지정일을 우선합니다.'));
   }
@@ -391,8 +390,17 @@ const dIsBundle=r=>!!r&&Array.isArray(r.data.files)&&r.data.files.length>0;
 function dFileRec(rec,i){const f=rec.data.files[i];return {id:rec.id+'#'+i,_rid:rec.id,_i:i,project:rec.project,kind:'drawing',
   data:{title:rec.data.title+' › '+f.name.replace(/\.[^.]+$/,''),fileKey:'drive:'+f.id,fileName:f.name,size:f.size,fileType:f.type,discipline:rec.data.discipline,stage:rec.data.stage,revision:rec.data.revision,floor:rec.data.floor,tower:rec.data.tower}}}
 function dAnyRec(id){if(!id)return null;const k=String(id).split('#');const r=dRec(k[0]);if(!r)return null;return k.length>1&&dIsBundle(r)&&r.data.files[+k[1]]?dFileRec(r,+k[1]):r}
-async function dFetchFile(rec,onp){
-  if(DFILES[rec.id])return DFILES[rec.id];
+/* T001-U16: 같은 파일을 받는 중에 또 부르면 새로 받지 않고 진행 중인 것을 함께 기다린다 (실패하면 지워서 다시 받을 수 있게)
+   T001-V1-04: 함께 기다리는 쪽도 진행 알림을 받는다 (알림 목록, 붙을 때 마지막 진행값을 바로 한 번) */
+function dFetchFile(rec,onp){
+  const c=DFILES[rec.id];
+  if(c&&c.onps){if(onp){c.onps.push(onp);if(c.last)onp.apply(null,c.last)}return c}
+  if(c)return Promise.resolve(c);
+  const onps=onp?[onp]:[];let p;
+  p=dFetchFile0(rec,function(){p.last=arguments;onps.forEach(f=>f.apply(null,p.last))});p.onps=onps;
+  DFILES[rec.id]=p;p.catch(()=>{if(DFILES[rec.id]===p)delete DFILES[rec.id]});return p;
+}
+async function dFetchFile0(rec,onp){
   const ask=st=>api('d_dl',{record:rec._rid||rec.id,file:rec._i,start:st});
   const dec=d=>{const bin=atob(d),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u};
   const first=await ask(0);const total=first.total||1;const parts=[];let got=0;
@@ -427,21 +435,24 @@ function dFileCell(r){
   if(r.data.sourceUrl)return el('small','','외부 원본 링크');
   return el('small','warn','파일 미연결');
 }
-const dDrawLabel=id=>{const r=dRec(id);return r?r.data.title+' · '+r.data.revision:''};
+const dDrawLabel=id=>{const r=dRec(id);return r?r.data.title+' · '+(r.data.revision||'-'):''};
 
 /* ---------- 삭제 (설계파트) ---------- */
 async function dDeleteMany(ids,done){
-  if(!ids.length)return;
+  if(!ids.length||DS.deleting)return;   // T002-B203: 삭제 요청 중에 또 누르면 같은 삭제를 다시 보내지 않는다
   const names=ids.slice(0,5).map(id=>{const r=dRec(id);return '· '+(r?dRecName(r.kind,r.data)||id:id)}).join('\n');
-  if(!window.confirm(ids.length+'건을 삭제합니다.\n'+names+(ids.length>5?'\n외 '+(ids.length-5)+'건':'')+'\n\n삭제 이력은 남고, 앱이 올리거나 복사한 파일은 드라이브 휴지통으로 이동합니다(30일 안 복구 가능).\n다른 기록이 연결한 도면은 삭제되지 않습니다.'))return;
+  // T004: confirm 대신 창 (uiAsk). 답을 기다리는 동안 다른 삭제가 시작됐거나 기록이 이미 지워졌으면 그만큼 빼고 진행
+  if(!await uiAsk(ids.length+'건을 삭제합니다.\n'+names+(ids.length>5?'\n외 '+(ids.length-5)+'건':'')+'\n\n삭제 이력은 남고, 앱이 올리거나 복사한 파일은 드라이브 휴지통으로 이동합니다(30일 안 복구 가능).\n다른 기록이 연결한 도면은 삭제되지 않습니다.',{ok:'삭제',danger:true}))return;
+  if(DS.deleting)return;ids=ids.filter(id=>dRec(id));if(!ids.length)return;
   // 15건씩 나눠 보내고 진행을 보여 준다
-  const all={deleted:[],blocked:[],trashed:0};
+  const all={deleted:[],blocked:[],trashed:0};DS.deleting=true;dWinRefresh();
   try{for(let i=0;i<ids.length;i+=15){setSave('삭제 중 '+Math.min(ids.length,i+15)+' / '+ids.length);
       const r=await api('d_delete',{ids:ids.slice(i,i+15)});all.deleted.push(...r.deleted);all.blocked.push(...r.blocked);all.trashed+=r.trashed}}
   catch(e){setSave(dErrMsg(e),true)}
+  finally{DS.deleting=false;dWinRefresh()}
   const gone=new Set(all.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));
   if(all.deleted.length||all.blocked.length)setSave('삭제 '+all.deleted.length+'건'+(all.trashed?' · 파일 '+all.trashed+'개 휴지통':'')+(all.blocked.length?' · 삭제 안 됨 '+all.blocked.length+'건':''),!!all.blocked.length);
-  if(all.blocked.length)window.alert('삭제하지 못한 항목\n\n'+all.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n'));
+  if(all.blocked.length)await uiNote('삭제하지 못한 항목\n\n'+all.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n'));
   if(all.deleted.length)done&&done();
 }
 const dErrMsg=e=>/알 수 없는 설계도서 요청/.test(e.message)&&!/서버 버전/.test(e.message)?'서버(Apps Script)가 이 기능이 없는 이전 버전입니다. 배포 관리 → 연필 → 새 버전 → 배포를 확인하세요.':e.message;
@@ -504,20 +515,21 @@ function dDrawings(box,s){
     csv:['도면목록',['ID','공종','도면번호','도면명','단계','Revision','발행일','날짜 구분','동','층','파일','원본 링크'],r=>{const d=r.data;return [r.id,d.discipline,d.number,d.title,d.stage,d.revision,d.date,d.dateNote,d.tower,d.floor,d.fileName,d.sourceUrl]}],
     cols:['공종 / 도면번호','도면명 / 파일','층·동','단계 / Revision','발행일'],
     row:r=>{const d=r.data,base=s.data.baselineDrawing===r.id;const t=el('div','',esc(d.title));if(base)t.append(document.createTextNode(' '),dTag('기준본','ok'));
-      return [[d.discipline,d.number||'번호 미확인'],[t,dFileCell(r)],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[d.stage+' · '+d.revision],[d.date||'-',d.dateNote==='도면 발행일'?'':d.dateNote]]},
+      return [[d.discipline,d.number||'번호 미확인'],[t,dFileCell(r)],[[d.tower,d.floor].filter(Boolean).join(' ')||'-'],[(d.stage||'-')+' · '+(d.revision||'-')],[d.date||'-',d.dateNote==='도면 발행일'?'':d.dateNote]]},
     empty:['첫 기준도면을 등록합니다','건축도면과 구조도면을 공종·단계·Revision별로 구분합니다.']});
 }
 
-/** 드라이브에서 가져오기: 올리지 않고 드라이브 안에서 복사·등록 */
+/** 드라이브에서 가져오기: 올리지 않고 드라이브 안에서 복사·등록. T004: 공통 창 틀, [선택한 파일 등록] = 머리줄 저장 자리 (Ctrl+S · Ctrl+Enter 도 같음) */
 function dDriveImport(site){
-  let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
-  dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dimp-t');
-  const h=el('div','dsec');const t=el('h2','','드라이브에서 가져오기');t.id='dimp-t';h.append(t,el('span','grow'),dX(dlg));dlg.append(h);
+  if(dWinBusy())return;
+  const gen=++D_WIN.gen;let files=[],M='bundle',s0='';
+  const ctl=uiWin({id:'dform',title:'드라이브에서 가져오기',saveText:'선택한 파일 등록',onSave:()=>doImport(),isDirty:()=>snapD()!==s0,onClose:dWinClosed});ctl._gen=gen;ctl._h.title='';
+  const dlg=ctl.body;
   dlg.append(el('div','dbox note','파일을 다시 올리지 않습니다. 드라이브 안에서 현장 폴더로 복사한 뒤 도면으로 등록하므로 수백 MB도 몇 초면 끝납니다. '+
     '다른 계정의 폴더는 먼저 vinacmteam@gmail.com에 "뷰어"로 공유하세요. 링크를 비우면 이 현장 폴더에 직접 넣어 둔 파일 중 미등록 파일을 보여 줍니다.'));
   const row=el('div','dfilter');const li=el('input');li.type='url';li.placeholder='드라이브 폴더 또는 파일 링크 (비우면 현장 폴더)';li.setAttribute('aria-label','드라이브 링크');li.style.flex='1 1 420px';
-  const go=dBtn('목록 불러오기','primary',()=>load());row.append(li,go);dlg.append(row);
-  const mode=el('div','dmode');let M='bundle';
+  const go=dBtn('목록 불러오기','',()=>load());row.append(li,go);dlg.append(row);
+  const mode=el('div','dmode');
   [['bundle','도서 묶음 1건으로 등록 (추천)','폴더를 도서 1권처럼 등록하고, 안의 파일은 기록 안에서 목록으로 보고 받습니다.'],['each','파일마다 도면 1건씩 등록','도면 한 장씩 Revision을 따로 관리할 때만 씁니다.']].forEach(([v,l,d])=>{
     const w=el('label','dmodeopt');const r=el('input');r.type='radio';r.name='dimpmode';r.value=v;r.checked=v===M;r.onchange=()=>{M=v;bt.disabled=M!=='bundle';bw.style.display=M==='bundle'?'':'none';[...tw.querySelectorAll('.dimpname')].forEach(x=>x.disabled=M==='bundle')};
     w.append(r,el('span','',' <b>'+esc(l)+'</b><br><small class="note">'+esc(d)+'</small>'));mode.append(w)});
@@ -532,37 +544,47 @@ function dDriveImport(site){
   const dt=el('input');dt.type='date';fld('date','도면 발행일 / 접수일 (공통)',dt);
   fld('dateNote','날짜 구분',sel(['도면 발행일','접수일 (발행일 미확인)'],'접수일 (발행일 미확인)'));
   const tw=el('div');const msg=el('div','why');msg.setAttribute('role','status');
-  const foot=el('div','rowx');foot.append(el('span','grow'));const run=dBtn('선택한 파일 등록','primary',()=>doImport());run.disabled=true;foot.append(run);
-  dlg.append(tw,com,msg,foot);
-  let files=[];
+  dlg.append(tw,com,msg);
+  /* 고친 것 = 사람이 바꾼 링크 · 묶음 이름 · 공통 칸 · 등록 방식 (목록이 채운 묶음 이름은 빼고). 등록한 뒤에는 기준을 다시 잡는다 */
+  function snapD(){return JSON.stringify([li.value.trim(),bt.dataset.auto?'':bt.value,M].concat(Object.keys(C).map(k=>C[k].value)))}
+  s0=snapD();
+  const live=()=>ctl._gen===gen&&ctl.dlg.open;
   async function load(){msg.textContent='목록을 불러오는 중';tw.innerHTML='';go.disabled=true;
-    try{const r=await api('d_drive_list',{project:site,link:li.value.trim()});files=r.files;msg.textContent='';if(!bt.value||bt.dataset.auto){bt.value=r.folderName||'';bt.dataset.auto='1'}
-      const hd=el('div','note');hd.append(document.createTextNode(esc(r.source)+' · 미등록 파일 '+files.length+'개'+(r.limited?' (최대 300개까지 표시)':'')+' · '));
+    try{const r=await api('d_drive_list',{project:site,link:li.value.trim()});if(!live())return;files=r.files||[];msg.textContent='';if(!bt.value||bt.dataset.auto){bt.value=r.folderName||'';bt.dataset.auto='1'}
+      const hd=el('div','note');hd.append(document.createTextNode(r.source+' · 미등록 파일 '+files.length+'개'+(r.limited?' (최대 300개까지 표시)':'')+' · '));
       const a=el('a','','현장 폴더 열기');a.href=r.siteUrl;a.target='_blank';a.rel='noopener';hd.append(a);tw.append(hd);
-      if(!files.length){tw.append(el('div','dbox note','가져올 파일이 없습니다. 이미 등록된 파일은 목록에서 빠집니다.'));run.disabled=true;return}
+      if(!files.length){tw.append(el('div','dbox note','가져올 파일이 없습니다. 이미 등록된 파일은 목록에서 빠집니다.'));return}
       const t=el('table','dt');const th=el('tr');['','파일','크기 / 수정일','등록 이름 (파일마다 등록할 때)'].forEach(x=>th.append(el('th','',esc(x))));const thd=el('thead');thd.append(th);t.append(thd);
       const tb=el('tbody');files.forEach((f,i)=>{const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=true;c.setAttribute('aria-label',f.name);f.chk=c;
         const nm=el('input','dimpname');nm.value=f.name.replace(/\.[^.]+$/,'');nm.setAttribute('aria-label','등록 이름 (파일마다 등록할 때)');nm.style.width='100%';nm.disabled=M==='bundle';f.nm=nm;
         const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)),el('small','',esc(f.path||'')));const td2=el('td');td2.append(el('div','',esc(dSize(f.size))),el('small','',esc(f.modified)));
         const td3=el('td');td3.append(nm);f.st=el('small');td3.append(f.st);tr.append(td0,td1,td2,td3);tb.append(tr)});
-      t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);tw.append(w);run.disabled=false}
-    catch(e){msg.textContent=e.message}finally{go.disabled=false}}
+      t.append(tb);const w=el('div','dtwrap dimplist');w.append(t);tw.append(w)}
+    catch(e){if(live())msg.textContent=e.message}finally{go.disabled=false}}
   async function doImport(){
-    if(!C.date.value){msg.textContent='도면 발행일 / 접수일을 입력하세요.';return}
-    const pick=files.filter(f=>f.chk.checked&&!f.done);if(!pick.length){msg.textContent='등록할 파일을 고르세요.';return}
+    if(!files.length)return {ok:false,error:'먼저 "목록 불러오기"로 등록할 파일을 불러오세요.',field:go};
+    if(!C.date.value)return {ok:false,error:'도면 발행일 / 접수일을 입력하세요.',field:C.date};
+    const pick=files.filter(f=>f.chk.checked&&!f.done);if(!pick.length)return {ok:false,error:'등록할 파일을 고르세요.'};
     if(M==='bundle')return doBundle(pick);
-    run.disabled=true;let ok=0,bad=0;
+    let ok=0,bad=0;const why=[];
     for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
       try{const r=await api('d_drive_import',{project:site,item:{id:f.id,title:f.nm.value.trim(),discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value}});
         DS.recs.push(r.record);f.done=true;f.chk.disabled=true;f.st.textContent='등록됨 '+r.record.id;f.st.className='ok';ok++}
-      catch(e){f.st.textContent=e.message;f.st.className='warn';bad++}}
-    msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건 (줄 아래 사유 확인)':'')+'. 닫으면 도면 목록에 반영됩니다.';run.disabled=false;
-    setSave('드라이브에서 도면 '+ok+'건을 등록했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
+      catch(e){f.st.textContent=e.message;f.st.className='warn';bad++;if(why.indexOf(e.message)<0)why.push(e.message)}}
+    /* T004 fix2 (V1R2-05): 실패가 있으면 띠에 실패 수와 이유. 전부 실패 = 실패로 돌려줌 (창 그대로, 성공 문구 없음). 일부 실패 = 성공 · 실패 건수 함께 */
+    const whyT=why.slice(0,3).join(' / ')+(why.length>3?' 외 '+(why.length-3)+'가지':'');
+    if(!ok){msg.textContent='등록 0건, 실패 '+bad+'건 (줄 아래 사유 확인).';setSave('드라이브 도면 등록 실패 '+bad+'건',true);
+      return {ok:false,error:'등록하지 못했습니다. 실패 '+bad+'건: '+whyT}}
+    msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건 (줄 아래 사유 확인)':'')+'. 닫으면 도면 목록에 반영됩니다.';
+    DS.formRender=true;s0=snapD();
+    if(bad){setSave('드라이브에서 도면 '+ok+'건을 등록했습니다. 실패 '+bad+'건',true);ctl.setStatus('일부 실패','bad');ctl.showBand('등록 '+ok+'건, 실패 '+bad+'건: '+whyT,'bad')}
+    else setSave('드라이브에서 도면 '+ok+'건을 등록했습니다.');
+    return true}
   bt.oninput=()=>{delete bt.dataset.auto};
   /** 묶음: 폴더 만들기 → 파일마다 드라이브 안에서 복사 → 기록 1건 저장 */
   async function doBundle(pick){
-    const title=bt.value.trim();if(!title){msg.textContent='묶음 이름을 입력하세요.';bt.focus();return}
-    run.disabled=true;const got=[];let folderId='',bad=0;
+    const title=bt.value.trim();if(!title)return {ok:false,error:'묶음 이름을 입력하세요.',field:bt};
+    const got=[];let folderId='',bad=0;
     try{
       for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent='드라이브 안에서 복사 '+(i+1)+' / '+pick.length+': '+f.name;f.st.textContent='복사 중';f.st.className='';
         try{if(f.inSite){got.push({id:f.id,name:f.name,size:f.size,type:f.type,path:f.path||''});f.st.textContent='현장 폴더 파일 그대로 사용'}
@@ -577,10 +599,9 @@ function dDriveImport(site){
       const r=await api('d_save',{record:{id:'',project:site,kind:'drawing',data:data}});DS.recs.push(r.record);
       pick.forEach(f=>{if(f.st.className==='ok'){f.done=true;f.chk.disabled=true}});
       msg.textContent='도서 묶음 1건 등록 (파일 '+got.length+'개'+(bad?', 실패 '+bad+'개':'')+'). 닫으면 도면 목록에 반영됩니다.';
-      setSave('도서 묶음 "'+title+'"을(를) 등록했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
-    catch(e){msg.textContent=e.message}
-    finally{run.disabled=false}}
-  if(!dlg.open)dlg.showModal();load();
+      setSave('도서 묶음 "'+title+'"을(를) 등록했습니다.');DS.formRender=true;s0=snapD();return true}
+    catch(e){msg.textContent=e.message;return {ok:false,error:e.message}}}
+  load();
 }
 
 /* ---------- 건축 · 구조 비교 + 층별 검토표 ---------- */
@@ -592,8 +613,8 @@ function dCompare(box,s){
     el('div','note','동일 층·Grid·축척·기준레벨을 먼저 확인합니다. 두 화면을 각각 이동·확대하며 대조합니다. 자동 CAD 중첩·치수 추출·AI 오류 검출은 하지 않습니다.'));box.append(ban);
   const fb=el('div','dfilter');
   const mk=(side,label)=>{const w=el('label','dpick');w.append(el('span','dfl',esc(label)));const se=el('select');const o0=el('option');o0.value='';o0.textContent='비교할 도면을 선택합니다';se.append(o0);
-    draws.forEach(r=>{if(dIsBundle(r)){const g=el('optgroup');g.label=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+' (묶음)';r.data.files.forEach((f,i)=>{const o=el('option');o.value=r.id+'#'+i;o.textContent=f.name;g.append(o)});se.append(g);return}
-      const o=el('option');o.value=r.id;o.textContent=r.data.discipline+' · '+r.data.title+' · '+r.data.revision+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
+    draws.forEach(r=>{if(dIsBundle(r)){const g=el('optgroup');g.label=(r.data.discipline||'-')+' · '+r.data.title+' · '+(r.data.revision||'-')+' (묶음)';r.data.files.forEach((f,i)=>{const o=el('option');o.value=r.id+'#'+i;o.textContent=f.name;g.append(o)});se.append(g);return}
+      const o=el('option');o.value=r.id;o.textContent=(r.data.discipline||'-')+' · '+r.data.title+' · '+(r.data.revision||'-')+(dHasFile(r)?'':' (파일 없음)');se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value};w.append(se);return w};
   fb.append(mk('L','왼쪽 (건축)'),mk('R','오른쪽 (구조 또는 수정본)'));
   const view=el('div','dcmp');
   if(!dP().external){const ml=el('label','note');const mc=el('input');mc.type='checkbox';mc.checked=DS.cmpDrive!==false;mc.onchange=()=>{DS.cmpDrive=mc.checked};ml.append(mc,document.createTextNode(' 드라이브 미리보기로 열기 (큰 파일 빠름)'));fb.append(ml)}
@@ -604,7 +625,7 @@ function dCompare(box,s){
   box.append(fb,view);
   async function pane(id){const p=el('div','dpane');const r=dAnyRec(id);
     if(!r){p.append(el('div','dempty','비교할 도면을 선택합니다.'));return p}
-    const h=el('div','dpanehead');h.append(el('b','',esc(r.data.title)),el('span','note',esc(r.data.discipline+' · '+r.data.stage+' · '+r.data.revision+' · '+(r.data.floor||'층 미지정'))),el('span','grow'),dBtn('원본 열기','icon',()=>dOpen(r).catch(()=>{})));p.append(h);
+    const h=el('div','dpanehead');h.append(el('b','',esc(r.data.title)),el('span','note',esc((r.data.discipline||'-')+' · '+(r.data.stage||'-')+' · '+(r.data.revision||'-')+' · '+(r.data.floor||'층 미지정'))),el('span','grow'),dBtn('원본 열기','icon',()=>dOpen(r).catch(()=>{})));p.append(h);
     const body=el('div','dempty');p.append(body);
     if(!dHasFile(r)){body.textContent=r.data.sourceUrl?'외부 링크는 원본 열기로 검토합니다.':dLegacy(r)?'원본 파일 이관 필요':'연결된 파일이 없습니다.';return p}
     if(!dViewable(r)){body.textContent='CAD·ZIP 등은 화면에서 볼 수 없습니다. 원본 열기로 내려받아 확인합니다.';return p}
@@ -721,7 +742,7 @@ const D_RV=[
   ref:[],rule:'각 항목을 설계사에게 보낼 견적 질의(RFI) 문장으로 써라. impact에 공사비 영향(증가·감소·불확실)과 영향 공종을 적어라.'},
  {k:'mep',t:'MEP·천장고·주차장',d:'보·덕트와 천장고, 램프·주차 치수',need:'건축 평면·단면, 설비·전기 평면, 구조 보 배치, 지하 주차 평면',out:['issue'],
   role:'MEP 조정 검토자',why:'천장고 부족과 주차장 유효높이 부족은 준공 직전에 드러나 큰 재시공이 된다. 표기된 레벨로 미리 계산한다.',
-  steps:['단면·천장 평면에서 층고, 보 하부 레벨, 천장 레벨을 뽑는다.','설비 평면에서 덕트·배관 크기와 높이 표기를 뽑는다.','층고 − 보 춤 − 설비 − 천장 마감으로 남는 높이를 계산한다 (적힌 값만 사용).','지하층의 램프 경사·폭, 주차 칸 크기, 램프·통로 유효높이 표기를 뽑는다.'],
+  steps:['단면·천장 평면에서 층고, 보 하부 레벨, 천장 레벨을 뽑는다.','설비 평면에서 덕트·배관 크기와 높이 표기를 뽑는다.','층고 - 보 춤 - 설비 - 천장 마감으로 남는 높이를 계산한다 (적힌 값만 사용).','지하층의 램프 경사·폭, 주차 칸 크기, 램프·통로 유효높이 표기를 뽑는다.'],
   check:['보 하부 + 덕트·배관 + 천장 마감으로 계획 천장고가 확보되는지','설비 샤프트 크기·위치의 층간 연속성','스프링클러·소방 배관과 천장 배치','전기실·기계실·PS·EPS 공간','주차장 유효높이, 램프 경사, 주차 칸 크기','EV 충전 구역 위치와 구획'],
   ref:['주차 칸 최소 5.0m × 2.3m, 장애인용 폭 3.5m (QCVN 13:2018)','램프 횡경사 6% 이하, 보행자 겸용 램프는 보도 폭 0.8m 이상 (QCVN 13:2018)','EV 주차·충전 구역 규정 신설: QCVN 04:2021 개정 01:2026, 2026-12-15 시행. 충전 구역 사이 2m 이상 또는 높이 2m 이상 불연 벽'],
   rule:'계산에 쓴 값의 출처를 모두 적어라. 값이 하나라도 없으면 계산하지 말고 "설계사 확인 필요"로 적어라.'},
@@ -777,7 +798,7 @@ function dReqText(s,opt){
     open.slice(0,80).forEach(r=>{const x=r.data;L.push('- '+r.id+' ['+(x.priority||'-')+'] '+x.title+' · '+x.status+([x.tower,x.floor,x.grid].filter(Boolean).length?' · '+[x.tower,x.floor,x.grid&&'Grid '+x.grid].filter(Boolean).join(' '):''))})}
   else if(open.length&&outs.some(k=>k==='issue'||k==='comment')){L.push('');L.push('[이미 등록된 의견 '+open.length+'건, 같은 내용은 다시 적지 마라]');open.slice(0,40).forEach(r=>L.push('- '+r.id+' '+r.data.title))}
   if(draws.length){L.push('');L.push('[등록 도면 '+draws.length+'건'+(draws.length>40?', 최근 40건':'')+']');
-    draws.slice(0,40).forEach(r=>{const x=r.data;L.push('- '+[x.discipline,x.stage,x.revision,x.number||'번호 미확인'].join(' · ')+' · '+x.title)})}
+    draws.slice(0,40).forEach(r=>{const x=r.data;L.push('- '+[x.discipline||'-',x.stage||'-',x.revision||'-',x.number||'번호 미확인'].join(' · ')+' · '+x.title)})}
   L.push('');L.push('[출력 형식]');
   L.push('1) 검토 요약 (한국어): 실제 검토한 도면·층 / 검토하지 못한 범위와 이유 / 핵심 발견 3개 / 인허가·소방에 영향이 있는 항목 수.');
   L.push('2) 결과 항목을 아래 형식의 JSON 배열 하나로, ```json 코드 블록 하나에 담아라. 해당 없는 필드는 빈 문자열로 둔다.');
@@ -859,11 +880,12 @@ function dReview(box,s){
   dPdfCut(L,s,opt,()=>upd());
   // 요청서 (오른쪽, 평소 접힘)
   const rq=el('section','dbox');const rh=el('div','dsec');const rinfo=el('span','note');
-  const ta=el('textarea','dreq');ta.rows=18;ta.setAttribute('aria-label','검토 요청서');ta.hidden=true;ta.oninput=()=>{opt.edited=true;rs.hidden=false;info()};
+  const ta=el('textarea','dreq');ta.rows=18;ta.setAttribute('aria-label','검토 요청서');ta.hidden=true;ta.oninput=()=>{opt.edited=true;opt.text=ta.value;rs.hidden=false;info()};
+  if(opt.edited&&opt.text)ta.value=opt.text;   // T001-U15: 다른 탭에 다녀와도 직접 고친 요청서를 잃지 않는다
   const tg=dBtn('보기 · 고치기','icon',()=>{ta.hidden=!ta.hidden;tg.textContent=ta.hidden?'보기 · 고치기':'접기'});
-  const rs=dBtn('자동 작성으로','icon',()=>{opt.edited=false;rs.hidden=true;upd()},'직접 고친 내용을 버리고 다시 만듭니다');rs.hidden=!opt.edited;
+  const rs=dBtn('자동 작성으로','icon',()=>{opt.edited=false;opt.text='';rs.hidden=true;upd()},'직접 고친 내용을 버리고 다시 만듭니다');rs.hidden=!opt.edited;
   const cp=dBtn('복사','icon',()=>dCopy(ta.value,'검토 요청서를 복사했습니다.'),'채팅으로 검토할 때 PDF와 함께 붙여 넣습니다');
-  const js=dBtn('관리대장 JSON','icon',()=>{const recs=(DS.recs||[]).filter(r=>r.project===s.id).map(r=>({id:r.id,kind:r.kind,data:r.data}));
+  const js=dBtn('관리대장 JSON','icon',()=>{const recs=(DS.recs||[]).filter(r=>r.project===s.id).map(r=>{let d=r.data;if(dP().external&&d&&'reviewerNote' in d){d=Object.assign({},d);delete d.reviewerNote}return {id:r.id,kind:r.kind,data:d}});   // T002-V1D-02: 외부 사용자 내려받기에는 내부용 담당자 의견을 넣지 않는다
       const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({site:s.id,exported:dToday(),records:recs},null,1)],{type:'application/json'}));a.download=s.id+'_관리대장_'+dToday()+'.json';document.body.append(a);a.click();a.remove()},'채팅 검토 때 함께 올리면 기존 ID를 정확히 참고합니다');
   rh.append(el('h3','','요청서'),rinfo,el('span','grow'),rs,tg,cp,js);rq.append(rh,ta);R.append(rq);
   function info(){const n=ta.value?ta.value.split('\n').length:0;rinfo.textContent=opt.types.length?(opt.edited?'직접 고침 · ':'자동 작성 · ')+n+'줄 · '+D_RV.filter(r=>opt.types.indexOf(r.k)>=0).map(r=>r.t).join(', '):'검토 종류를 고르면 자동으로 만들어집니다';
@@ -872,7 +894,9 @@ function dReview(box,s){
   function upd(){const auto=dReqText(s,opt);
     if(!opt.edited||!ta.value){ta.value=auto;info();return}
     const re=/\[첨부 파일\][\s\S]*?원본 쪽 번호로 적어라\./,blk=auto.match(re);
-    if(blk)ta.value=re.test(ta.value)?ta.value.replace(re,blk[0]):ta.value.replace(/\n\n\[이번 검토\]/,'\n\n'+blk[0]+'\n\n[이번 검토]');info()}
+    // T001-U14: 자동 요청서에는 "[이번 검토]" 가 없어 첨부 목록이 안 들어갔다. 자동 작성과 같은 자리 ([승인 기준값] 또는 첫 검토 앞), 없으면 끝에 넣는다
+    if(blk){if(re.test(ta.value))ta.value=ta.value.replace(re,blk[0]);else{const at=/\n\n(?=\[승인 기준값\]|━━ 검토 )/;ta.value=at.test(ta.value)?ta.value.replace(at,'\n\n'+blk[0]+'\n\n'):ta.value.replace(/\s*$/,'')+'\n\n'+blk[0]}}
+    opt.text=ta.value;info()}
   upd();
   if(!P.external)dAiJobsBox(R,s);
   // ③ 결과 (오른쪽)
@@ -1054,7 +1078,11 @@ function dPdfCut(box,s,opt,updReq){
       b.append(dBtn('모두 받기','primary',async()=>{for(const o of st.outs){const a=document.createElement('a');a.href=o.url;a.download=o.name;document.body.append(a);a.click();a.remove();await new Promise(z=>setTimeout(z,400))}}));
       b.append(el('small','note','받은 파일을 요청서(위 "요청서 복사")와 함께 Claude 대화창에 올리세요.'));outBox.append(b);msg.textContent='완료.'}
     catch(e){msg.textContent='만들지 못했습니다: '+e.message}finally{tally()}}
-  async function runAi(){tally();const sel=picked();if(!sel.length)return;go.disabled=chat.disabled=true;outBox.innerHTML='';
+  async function runAi(){tally();const sel=picked();if(!sel.length)return;
+    // T001-U10: 비용이 드는 신청이라 보내기 전에 쪽수·예상 비용을 한 번 확인. T004: confirm 대신 창 (uiAsk), 답한 뒤 단추 상태를 다시 확인
+    if(!await uiAsk('AI 자동 검토를 신청합니다 ('+(md.value==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5')+').\n'+sum.textContent+'\n보낸 뒤에는 화면에서 취소할 수 없습니다. 계속할까요?',{ok:'신청'}))return;
+    if(!go.isConnected||go.disabled)return;
+    go.disabled=chat.disabled=true;outBox.innerHTML='';
     const say=t=>{msg.textContent=t;go.textContent=t.length>28?t.slice(0,28)+'…':t};
     try{
       let outs=await dBuildOuts(sel,600,base(),say),parts=[];
@@ -1095,12 +1123,14 @@ function dAiJobsBox(box,s){
   const sec=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','','AI 검토 작업'));const info=el('span','note');hd.append(info,el('span','grow'));
   const rf=dBtn('상태 새로 고침','icon',()=>load());hd.append(rf);sec.append(hd);const tw=el('div');sec.append(tw);box.append(sec);
   let timer=null;DS.aiReload=()=>load();DS.aiDone=DS.aiDone||{};
-  async function load(){try{const r=await api('d_ai_jobs',{project:s.id});
+  let busyLoad=false,again=false;
+  async function load(){if(!document.body.contains(sec))return;if(busyLoad){again=true;return}busyLoad=true;again=false;   // T001-U04: 이미 바뀐 화면의 타이머는 요청하지 않고, 받는 중에 또 부르면 끝난 뒤 한 번만 더
+    try{const r=await api('d_ai_jobs',{project:s.id});
       const fresh=r.jobs.find(j=>j.status==='ended'&&!j.costed&&!DS.aiDone[j.id]);   // 막 끝난 검토는 자동으로 결과 채우기
       if(fresh){DS.aiDone[fresh.id]=1;setTimeout(()=>{const b=[...tw.querySelectorAll('button')].find(x=>x.textContent==='결과 불러오기');if(b)b.click()},300)}
       info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+r.limit:'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
       clearTimeout(timer);if(r.jobs.some(j=>j.status==='in_progress'||j.status==='canceling')&&document.body.contains(sec))timer=setTimeout(load,10000)}
-    catch(e){info.textContent=e.message}}
+    catch(e){info.textContent=e.message}finally{busyLoad=false;if(again)load()}}
   function draw(jobs){tw.innerHTML='';if(!jobs.length){tw.append(el('div','note','아직 보낸 검토가 없습니다. 왼쪽에서 PDF를 고르고 "신청"을 누르세요.'));return}
     const st={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패',empty:'답변 없음 · 다시 신청'};
     tw.append(dTable(['보낸 시각','파일','상태','비용',''],jobs.map(j=>{const act=el('div','rowx');
@@ -1116,9 +1146,17 @@ function dAiJobsBox(box,s){
 }
 
 /* ---------- 관리자: 접속 기록 ---------- */
+/* T001-U03: 열쇠 관리 ↔ 접속 기록은 같은 d_keys 를 쓴다. 관리자 화면 안에서 두 탭을 오갈 때만 (1분 안) 받은 것을 쓴다 (같은 메뉴 다시 누름은 새로 받음, T001-V1R2-03).
+   T001-V1-03: 관리자 화면에 다른 화면에서 새로 들어오면 (showAdmin) 항상 새로 받고, 열쇠 저장·교체는 성공·실패 모두 버린다 */
+/* T001-V1R3-02: 받는 중인 d_keys 는 DS.keysP 에 두고 탭 전환 때 함께 쓴다. 캐시를 비우는 곳에서 DS.keysP 도 버리면, 늦게 온 옛 응답은 캐시를 채우지 않는다 (캐시는 dKeysGet 만 채운다. dKeysPage 는 다시 쓰지 않는다, T001-V1R4-01). 실패하면 지워서 다음에 다시 받는다 */
+function dKeysGet(){if(DS.keys&&Date.now()-(DS.keysAt||0)<60000)return Promise.resolve(DS.keys);
+  if(DS.keysP)return DS.keysP;   // T001-V1R3-02
+  const p=api('d_keys').then(K=>{if(DS.keysP===p){DS.keys=K;DS.keysAt=Date.now();DS.keysP=null}return K},
+    e=>{if(DS.keysP===p)DS.keysP=null;throw e});   // T001-V1R3-02
+  DS.keysP=p;return p}
 async function dAccessPage(box){
   const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
-  let K;try{K=await api('d_keys')}catch(e){wrap.textContent=e.message;return}
+  let K;try{K=await dKeysGet()}catch(e){wrap.textContent=e.message;return}
   wrap.innerHTML='';const today=K.today||dToday(),dd=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
   const ks=K.keys.slice().sort((a,b)=>(b.last||'')<(a.last||'')?-1:(b.last||'')>(a.last||'')?1:0);
   const ext=k=>D_ROLES_EX.indexOf(k.role)>=0;
@@ -1164,8 +1202,9 @@ async function dKeysPage(box){
   const head=el('div','dbox dban');head.append(el('b','','열쇠 = 접속 주소입니다. 사람마다 하나씩 발급하고, 외부는 현장과 만료일을 꼭 정합니다.'),
     el('div','note','중지하거나 만료일이 지나면 바로 접속이 막힙니다. 주소가 새어 나갔으면 "열쇠 교체"로 새 주소를 만들면 이전 주소는 즉시 무효가 됩니다.'));box.append(head);
   const wrap=el('div');wrap.textContent='열쇠 목록을 불러오는 중';box.append(wrap);
-  let K;try{K=await api('d_keys')}catch(e){wrap.textContent=e.message;return}
-  DS.keys=K;wrap.innerHTML='';
+  let K;try{K=await dKeysGet()}catch(e){wrap.textContent=e.message;return}   // T001-U03
+  /* T001-V1R4-01: DS.keys 는 dKeysGet 이 지금 요청 성공 때만 채운다. 여기서 다시 쓰면 버린 요청의 늦은 옛 응답이 캐시를 덮는다 */
+  wrap.innerHTML='';
   if(!K.boardUrl)wrap.append(el('div','why','화면 주소가 등록되지 않아 접속 주소를 만들 수 없습니다. 구글 시트 메뉴 "2. 화면 주소 등록"을 먼저 실행하세요.'));
   const fb=el('div','dfilter');const st=DS.kf||(DS.kf={q:'',f:'전체'});
   const q=el('input');q.type='search';q.placeholder='이름·소속·현장 검색';q.value=st.q;q.setAttribute('aria-label','열쇠 검색');
@@ -1186,10 +1225,13 @@ async function dKeysPage(box){
   q.oninput=()=>{st.q=q.value;draw()};sel.onchange=()=>{st.f=sel.value;draw()};draw();
 }
 function dKeyForm(k,ext){
-  let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';document.body.append(dlg)}
-  dlg.innerHTML='';dlg.setAttribute('aria-labelledby','dkey-t');dlg.onclose=null;
+  if(dWinBusy())return;
+  const gen=++D_WIN.gen;let renewing=false,f0='';
   const K=DS.keys,today=K.today,me=k&&k.me;
-  const h=el('div','dsec');const t=el('h2','',k?'열쇠 · '+esc(k.name):(ext?'외부 열쇠 발급':'사내 열쇠 발급'));t.id='dkey-t';h.append(t,el('span','grow'),dX(dlg));dlg.append(h);
+  /* T004: 공통 창 틀. [저장] · [발급] = 머리줄 저장 자리 (Ctrl+S · Ctrl+Enter), 주소 복사 · 열쇠 교체 = 본문 "주소 · 열쇠" 줄 */
+  const ctl=uiWin({id:'dform',title:k?'열쇠 · '+k.name:(ext?'외부 열쇠 발급':'사내 열쇠 발급'),saveText:k?'저장':'발급',onSave:()=>save(),
+    isDirty:()=>uiSnap(f)!==f0,lock:()=>renewing,onClose:dWinClosed});ctl._gen=gen;ctl._h.title='';
+  const dlg=ctl.body,live=()=>ctl._gen===gen&&ctl.dlg.open;
   if(me)dlg.append(el('div','dbox note','지금 쓰고 있는 관리자 열쇠입니다. 역할·상태·만료일은 바꿀 수 없고, 이름 수정과 열쇠 교체만 됩니다.'));
   const f=el('div','dfm');const F={};
   const fld=(key,l,node,wide,help)=>{const w=el('label','dff'+(wide?' wide':''));w.append(el('span','dfl',l),node);if(help){const hh=el('small','note');hh.textContent=help;w.append(hh)}f.append(w);F[key]=node;return w};
@@ -1215,39 +1257,41 @@ function dKeyForm(k,ext){
     if(!pb.children.length)pb.append(el('small','note','등록된 파트가 없습니다.'));
     pw=fld('parts','편집 파트 (프로젝트 관리)',pb,true,'고른 파트의 업무만 고칠 수 있고, 나머지는 보기만 합니다.');if(rl.value==='관리자')pw.style.display='none'}
   const ss=el('select');['사용','중지'].forEach(v=>{const o=el('option');o.value=o.textContent=v;ss.append(o)});ss.value=k?k.status:'사용';ss.disabled=!!me;fld('status','상태',ss);
-  dlg.append(f);
-  const out=el('div');dlg.append(out);
-  const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
+  dlg.append(f);f0=uiSnap(f);
+  const out=el('div');
   const showUrl=(item,url,title)=>{out.innerHTML='';const b=el('div','dbox dkeyout');b.append(el('b','',esc(title)));const ta=el('textarea');ta.rows=5;ta.readOnly=true;ta.value=dKeyMsg(item,url);ta.setAttribute('aria-label','보낼 안내 문구');b.append(ta);
     b.append(dBtn('안내 문구 복사','primary',()=>dCopy(ta.value,'안내 문구와 주소를 복사했습니다. 메일이나 메신저로 보내세요.')));out.append(b)};
-  const foot=el('div','rowx');
-  if(k){foot.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
-    foot.append(dBtn('열쇠 교체','danger',async()=>{
-      if(!window.confirm(k.name+'님의 열쇠를 새로 만듭니다.\n지금 주소는 바로 막히고, 새 주소를 다시 보내야 합니다.'+(me?'\n\n지금 쓰고 있는 열쇠라 교체 후 새 주소로 다시 열립니다.':'')+'\n계속할까요?'))return;
-      err.textContent='';try{const r=await api('d_key_renew',{row:k.row,key:k.key});
-        if(r.me){if(r.url){window.alert('새 주소로 다시 엽니다. 즐겨찾기를 이 주소로 바꾸세요.');location.href=r.url}else{window.alert('새 열쇠: '+r.key+'\n화면 주소 뒤에 ?k='+r.key+' 를 붙여 다시 여세요.')}return}
-        k.key=r.key;k.url=r.url;showUrl(k,r.url,'새 주소를 만들었습니다. 아래 문구를 '+k.name+'님께 보내세요.');setSave(k.name+'님 열쇠를 교체했습니다.');dlg.onclose=()=>{dlg.onclose=null;renderDesign()}}
-      catch(e){err.textContent=e.message}}))}
-  foot.append(el('span','grow'));
-  const sv=dBtn(k?'저장':'발급','primary',async()=>{err.textContent='';
+  if(k){const sec=el('section','dgrp');const hd=el('div','dgrph');const h=el('h3','');h.textContent='주소 · 열쇠';hd.append(h);sec.append(hd);
+    const ar=el('div','dacts');ar.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
+    const kb=dBtn('열쇠 교체','danger',async()=>{if(kb.disabled||renewing)return;
+      if(!await uiAsk(k.name+'님의 열쇠를 새로 만듭니다.\n지금 주소는 바로 막히고, 새 주소를 다시 보내야 합니다.'+(me?'\n\n지금 쓰고 있는 열쇠라 교체 후 새 주소로 다시 열립니다.':'')+'\n계속할까요?',{ok:'열쇠 교체',danger:true}))return;   // T004: confirm 대신 창
+      if(!live()||renewing||ctl._saving)return;   // 답하는 동안 창이 닫혔거나 다른 일이 시작됐으면 하지 않는다
+      kb.disabled=true;renewing=true;ctl.refresh();ctl.hideBand();
+      try{const r=await api('d_key_renew',{row:k.row,key:k.key});DS.keysAt=0;DS.keysP=null;   // T001-U03 · T001-V1R3-02: 바뀐 열쇠는 다시 받는다
+        if(r.me){renewing=false;if(r.url){await uiNote('새 주소로 다시 엽니다. 즐겨찾기를 이 주소로 바꾸세요.');location.href=r.url}else{await uiNote('새 열쇠: '+r.key+'\n화면 주소 뒤에 ?k='+r.key+' 를 붙여 다시 여세요.')}return}   // T004: alert 대신 창, 확인 뒤 주소 이동
+        k.key=r.key;k.url=r.url;if(live())showUrl(k,r.url,'새 주소를 만들었습니다. 아래 문구를 '+k.name+'님께 보내세요.');setSave(k.name+'님 열쇠를 교체했습니다.');DS.formRender=true}
+      catch(e){DS.keysAt=0;DS.keysP=null;if(live())ctl.showBand(e.message,'bad')}   // T001-V1-02 · T001-V1R3-02: 실패해도 다음에 열 때 서버에서 다시 받는다
+      finally{renewing=false;kb.disabled=false;if(ctl._gen===gen)ctl.refresh()}});ar.append(kb);   // T002-V1D-04: 교체 요청 중에는 단추를 잠가 같은 요청을 두 번 보내지 않는다
+    sec.append(ar,out);dlg.append(sec)}
+  else dlg.append(out);
+  async function save(){
     let sites=[...sb.querySelectorAll('input:checked')].map(x=>x.value);if(sites.indexOf('전체')>=0)sites=['전체'];
     const parts=F.parts?[...F.parts.querySelectorAll('input:checked')].map(x=>x.value).join(', '):'';
     const item={row:k?k.row:0,key:k?k.key:'',name:nm.value.trim(),org:og.value.trim(),role:rl.value,expiry:ex.value,status:ss.value,sites:sites,parts:parts};
-    if(!item.name){err.textContent='이름을 입력하세요.';return}
-    if(ext&&!sites.length){err.textContent='볼 수 있는 현장을 하나 이상 고르세요.';return}
-    if(ext&&!item.expiry){err.textContent='만료일을 정하세요.';return}
-    sv.disabled=true;
-    try{const r=await api('d_key_save',{item:item});const view=Object.assign({},item,{sites:sites.join(', ')});
-      if(r.created){showUrl(view,r.url,'발급했습니다. 아래 문구를 '+item.name+'님께 보내세요.');sv.hidden=true;setSave(item.name+'님 열쇠를 발급했습니다.')}
-      else{setSave(item.name+'님 열쇠 정보를 저장했습니다.');dlg.close()}
-      dlg.onclose=()=>{dlg.onclose=null;renderDesign()};if(!r.created)renderDesign()}
-    catch(e){err.textContent=e.message;sv.disabled=false}});
-  foot.classList.add('dfoot');foot.append(dBtn('취소','',()=>dlg.close()),sv);dlg.append(foot);
-  if(!dlg.open)dlg.showModal();
+    if(!item.name)return {ok:false,error:'이름을 입력하세요.',field:nm};
+    if(ext&&!sites.length)return {ok:false,error:'볼 수 있는 현장을 하나 이상 고르세요.',field:sb.querySelector('input')};
+    if(ext&&!item.expiry)return {ok:false,error:'만료일을 정하세요.',field:ex};
+    try{const r=await api('d_key_save',{item:item});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
+      DS.formRender=true;
+      if(r.created){if(live()){showUrl(view,r.url,'발급했습니다. 아래 문구를 '+item.name+'님께 보내세요.');ctl.setRo(true)}setSave(item.name+'님 열쇠를 발급했습니다.')}   // 발급 뒤 = 읽기 전용 (안내 문구만)
+      else{setSave(item.name+'님 열쇠 정보를 저장했습니다.');if(live())ctl.close(true)}
+      return true}
+    catch(e){DS.keysAt=0;DS.keysP=null;throw e}   // T001-V1-02 · T001-V1R3-02
+  }
 }
 
 /* ---------- 입력 양식 ---------- */
-function dSpec(kind){
+function dSpecRaw(kind){
   const opt=a=>a.map(v=>Array.isArray(v)?{v:v[0],l:v[1]}:{v:v,l:v});
   if(kind==='drawing')return [
     {k:'title',l:'도면 / 도서명',req:1,wide:1},{k:'discipline',l:'공종',opts:opt(D_DISC),req:1},{k:'stage',l:'설계단계',opts:opt(D_DRAW_STAGE),req:1},
@@ -1296,35 +1340,89 @@ function dSpec(kind){
   sp.push({k:'checkedBy',l:'확인자'},{k:'checkedDate',l:'확인일',t:'date'},{k:'source',l:'자료 출처',wide:1},{k:'notes',l:'메모 · 확인 필요사항',area:1,wide:1});
   return sp;
 }
+/* T004: 칸 묶음 (구역). 칸 이름 · 순서 · 저장 값은 그대로, 화면에서 어느 구역에 둘지만 정한다. 여기 없는 칸 = '기본 정보'. {sec} 줄은 바로 뒤 칸의 구역 안 소제목 */
+const D_GROUPS=['기본 정보','내용','처리 · 회신','근거 · 파일'];
+const D_GMAP={
+  issue:{'내용':'archValue strValue commentKo commentEn reviewerNote impact','처리 · 회신':'response status assignee aiFollow evidenceDrawing verifiedRevision evidence verifiedBy verifiedDate','근거 · 파일':'archId strId'},
+  drawing:{'내용':'notes','근거 · 파일':'file sourceUrl'},
+  coverage:{'처리 · 회신':'status reviewer reviewedDate','근거 · 파일':'archId strId evidence'},
+  change:{'내용':'before after impact','근거 · 파일':'evidence'},
+  overview:{'내용':'notes','근거 · 파일':'source'},
+  project:{'내용':'focus notes','처리 · 회신':'baselineStage baselineDate baselineDrawing baselineNote','근거 · 파일':'imageCaption source'},
+  stage:{'내용':'issueState issuedPeriod issueTargetPeriod issueSource finalTargetDate finalCompletedDate completionType verification approvalNumber finalSource','처리 · 회신':'checkedBy checkedDate notes','근거 · 파일':'drawingIds evidence'},
+  permit:{'내용':'preconditions supplement notes','처리 · 회신':'response approvedDate approvalNumber approvalUrl approvalDrawing approvedRevision approvalEvidence conditions applicabilityReason','근거 · 파일':'drawingIds checkedBy checkedDate source'},
+  submission:{'내용':'scope notes','처리 · 회신':'evidence checkedBy checkedDate','근거 · 파일':'drawingIds transmittalUrl source'}};
+D_GMAP.comment=D_GMAP.issue;
+function dSpec(kind){
+  const sp=dSpecRaw(kind),m=D_GMAP[kind]||{},of={};
+  Object.keys(m).forEach(g=>m[g].split(' ').forEach(k=>{of[k]=g}));
+  sp.forEach(x=>{if(!x.sec)x.g=of[x.k]||D_GROUPS[0]});
+  sp.forEach((x,i)=>{if(x.sec){const n=sp.slice(i+1).find(y=>!y.sec);x.g=n?n.g:D_GROUPS[0]}});
+  return sp;
+}
 const D_KIND_NAME={project:'현장 개요',stage:'설계단계',permit:'인허가',submission:'제출도서',drawing:'도면',issue:'오류',comment:'검토의견',coverage:'검토단위',change:'변경 이력',overview:'설계개요'};
 const dRecName=(kind,d)=>d.title||d.name||d.metric||(kind==='stage'?dStageName(d.stage):kind==='coverage'?[d.tower,d.floor,d.scope].filter(Boolean).join(' '):'');
+/* T004: design.js 창 (dForm · 드라이브 가져오기 · 열쇠) 은 공통 창 틀 uiWin 의 같은 id 'dform' 을 쓴다.
+   창을 열 때마다 gen 을 올려, 늦게 끝난 저장 · 동작은 자기 창 (gen 이 같고 열려 있음) 일 때만 닫는다 (inventory F02) */
+const D_WIN={gen:0};
+function dWin(){const d=$('dform');return d&&d._uiw||null}
+function dWinBusy(){const c=dWin();if(c&&c.dlg.open&&(c._saving||c.locked())){setSave('저장 중인 창이 있습니다. 끝난 뒤 다시 여세요.',true);return true}return false}
+function dWinRefresh(){const c=dWin();if(c&&c.dlg.open)c.refresh()}
+function dWinClosed(){if(DS.formRender){DS.formRender=false;renderDesign()}}   // 드라이브 가져오기 · 열쇠 발급처럼 창 안에서 서버에 반영된 것은 닫을 때 목록을 다시 그림
+/** 읽기 보기 값 글: 선택지는 표시 이름, 도면 id 는 도면 이름 · Revision. 빈 값 = null */
+function dValText(sp,v){
+  if(v==null||v===''||(Array.isArray(v)&&!v.length))return null;
+  if(sp.opts){const o=sp.opts.find(o=>o.v===v);return o?o.l:String(v)}
+  if(sp.t==='drawA'||sp.t==='drawS'||sp.t==='drawing1')return dDrawLabel(v)||v+' (확인 필요)';
+  if(sp.t==='permit'){const r=dRec(v);return r?r.data.title||v:v+' (확인 필요)'}
+  if(sp.t==='drawings')return [].concat(v).map(id=>{const r=dRec(id);return r?r.data.title+' · '+(r.data.discipline||'-')+' · '+(r.data.revision||'-'):id+' (확인 필요)'}).join('\n');
+  if(typeof v==='object')return JSON.stringify(v);
+  return String(v);
+}
+/** 읽기 모양 칸 하나: 이름표 (작게) 위, 값 (글) 아래. 긴 글은 창 폭 전체 */
+function dReadField(sp,text){
+  const long=sp.area||sp.wide||(text&&(text.length>60||text.indexOf('\n')>=0));
+  const w=el('div','drf'+(long?' wide':'')+(text==null?' dempty':''));w.dataset.k=sp.k;
+  const l=el('div','drl');l.textContent=sp.l;const v=el('div','drv'+(sp.area?' area':''));
+  if(text==null)v.textContent='-';
+  else if(sp.t==='url'&&/^https?:\/\//i.test(text)){const a=el('a');a.href=text;a.target='_blank';a.rel='noopener';a.textContent=text;v.append(a)}
+  else v.textContent=text;
+  w.append(l,v);return w;
+}
+/** 내용만큼 늘어나는 입력칸 (최소 3줄, 안쪽 스크롤 없음, 창 본문이 스크롤) */
+function dFit(ta){if(!ta.isConnected)return;const sc=ta.closest('.uiw-body'),top=sc?sc.scrollTop:0;
+  ta.style.height='auto';ta.style.height=(ta.scrollHeight+ta.offsetHeight-ta.clientHeight)+'px';if(sc)sc.scrollTop=top}
 function dForm(kind,rec,site,preset){
-  let dlg=$('dform');if(!dlg){dlg=el('dialog');dlg.id='dform';dlg.setAttribute('aria-labelledby','dform-t');document.body.append(dlg)}
-  dlg.innerHTML='';const can=dCan(kind,rec),P=dP(),data=Object.assign({},rec?rec.data:{},rec?{}:preset||{});
+  if(dWinBusy())return;
+  const gen=++D_WIN.gen;
+  const can=dCan(kind,rec),P=dP(),data=Object.assign({},rec?rec.data:{},rec?{}:preset||{});
   if(!rec&&kind==='permit'){data.status='계획';data.applicability='적용 여부 확인';data.category=D_PERMIT_CAT[0];data.drawingIds=[]}
   if(!rec&&kind==='submission'){data.status='제출 예정';data.stage='TD';data.discipline='ARCH';data.drawingIds=[]}
   if(!rec&&(kind==='issue'||kind==='comment')){data.status=data.status||'미조치';data.priority=data.priority||'B';data.certainty=data.certainty||'설계사 확인 필요'}
   if(!rec&&kind==='coverage')data.status=data.status||'미검토';
   if(!rec&&kind==='drawing'){const pj=dRec(site);data.stage=data.stage||(pj&&D_DRAW_STAGE.indexOf(pj.data.baselineStage)>=0?pj.data.baselineStage:'TD');data.dateNote=data.dateNote||'도면 발행일'}
-  const h=el('div','dsec');h.append(el('h2','',esc((rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):''))));h.firstChild.id='dform-t';
-  const stamp=rec&&rec.created?el('div','note dstamp','등록 '+esc(dTime(rec.created))+(rec.data.createdBy?' · '+esc(rec.data.createdBy):'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+esc(dTime(rec.updated))+(rec.data.updatedBy?' · '+esc(rec.data.updatedBy):''):'')):null;
-  h.append(el('span','grow'));if(rec)h.append(el('span','mono note',esc(rec.id)));h.append(dX(dlg));dlg.append(h);if(stamp)dlg.append(stamp);
-  const ro=kind==='drawing'&&rec;
-  if(ro)dlg.append(el('div','dbox note','등록된 도면은 덮어쓰지 않습니다. 내용이 바뀌면 "새 Revision 등록"으로 별도 등록합니다.'));
-  else if(!can)dlg.append(el('div','dbox note','보기 전용입니다.'));
-  else if(rec&&(kind==='issue'||kind==='comment')&&P.external)dlg.append(el('div','dbox note','설계사 회신'+(P.role==='외부 설계사'?'과 조치 상태':'')+'만 작성할 수 있습니다.'));
-  if(kind==='stage'&&dStageDiff(data))dlg.append(el('div','why','출도 목표('+dPeriodLabel(data.issueTargetPeriod)+')와 최종 목표('+data.finalTargetDate+')가 다릅니다. 두 값의 의미와 대상 Revision·공구를 확인하고, 어느 한 값을 임의로 최종값으로 채택하지 않습니다.'));
-  const f=el('form','dfm');f.noValidate=true;f.onsubmit=e=>e.preventDefault();const inputs={};let fileIn=null;
+  const ro=kind==='drawing'&&!!rec;
+  const spec=dSpec(kind).filter(sp=>sp.sec||!((sp.t==='file'&&ro)||(sp.k==='reviewerNote'&&P.external)));   // T002-B204: "내부용" 담당자 의견은 외부 사용자 창에 보이지 않게 (저장 때는 기존 값 그대로 보냄)
+  const off=sp=>!can||(sp.ro&&!!rec)||dLocked(kind,rec,sp.k);
+  const editable=!ro&&can&&spec.some(sp=>!sp.sec&&!off(sp));
+  const title=(rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):'');
+  const stSp=spec.find(sp=>sp.k==='status'),stText=stSp?dValText(stSp,data.status):null;
+  const status=[rec?rec.id:'',stText?(stSp.l+': '+stText):''].filter(Boolean).join(' · ');
+  let mode=(!rec&&editable)?'edit':'read',inputs={},fileIn=null,attIn=null,base='',busy=0,upDone=null,ro2=null;
   const draws=dBy(site,'drawing'),permits=dBy(site,'permit').filter(r=>!rec||r.id!==rec.id);
+  const snap=()=>JSON.stringify(Object.keys(inputs).filter(k=>inputs[k].edit).map(k=>inputs[k].raw()).concat(fileIn&&fileIn.files&&fileIn.files.length?[fileIn.files[0].name+':'+fileIn.files[0].size]:[]));
+  const ctl=uiWin({id:'dform',title:title,status:status,ro:mode!=='edit',saveText:rec?'저장':'등록',onSave:editable?()=>save():null,
+    isDirty:()=>mode==='edit'&&snap()!==base,roDirty:()=>!!(attIn&&attIn.isConnected&&attIn.files&&attIn.files.length),lock:()=>busy>0||!!DS.deleting,onClose:dWinClosed});
+  ctl._gen=gen;
+  const live=()=>ctl._gen===gen&&ctl.dlg.open;
+  const run=async fn=>{busy++;ctl.refresh();try{return await fn()}finally{busy--;if(ctl._gen===gen)ctl.refresh()}};   // 창 안 서버 동작 중에는 닫기 잠금
+  const bad=m=>{if(live())ctl.showBand(m,'bad')};
   const drawSel=(v,filt)=>{const se=el('select');const o=el('option');o.value='';o.textContent=draws.length?'선택 안 함':'등록된 도면 없음';se.append(o);
-    draws.filter(r=>!filt||r.data.discipline===filt).forEach(r=>{const op=el('option');op.value=r.id;op.textContent=r.data.title+' · '+r.data.revision;se.append(op)});
+    draws.filter(r=>!filt||r.data.discipline===filt).forEach(r=>{const op=el('option');op.value=r.id;op.textContent=r.data.title+' · '+(r.data.revision||'-');se.append(op)});
     if(v&&!draws.some(r=>r.id===v)){const op=el('option');op.value=v;op.textContent=v+' (확인 필요)';se.append(op)}se.value=v||'';return se};
-  dSpec(kind).forEach(sp=>{
-    if(sp.sec){f.append(el('div','dfsec',esc(sp.sec)));return}
-    if(sp.t==='file'&&ro)return;
-    const off=!can||(sp.ro&&!!rec)||dLocked(kind,rec,sp.k);
-    const w=el('label','dff'+(sp.wide?' wide':''));w.append(el('span','dfl',esc(sp.l)+(sp.req&&!off?' <i>*</i>':'')));
-    let inp;const v=data[sp.k];
+  /** 고치기 보기 칸 하나. 입력 요소는 고칠 수 없는 칸도 예전과 똑같이 만들어 (붙이지는 않음) 저장 값이 예전과 같게 한다 */
+  function buildField(sp){
+    const lock=off(sp),v=data[sp.k];let inp;
     if(sp.opts){let opts=sp.opts;
       if(sp.k==='status'&&(kind==='issue'||kind==='comment')&&P.role==='외부 설계사'&&rec)opts=opts.filter(o=>o.v===v||D_DESIGNER_ST.indexOf(o.v)>=0);
       inp=el('select');if(!sp.req){const o=el('option');o.value='';o.textContent='선택 안 함';inp.append(o)}
@@ -1337,80 +1435,121 @@ function dForm(kind,rec,site,preset){
     else if(sp.t==='file'){inp=el('input');inp.type='file';inp.accept=D_EXT.map(x=>'.'+x).join(',');fileIn=inp}
     else if(sp.t==='drawings'){inp=el('div','dchk');const sel=new Set(v||[]);
       if(!draws.length)inp.append(el('small','note','먼저 "도면·기준본"에서 도면을 등록해야 연결할 수 있습니다.'));
-      draws.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=sel.has(r.id);c.disabled=off;l.append(c,document.createTextNode(' '+r.data.title+' · '+r.data.discipline+' · '+r.data.revision));inp.append(l)});
-      inputs[sp.k]={get:()=>[...inp.querySelectorAll('input:checked')].map(c=>c.value)};w.append(inp);f.append(w);return}
+      draws.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=sel.has(r.id);l.append(c,document.createTextNode(' '+r.data.title+' · '+(r.data.discipline||'-')+' · '+(r.data.revision||'-')));inp.append(l)});
+      const g=()=>[...inp.querySelectorAll('input:checked')].map(c=>c.value);
+      inputs[sp.k]={get:g,raw:g,edit:!lock,el:inp.querySelector('input')||inp}}
     else if(sp.area){inp=el('textarea');inp.rows=3;inp.value=v||''}
     else{inp=el('input');inp.type=sp.t||'text';inp.value=v||'';if(sp.pat)inp.pattern=sp.pat}
-    inp.name=sp.k;inp.disabled=off;if(sp.req)inp.required=true;
-    w.append(inp);if(sp.help&&!off)w.append(el('small','note',esc(sp.help)));
-    if(sp.t!=='file')inputs[sp.k]={get:()=>inp.value.trim(),req:sp.req&&!off,l:sp.l};f.append(w);
-  });
-  dlg.append(f);
-  // 등록된 도면: 파일 정보와 바로가기
-  if(ro&&dIsBundle(rec)){const fi=el('div','dbox');const files=rec.data.files;
-    const hd=el('div','dsec');hd.append(el('b','',esc('도서 묶음 · 파일 '+files.length+'개 · '+dSize(files.reduce((a,f)=>a+(f.size||0),0)))),el('span','grow'));
-    if(rec.data.folderId&&!P.external){const a=el('a','','드라이브 폴더 열기');a.href='https://drive.google.com/drive/folders/'+rec.data.folderId;a.target='_blank';a.rel='noopener';hd.append(a)}
-    fi.append(hd);const q=el('input');q.type='search';q.placeholder='파일 이름 검색';q.setAttribute('aria-label','묶음 안 파일 검색');q.className='dbq';fi.append(q);
-    const wrap=el('div','dtwrap dimplist');fi.append(wrap);const pick=new Set();
-    const bar=el('div','rowx');const getSel=dBtn('선택 받기','',async()=>{const list=[...pick];for(let k=0;k<list.length;k++){err.textContent=(k+1)+' / '+list.length+' 받는 중';try{await dOpen(dFileRec(rec,list[k]),true)}catch(e){err.textContent=e.message;return}}err.textContent='받기를 마쳤습니다.'});getSel.disabled=true;
-    bar.append(getSel,el('small','note','PDF·이미지는 "열기"로 바로 보고, 여러 파일은 골라서 차례로 받습니다.'));fi.append(bar);
-    const drawF=()=>{wrap.innerHTML='';const t=el('table','dt');const th=el('tr');['','파일','크기',''].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
-      const qq=q.value.trim().toLowerCase();
-      files.forEach((f,i)=>{if(qq&&!(f.name+' '+(f.path||'')).toLowerCase().includes(qq))return;const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=pick.has(i);c.setAttribute('aria-label',f.name);c.onchange=()=>{c.checked?pick.add(i):pick.delete(i);getSel.disabled=!pick.size;getSel.textContent=pick.size?'선택 받기 ('+pick.size+')':'선택 받기'};
-        const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)));if(f.path)td1.append(el('small','',esc(f.path)));
-        const td3=el('td');const fr=dFileRec(rec,i);
-        if(dViewable(fr))td3.append(dBtn('열기','icon',()=>dOpen(fr).catch(e=>{err.textContent=e.message}),f.size>D_VIEW_MAX?'큰 파일이라 시간이 걸립니다':''));
-        td3.append(dBtn('받기','icon',()=>dOpen(fr,true).catch(e=>{err.textContent=e.message})));
-        if(!P.external)td3.append(dBtn('드라이브','icon',()=>window.open('https://drive.google.com/file/d/'+f.id+'/view','_blank','noopener')));
-        tr.append(td0,td1,el('td','',esc(dSize(f.size))),td3);tb.append(tr)});
-      t.append(tb);wrap.append(t)};
-    q.oninput=drawF;drawF();dlg.insertBefore(fi,f)}
-  else if(ro){const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
-    if(rec.data.legacyFileKey)fi.append(el('small','note','이전 파일키: '+esc(rec.data.legacyFileKey)));dlg.append(fi)}
-  const err=el('div','why');err.setAttribute('role','alert');dlg.append(err);
-  const foot=el('div','rowx dfoot');
-  if(rec)foot.append(dBtn('변경 이력','',async()=>{err.textContent='';hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}}));
-  if(ro){
-    if(dHasFile(rec)&&!P.external&&!dIsBundle(rec))foot.append(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
-    if(dHasFile(rec)||rec.data.sourceUrl){foot.append(dBtn(dViewable(rec)||!dHasFile(rec)?'원본 열기':'원본 내려받기','',()=>dOpen(rec).catch(e=>{err.textContent=e.message})));
-      if(dHasFile(rec)&&dViewable(rec))foot.append(dBtn('내려받기','',()=>dOpen(rec,true).catch(e=>{err.textContent=e.message})))}
+    if(sp.t!=='drawings'){inp.name=sp.k;if(sp.req)inp.required=true;
+      if(sp.t!=='file')inputs[sp.k]={get:()=>inp.value.trim(),raw:()=>inp.value,req:sp.req&&!lock,l:sp.l,edit:!lock,el:inp}}
+    if(lock)return dReadField(sp,dValText(sp,v));   // 못 고치는 칸 = 읽기 모양 글 (잠긴 입력칸 대신)
+    const w=el('label','dff'+(sp.wide||sp.area||sp.t==='drawings'?' wide':''));w.dataset.k=sp.k;
+    const lb=el('span','dfl');lb.textContent=sp.l;if(sp.req){const i=el('i');i.textContent=' *';lb.append(i)}w.append(lb,inp);
+    if(sp.help){const h=el('small','note');h.textContent=sp.help;w.append(h)}
+    if(sp.area){inp.classList.add('dgrow');inp.addEventListener('input',()=>dFit(inp))}
+    return w;
+  }
+  /** 구역 하나: 제목 + 동작 줄 + 칸 (빈 칸은 접고 "빈 칸 n개 보기") */
+  function group(name,items,acts){
+    const sec=el('section','dgrp');sec.dataset.g=name;const hd=el('div','dgrph');const h=el('h3','');h.textContent=name;hd.append(h);sec.append(hd);
+    if(acts&&acts.length){const ar=el('div','dacts');acts.forEach(a=>ar.append(a));sec.append(ar)}
+    const grid=el('div',mode==='edit'?'dfm2':'drd');let cur=null,n=0;
+    items.forEach(it=>{if(it.sec){cur=el('div','dfsec');cur.textContent=it.sec;cur._f=[];grid.append(cur);return}
+      grid.append(it.node);if(cur)cur._f.push(it.node);if(it.node.classList.contains('dempty'))n++});
+    [...grid.querySelectorAll('.dfsec')].forEach(s=>{if(s._f.length&&s._f.every(x=>x.classList.contains('dempty')))s.classList.add('dempty')});
+    if(n){const b=dBtn('빈 칸 '+n+'개 보기','dempty-btn',()=>{const on=sec.classList.toggle('showempty');b.textContent=on?'빈 칸 접기':'빈 칸 '+n+'개 보기';b.setAttribute('aria-expanded',String(on))});
+      b.setAttribute('aria-expanded','false');hd.append(el('span','grow'),b)}
+    if(items.some(it=>!it.sec))sec.append(grid);
+    return sec;
+  }
+  function draw(){
+    const B=ctl.body;B.replaceChildren();inputs={};fileIn=null;ctl.hideBand();
+    const wrap=el('div','dfw '+(mode==='edit'?'dfedit':'dfread'));B.append(wrap);
+    if(rec&&rec.created){const s=el('div','note dstamp');s.textContent='등록 '+dTime(rec.created)+(rec.data.createdBy?' · '+rec.data.createdBy:'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+dTime(rec.updated)+(rec.data.updatedBy?' · '+rec.data.updatedBy:''):'');wrap.append(s)}
+    if(ro)wrap.append(el('div','dbox note','등록된 도면은 덮어쓰지 않습니다. 내용이 바뀌면 "새 Revision 등록"으로 별도 등록합니다.'));
+    else if(!can)wrap.append(el('div','dbox note','보기 전용입니다.'));
+    else if(rec&&(kind==='issue'||kind==='comment')&&P.external)wrap.append(el('div','dbox note','설계사 회신'+(P.role==='외부 설계사'?'과 조치 상태':'')+'만 작성할 수 있습니다.'));
+    if(kind==='stage'&&dStageDiff(data))wrap.append(el('div','why','출도 목표('+esc(dPeriodLabel(data.issueTargetPeriod))+')와 최종 목표('+esc(data.finalTargetDate)+')가 다릅니다. 두 값의 의미와 대상 Revision·공구를 확인하고, 어느 한 값을 임의로 최종값으로 채택하지 않습니다.'));
+    // 칸 (dSpec 순서대로 만들어 저장 값 · 필수 검사 순서가 예전과 같게)
+    const items=spec.map(sp=>sp.sec?{sec:sp.sec,g:sp.g}:{g:sp.g,node:mode==='edit'?buildField(sp):dReadField(sp,dValText(sp,data[sp.k]))});
+    const acts=ro?recActs():{};
+    D_GROUPS.forEach(g=>{const its=items.filter(x=>x.g===g),a=acts[g]||[];
+      if(!its.some(x=>!x.sec)&&!a.length)return;wrap.append(group(g,its,a))});
+    if(acts.files)wrap.querySelector('.dgrp[data-g="근거 · 파일"]').append(acts.files);
+    if(rec){const hs=el('section','dgrp dgrp-hist');hs.dataset.g='이력';const hd=el('div','dgrph');const h=el('h3','');h.textContent='이력';hd.append(h);hs.append(hd);
+      const ar=el('div','dacts');const hist=el('div','dhist');
+      ar.append(dBtn('변경 이력 불러오기','',async ev=>{const b=ev.currentTarget;if(b.disabled)return;b.disabled=true;   // T001-U05: 받는 동안 잠가 두 번 요청하지 않는다
+        hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}finally{b.disabled=false}}));
+      if(dStaff()&&kind!=='project')ar.append(dBtn('삭제','danger',()=>dDeleteMany([rec.id],()=>{if(live())ctl.close(true);renderDesign()})));
+      hs.append(ar,hist);wrap.append(hs)}
+    const eb=mode==='read'&&editable?dBtn('고치기','',()=>{mode='edit';draw();const f=Object.keys(inputs).map(k=>inputs[k]).find(x=>x.edit&&x.el&&x.el.isConnected);if(f&&f.el.focus)f.el.focus()}):null;
+    ctl.setTitle(title);ctl._h.title=title;ctl.setStatus(status);ctl.setExtra([eb]);ctl.setRo(mode!=='edit');
+    if(mode==='edit'){wrap.querySelectorAll('textarea.dgrow').forEach(dFit);base=snap();
+      if(ro2)ro2.disconnect();let lw=0;ro2=new ResizeObserver(()=>{const w=wrap.clientWidth;if(w===lw)return;lw=w;wrap.querySelectorAll('textarea.dgrow').forEach(dFit)});ro2.observe(wrap)}   // 폭이 바뀌면 (넓게 · 화면 크기) 높이 다시
+  }
+  /** 등록된 도면: 기록 동작 (예전 아래 줄 단추) 을 구역 안 동작 줄로. 권한 조건 그대로 */
+  function recActs(){
+    const A={'기본 정보':[],'근거 · 파일':[]},F=A['근거 · 파일'];
+    if(dHasFile(rec)&&!P.external&&!dIsBundle(rec))F.push(dBtn('드라이브에서 보기','',()=>window.open(dDriveView(rec),'_blank','noopener'),'CM팀 드라이브 폴더 접근 권한이 있는 구글 계정에서 열립니다'));
+    if(dHasFile(rec)||rec.data.sourceUrl){F.push(dBtn(dViewable(rec)||!dHasFile(rec)?'원본 열기':'원본 내려받기','',()=>dOpen(rec).catch(e=>bad(e.message))));
+      if(dHasFile(rec)&&dViewable(rec))F.push(dBtn('내려받기','',()=>dOpen(rec,true).catch(e=>bad(e.message))))}
     const pj=dRec(site);
-    if(dStaff()&&pj&&pj.data.baselineDrawing!==rec.id)foot.append(dBtn('기준본으로 지정','',async()=>{err.textContent='';
-      try{const nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});const r=await api('d_save',{record:{id:site,project:site,kind:'project',data:nd}});
-        DS.recs[DS.recs.indexOf(pj)]=r.record;dlg.close();setSave('"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.');renderDesign()}catch(e){err.textContent=e.message}}));
-    if(dCan('drawing'))foot.append(dBtn('새 Revision 등록','',()=>{const d=rec.data;dForm('drawing',null,site,{title:d.title,discipline:d.discipline,stage:d.stage,number:d.number,tower:d.tower,floor:d.floor})}));
-    if(dStaff()&&!dHasFile(rec)&&!dIsBundle(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');
-      const go=dBtn('원본 파일 연결','primary',async()=>{const file=fin.files&&fin.files[0];if(!file){err.textContent='연결할 파일을 고르세요.';return}
-        go.disabled=true;err.textContent='';
-        try{const up=await dUpload(site,file,p=>{err.textContent='올리는 중 '+Math.round(p*100)+'%'});
+    if(dStaff()&&pj&&pj.data.baselineDrawing!==rec.id)A['기본 정보'].push(dBtn('기준본으로 지정','',async ev=>{const b=ev.currentTarget;if(b.disabled)return;b.disabled=true;ctl.hideBand();   // T001-U05
+      await run(async()=>{try{const nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});const r=await api('d_save',{record:{id:site,project:site,kind:'project',data:nd}});
+        DS.recs[DS.recs.indexOf(pj)]=r.record;if(live())ctl.close(true);setSave('"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.');renderDesign()}catch(e){bad(e.message);b.disabled=false}})}));
+    if(dCan('drawing'))A['기본 정보'].push(dBtn('새 Revision 등록','',()=>{const d=rec.data;dForm('drawing',null,site,{title:d.title,discipline:d.discipline,stage:d.stage,number:d.number,tower:d.tower,floor:d.floor})}));
+    if(dStaff()&&!dHasFile(rec)&&!dIsBundle(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');attIn=fin;   // T004 fix1 (V1R1-11): 파일을 골라 두고 닫으면 띠로 묻는다 (읽기 전용 창이라 [계속 고치기] [버리고 닫기])
+      const go=dBtn('원본 파일 연결','primary',async()=>{const file=fin.files&&fin.files[0];if(!file){bad('연결할 파일을 고르세요.');fin.focus();return}
+        go.disabled=true;ctl.hideBand();
+        await run(async()=>{try{const up=await dUpload(site,file,p=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%')});
           const nd=Object.assign({},rec.data,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});
           const r=await api('d_save',{record:{id:rec.id,project:site,kind:'drawing',data:nd}});DS.recs[DS.recs.findIndex(x=>x.id===rec.id)]=r.record;
-          dlg.close();setSave('"'+rec.data.title+'"에 원본 파일을 연결했습니다.');renderDesign()}
-        catch(e){err.textContent=e.message;go.disabled=false}});
-      const box2=el('div','rowx dattach');box2.append(fin,go);dlg.insertBefore(box2,err)}
+          if(live())ctl.close(true);setSave('"'+rec.data.title+'"에 원본 파일을 연결했습니다.');renderDesign()}
+        catch(e){if(live())ctl.setStatus(status);bad(e.message);go.disabled=false}})});
+      const box2=el('div','rowx dattach');box2.append(fin,go);F.push(box2)}
+    // 파일 정보 · 묶음 파일 목록 (근거 · 파일 구역 끝)
+    if(dIsBundle(rec)){const fi=el('div','dbox');const files=rec.data.files;
+      const hd=el('div','dsec');hd.append(el('b','',esc('도서 묶음 · 파일 '+files.length+'개 · '+dSize(files.reduce((a,f)=>a+(f.size||0),0)))),el('span','grow'));
+      if(rec.data.folderId&&!P.external){const a=el('a','','드라이브 폴더 열기');a.href='https://drive.google.com/drive/folders/'+rec.data.folderId;a.target='_blank';a.rel='noopener';hd.append(a)}
+      fi.append(hd);const q=el('input');q.type='search';q.placeholder='파일 이름 검색';q.setAttribute('aria-label','묶음 안 파일 검색');q.className='dbq';fi.append(q);
+      const wrap=el('div','dtwrap dimplist');fi.append(wrap);const pick=new Set();const say=t=>{if(live())ctl.setStatus(t)};
+      const bar=el('div','rowx');const getSel=dBtn('선택 받기','',async()=>{const list=[...pick];for(let k=0;k<list.length;k++){say((k+1)+' / '+list.length+' 받는 중');try{await dOpen(dFileRec(rec,list[k]),true)}catch(e){say(status);bad(e.message);return}}say('받기를 마쳤습니다.')});getSel.disabled=true;
+      bar.append(getSel,el('small','note','PDF·이미지는 "열기"로 바로 보고, 여러 파일은 골라서 차례로 받습니다.'));fi.append(bar);
+      const drawF=()=>{wrap.innerHTML='';const t=el('table','dt');const th=el('tr');['','파일','크기',''].forEach(x=>th.append(el('th','',x)));const thd=el('thead');thd.append(th);t.append(thd);const tb=el('tbody');
+        const qq=q.value.trim().toLowerCase();
+        files.forEach((f,i)=>{if(qq&&!(f.name+' '+(f.path||'')).toLowerCase().includes(qq))return;const tr=el('tr');const c=el('input');c.type='checkbox';c.checked=pick.has(i);c.setAttribute('aria-label',f.name);c.onchange=()=>{c.checked?pick.add(i):pick.delete(i);getSel.disabled=!pick.size;getSel.textContent=pick.size?'선택 받기 ('+pick.size+')':'선택 받기'};
+          const td0=el('td');td0.append(c);const td1=el('td');td1.append(el('div','',esc(f.name)));if(f.path)td1.append(el('small','',esc(f.path)));
+          const td3=el('td');const fr=dFileRec(rec,i);
+          if(dViewable(fr))td3.append(dBtn('열기','icon',()=>dOpen(fr).catch(e=>bad(e.message)),f.size>D_VIEW_MAX?'큰 파일이라 시간이 걸립니다':''));
+          td3.append(dBtn('받기','icon',()=>dOpen(fr,true).catch(e=>bad(e.message))));
+          if(!P.external)td3.append(dBtn('드라이브','icon',()=>window.open('https://drive.google.com/file/d/'+f.id+'/view','_blank','noopener')));
+          tr.append(td0,td1,el('td','',esc(dSize(f.size))),td3);tb.append(tr)});
+        t.append(tb);wrap.append(t)};
+      q.oninput=drawF;drawF();A.files=fi}
+    else{const fi=el('div','dbox');fi.append(el('b','','원본 파일'),el('div','',dHasFile(rec)?esc((rec.data.fileName||'')+' · '+dSize(rec.data.size)):dLegacy(rec)?'이전 앱의 원본 파일이 아직 이관되지 않았습니다.':rec.data.sourceUrl?'외부 원본 링크':'연결된 파일이 없습니다.'));
+      if(rec.data.legacyFileKey)fi.append(el('small','note','이전 파일키: '+esc(rec.data.legacyFileKey)));A.files=fi}
+    return A;
   }
-  if(rec&&dStaff()&&kind!=='project')foot.append(dBtn('삭제','danger',()=>dDeleteMany([rec.id],()=>{dlg.close();renderDesign()})));
-  foot.append(el('span','grow'));
-  let upDone=null;
-  if(can&&!ro){const sv=dBtn(rec?'저장':'등록','primary',async()=>{
-    err.textContent='';const nd=Object.assign({},data);Object.keys(inputs).forEach(k=>{nd[k]=inputs[k].get()});
+  /** 저장: 머리줄 [저장] · Ctrl+S · Ctrl+Enter (공통 틀). 실패 = {ok:false, error, field} 로 띠 + 그 칸 */
+  async function save(){
+    if(mode!=='edit')return false;
+    const nd=Object.assign({},data);Object.keys(inputs).forEach(k=>{nd[k]=inputs[k].get()});
     if(kind==='stage')nd.stage=data.stage||nd.stage;
-    const miss=Object.keys(inputs).find(k=>inputs[k].req&&!nd[k]);if(miss){err.textContent=inputs[miss].l+': 필수 항목을 입력해야 합니다.';return}
+    const miss=Object.keys(inputs).find(k=>inputs[k].req&&!nd[k]);if(miss)return {ok:false,error:inputs[miss].l+': 필수 항목을 입력해야 합니다.',field:inputs[miss].el};
     const file=fileIn&&fileIn.files&&fileIn.files[0];
-    if(kind==='drawing'&&!file&&!nd.sourceUrl){err.textContent='원본 파일 또는 원본 자료 링크가 필요합니다.';return}
-    if(kind==='drawing'&&nd.number&&dBy(site,'drawing').some(r=>r.data.number===nd.number&&r.data.revision===nd.revision&&r.data.discipline===nd.discipline&&r.data.stage===nd.stage)){err.textContent='같은 도면번호·Revision·공종·단계가 이미 등록돼 있습니다.';return}
-    sv.disabled=true;sv.textContent='저장 중';
+    if(kind==='drawing'&&!file&&!nd.sourceUrl)return {ok:false,error:'원본 파일 또는 원본 자료 링크가 필요합니다.',field:fileIn||(inputs.sourceUrl&&inputs.sourceUrl.el)};
+    if(kind==='drawing'&&nd.number&&dBy(site,'drawing').some(r=>r.data.number===nd.number&&r.data.revision===nd.revision&&r.data.discipline===nd.discipline&&r.data.stage===nd.stage))return {ok:false,error:'같은 도면번호·Revision·공종·단계가 이미 등록돼 있습니다.',field:inputs.number&&inputs.number.el};
     try{
       if(file){dCheckFile(file);
-        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{sv.textContent='올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':'')});upDone={f:file,up:up};
-        Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});sv.textContent='저장 중'}
+        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':''))});upDone={f:file,up:up};
+        Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType})}
       const r=await api('d_save',{record:{id:rec?rec.id:(kind==='project'?site:''),project:site,kind:kind,data:nd}});
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);
-      dlg.close();setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'"을(를) 저장했습니다.');renderDesign()}
-    catch(e){err.textContent=e.message;sv.disabled=false;sv.textContent=rec?'저장':'등록'}});foot.append(dBtn('취소','',()=>dlg.close()),sv)}
-  else foot.append(dBtn('닫기','',()=>dlg.close()));
-  dlg.append(foot);const hist=el('div','dhist');dlg.append(hist);
-  if(!dlg.open)dlg.showModal();
+      if(live())ctl.close(true);   // 이 창이 아직 같은 창일 때만 닫는다 (F02)
+      setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'"을(를) 저장했습니다.');renderDesign();return true}
+    finally{if(live()&&ctl._st.textContent.indexOf('올리는 중')===0)ctl.setStatus('저장 중...')}
+  }
+  draw();
 }
 function dHist(box,ev){
   box.innerHTML='';if(!ev.length){box.textContent='이력이 없습니다.';return}
@@ -1422,4 +1561,4 @@ function dHist(box,ev){
 
 /* ---------- 탭 ---------- */
 $('tabPM').onclick=()=>{if(EXTERNAL)return;if(view==='design')showHome()};
-$('tabDS').onclick=()=>{if(view!=='design')showDesign()};
+$('tabDS').onclick=()=>{if(view!=='design'||D_ADMIN[DS.page])showDesign()};   // T001-U13: 관리자 화면에서도 설계도서 탭이 동작
