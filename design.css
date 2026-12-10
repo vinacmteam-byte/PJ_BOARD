@@ -45,8 +45,8 @@ button.dcard:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dbase{display:flex;flex-direction:column;gap:2px;border-left:3px solid var(--accent);padding:2px 0 2px 12px;min-width:180px}
 .dbase b{font-size:20px}
 .dov{display:grid;grid-template-columns:minmax(280px,380px) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:900px){.dov{grid-template-columns:1fr}}
 .dleft{display:flex;flex-direction:column;gap:10px;position:sticky;top:0}
+@media (max-width:900px){.dov{grid-template-columns:1fr}.dleft{position:static}}   /* T006 fix1 (V1R1-01): 한 줄 배치에서는 왼쪽 칸을 고정하지 않음 (오른쪽 칸 단추 가림 방지) */
 .dsec{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
 .dsec h3,.dsech{margin:0;font-size:17px;font-weight:700}
 .dsech{margin:0 0 8px}
@@ -266,8 +266,8 @@ table.dtrack tbody th{white-space:normal;min-width:110px;max-width:240px;overflo
 @media (max-width:640px){.dhrow{grid-template-columns:52px minmax(0,1fr)}}
 
 /* ===== T004: 공통 창 틀 (index.html 의 uiWin · uiAsk · uiNote). 배치 · 크기만 (색 · 글꼴은 기존 변수) ===== */
-dialog.uiwin{padding:0;border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);box-sizing:border-box;width:min(760px,96vw);max-width:96vw;max-height:92vh;overflow:hidden}
-dialog.uiwin.wide{width:min(1100px,96vw)}
+dialog.uiwin{padding:0;border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);box-sizing:border-box;width:min(1100px,96vw);max-width:96vw;max-height:92vh;overflow:hidden}
+dialog.uiwin.uiw-narrow{width:min(760px,96vw)}
 dialog.uiwin[open]{display:flex;flex-direction:column}
 dialog.uiwin::backdrop{background:rgba(0,0,0,.35)}
 .uiw-head{position:sticky;top:0;z-index:3;flex:none;display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;padding:10px 12px 10px 18px;border-bottom:1px solid var(--rule);background:var(--surface)}
@@ -290,10 +290,9 @@ dialog.uiwin.uiw-ask{width:min(460px,94vw)}
 .uiw-ask .uiw-field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
 .uiw-ask .uiw-field input{width:100%;box-sizing:border-box}
 @media (max-width:480px){
-  dialog.uiwin,dialog.uiwin.wide,dialog.uiwin.uiw-wz{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}
+  dialog.uiwin,dialog.uiwin.uiw-narrow,dialog.uiwin.uiw-wz{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}
   dialog.uiwin.uiw-ask{width:94vw;height:fit-content;max-height:92dvh;margin:auto;border:1px solid var(--rule);border-radius:10px}
   .uiw-head{padding:8px 8px 8px 12px}
-  dialog.uiwin .uiw-wide{display:none}   /* T004 fix1 (V1R1-10): 전체 화면에서는 [넓게] 효과가 없으므로 숨김 */
   .uiw-body{padding:12px}
 }
 /* T004 impl2: 설계도서 창 (dForm) 읽기 보기 · 고치기 보기. 배치 · 크기만 (색은 기존 변수). 창 틀 (폭 · 높이 · 머리줄) 은 위 uiwin 규칙 */
@@ -317,3 +316,150 @@ dialog.uiwin.uiw-ask{width:min(460px,94vw)}
 #dform .dchk{max-height:none}   /* 체크 목록도 창 본문 하나로 스크롤 (inventory F09) */
 .dff .dchk input[type=checkbox]{width:auto;margin:0 6px 0 0}   /* 체크 칸이 글과 한 줄에 (예전 .dff input 폭 100% 때문에 따로 줄이 되던 것) */
 #dform .uiw-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}   /* 띄어쓰기 없는 긴 제목이 머리줄을 다 차지하지 않게 2줄까지 (전체 제목은 본문 '기본 정보' 와 title 풍선) */
+
+/* T005: 최종도면 표시 (배지 · 흐린 글씨 · 빨간 띠). 기존 색 변수만 씀, 새 색 · 글꼴 값 없음 */
+.ddraw{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.dtag.dpastb{background:var(--todo-soft);color:var(--muted);border-color:transparent}
+.dpast,tr.dpast td,.dpast .ddt{color:var(--muted)}
+tr.dpast td{opacity:.72}
+option.dpast{color:var(--muted)}
+.dpastban{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border:1px solid var(--late);border-radius:6px;background:var(--late-soft);color:var(--late)}
+.dcmpnote{display:flex;flex-direction:column;gap:6px}
+.dcmpnote:empty{display:none}
+.dcmpnote .dpastban{position:static}
+.dpane .dpastban{position:static;border-radius:0}
+tr.dxrow td{background:var(--bg)}
+.dhistl{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 0;border-bottom:1px dashed var(--rule)}
+.dfinbox{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.dfinbox small{flex-basis:100%}
+
+/* T006: 도서 구분 칩 · 접힌 구역 · 분야별 설계사 · 현장 카드 동작 줄 · 기본 그림 · Tracker 칸 표시. 배치 · 크기만 (색은 기존 변수, 새 색 · 글꼴 없음) */
+.dchipbar{margin:0 0 10px}
+.dcardw{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dcardw>.dcard{flex:1}
+.dcardx{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:0 4px}
+button.dflagbtn{border:0;background:none;padding:2px 0;text-align:left;cursor:pointer;white-space:normal}
+button.dflagbtn:hover{text-decoration:underline}
+.dimg.dnoimg{flex-direction:column;gap:4px}
+.dimg .dini{font-size:40px;font-weight:700;letter-spacing:2px;color:var(--muted)}
+.dimg.big .dini{font-size:64px}
+.dimgguide{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+table.dtrack td.dhl{outline:2px solid var(--accent);outline-offset:-2px}
+table.dtrack tr.ddocrow th,table.dtrack tr.ddocrow td{border-top:2px solid var(--rule)}
+.ddcbox .ddctab td,.ddcbox .ddctab th{text-align:center}
+.ddcbox .ddctab tbody th{text-align:left}
+.ddcbox .dkpis{margin-top:8px}
+.dunl{margin-top:8px}
+.ddsglist div+div{margin-top:2px}
+.dfold:not(.dfopen)>.drd,.dfold:not(.dfopen)>.dfm2,.dfold:not(.dfopen)>.dacts,.dfold:not(.dfopen) .dempty-btn{display:none}
+.dfoldsum{font-size:12.5px}
+.ddsg{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ddsgrows{display:flex;flex-direction:column;gap:6px}
+.ddsgrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2fr) auto;gap:6px;align-items:center}
+@container (max-width:559px){.ddsgrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.ddsg .ddsgadd{align-self:flex-start}
+/* T007: 최종 판정 밖 목록 (번호 입력 필요 · 접수 확인 대기) · 등록 도면 잠금 칸 · 접수 확인 · 다시 채운 칸 (배치 · 구분 표시만) */
+.doutbox{margin-bottom:12px}
+.doutbox .dout-act{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.doutbox .dnum-in{width:140px}
+.drf.dlocked .dlockt{color:var(--muted);font-weight:400}
+.dintake{display:flex;flex-direction:column;gap:6px}
+.dintake-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.drefill{outline:2px solid var(--accent);outline-offset:2px}
+.dtheirs{outline:2px dashed var(--push);outline-offset:2px}
+.drefill-n,.dtheirs-n{display:block}
+.dintake>.dtag{align-self:flex-start}
+/* T008: 읽기 보기 2단 구역 · 긴 글 전체 폭 · 줄 길이 90ch */
+.dfw.dfread{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px;align-items:start}
+.dfw.dfread>:not(.dgrp){grid-column:1/-1}
+.dfw.dfread>.dgrp.dgrp-full,.dfw.dfread>.dgrp.dgrp-solo,.dfw.dfread>.dgrp.dgrp-hist{grid-column:1/-1}
+.dfread .drv{max-width:90ch}
+@media (max-width:859px){.dfw.dfread{grid-template-columns:minmax(0,1fr)}}
+/* T008: AI 즉시 검토 진행 줄 · 탭 새 결과 배지 · 관리자 걸린 시간 */
+.daispeed[hidden]{display:none}
+.dqbox .dqnote{margin:4px 0 8px}
+.dqlist{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.dqrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border:1px solid var(--rule);border-radius:6px;padding:6px 10px;background:var(--surface);font-size:13.5px}
+.dqrow .dqname{font-weight:600;min-width:120px}
+.dqrow .dqst{white-space:nowrap}
+.dqrow .dqwhy{flex:1 1 200px;min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12.5px}
+.dqrow.bad .dqwhy{color:var(--late)}
+.dqrow .dqact{display:inline-flex;gap:4px;margin-left:auto}
+.drvslicetag{margin-right:4px;background:var(--bg);color:var(--muted);border:1px solid var(--rule)}
+.dnewbadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--accent);color:var(--surface);line-height:1.4;vertical-align:middle}
+details.dtiming{margin-top:10px;border-top:1px solid var(--rule);padding-top:6px;font-size:12.5px}
+details.dtiming>summary{cursor:pointer;color:var(--muted)}
+details.dtiming[open]>summary{margin-bottom:6px}
+table.dtimtab{width:100%;border-collapse:collapse;font-size:12px;margin:4px 0 6px}
+table.dtimtab th,table.dtimtab td{padding:3px 6px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap}
+table.dtimtab td.num,table.dtimtab th.num{text-align:right;font-family:var(--font-mono)}
+/* T008: 마법사 절차서 기준 배지 · 근거 · 빈 카드 3장 · 실패 재시도 */
+.wzbadge{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--bg);color:var(--accent);border:1px solid var(--accent);align-self:flex-start}
+.wzbasis{display:block;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere;line-height:1.3}
+.wzbasisbox{margin-top:8px;border-top:1px solid var(--rule);padding-top:6px;font-size:12.5px}
+.wzbasisbox ul{margin:4px 0 0;padding-left:18px}
+.wzbasisbox li{margin:2px 0;overflow-wrap:anywhere}
+.wznode.wzskel{border:1.6px dashed var(--rule);background:var(--surface);gap:6px;min-height:96px;justify-content:center;animation:wzpulse 1.2s infinite alternate}
+.wzsk{height:10px;border-radius:4px;background:var(--bg);border:1px solid var(--rule)}
+.wzsk.wzsk-t{width:78%;height:12px}
+.wzsk.wzsk-m{width:55%}
+.wzsk.wzsk-b{width:42%}
+.wznode.wzfail{border:1.6px dashed var(--late);background:var(--surface);gap:6px}
+.wznode.wzfail .why{font-size:12px;overflow-wrap:anywhere}
+.wztiming{border:1px solid var(--rule);border-radius:10px;padding:8px 12px;margin-top:0}
+/* T011: 마법사 업무명 분리 · 후보 칩 · 카드 1줄 말줄임 + 설명 · 막힌 업무 이유별 · 지연 완료 · 마감 조정 (기존 CSS 변수만 사용) */
+.wz-tcnt{display:block;margin-top:2px}
+.wztcbox{margin:8px 0 6px;display:flex;flex-direction:column;gap:4px}
+.wztchips{display:flex;flex-wrap:wrap;gap:4px}
+.wztchip{border-radius:999px;padding:3px 10px;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--bg);border:1px solid var(--rule);color:var(--ink)}
+.wztchip[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);font-weight:600}
+.wzt{width:100%;min-width:0}
+.wztitle-1{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wznode.root .wztitle-1,.wznode.root .wzdesc{width:100%;max-width:100%}
+.wzdesc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:11.5px;line-height:1.3;color:var(--muted)}
+.wznode.root .wzdesc{color:inherit;opacity:.85}
+.wzpli-in{display:flex;align-items:baseline;gap:6px;min-width:0}
+.wzplt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wzpld{flex:none;white-space:nowrap}
+.wzmenu-add{display:flex;flex-direction:column;gap:6px}
+.wzmenu-desc,.wzed-desc{width:100%;box-sizing:border-box;min-width:0;resize:vertical;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--rule);border-radius:4px;background:var(--surface);color:var(--ink)}
+.hbox.people{flex:1 1 390px;max-width:500px}
+.hh.hhf{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px}
+.pp-mode{flex:none}
+.pitem{flex-direction:column;align-items:stretch;gap:2px;padding:7px 0 5px;border-bottom:1px dashed var(--rule)}
+.pitem:last-child{border-bottom:0}
+.ptop{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
+.ptop .pill{flex:none;white-space:nowrap}
+.ptop .t{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ptop .pj{flex:0 1 auto;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pmeta{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere;line-height:1.35}
+.recbox{border-top:1px solid var(--rule);padding:10px 18px;font-size:13px}
+.recbox>summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.recbox[open]>summary{margin-bottom:8px}
+.reclate{color:var(--late);font-weight:600}
+.recparts{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:0 0 8px;font-size:12px;color:var(--muted)}
+.recptag{display:inline-block;border:1px solid var(--rule);border-radius:999px;padding:1px 8px;background:var(--bg);color:var(--ink)}
+.recptag.bad{border-color:var(--late);color:var(--late);background:var(--late-soft)}
+.recitem{display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;border:0;border-bottom:1px dashed var(--rule);background:none;padding:6px 0;text-align:left;white-space:normal;cursor:pointer;border-radius:0}
+.recitem:last-child{border-bottom:0}
+.recitem:hover .rt{text-decoration:underline}
+.rectop{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
+.rectop .pill{flex:none;white-space:nowrap}
+.rectop .rt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rectop .rpj{flex:0 1 auto;max-width:34%;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recmeta{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#board-recent{position:sticky;left:0;max-width:100%;background:var(--surface)}
+.recbox-board{padding:10px 14px}
+.bar.done.donelate{box-shadow:inset -5px 0 0 var(--late)}
+.bar.done.donelate.sel{box-shadow:inset -5px 0 0 var(--late),0 0 0 2px var(--surface),0 0 0 4px var(--ink)}
+.bar.msk.done.donelate{border-color:var(--late)}
+.bar.dueadj:not(.msk):not(.grp){border-bottom:2px solid var(--push)}
+.blab .blate{color:var(--late);font-weight:600}
+.blab .badj{color:var(--push);font-weight:600}
+.pnotelab{flex:none;margin-top:-6px}
+.pnote{flex:none;width:100%;min-height:52px;box-sizing:border-box;min-width:0;resize:vertical;background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:5px 6px;font:inherit;font-size:13px;line-height:1.4;color:var(--ink)}
+.blkinfo{border:1px solid var(--rule);border-left:3px solid var(--push);border-radius:4px;padding:6px 8px;background:var(--bg);font-size:12.5px;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
+.blkinfo.bad{border-left-color:var(--late)}
+.ddrow{display:flex;align-items:center;gap:4px;min-width:0}
+.ddrow input{flex:1;min-width:0}
+.kpi .d.bad{color:var(--late)}
