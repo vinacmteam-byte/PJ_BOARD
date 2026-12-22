@@ -22,7 +22,7 @@ const mb=b=>(Number(b)/1048576).toFixed(1)+' MB';
 
 const LL={
   feats:null,summary:null,          // boot 응답 (feats 없음 = 옛 서버 · data 폴백 : 사내면 탭을 보인다)
-  sites:null,cases:null,since:'',mediaMode:'proxy',err:'',loadP:null,gen:0,
+  sites:null,cases:null,since:'',mediaMode:'proxy',err:'',errCode:'',setupBusy:false,loadP:null,gen:0,
   route:null,                        // {s:site_id|null, no:번호|null}
   gq:'',f:{},                        // 전체 검색어, 현장별 필터 {q,type[],disc[],phase[]}
   detail:{},detailP:{},detailErr:{},detailFor:{}, // case_id -> 상세 (detailFor = 받을 때의 목록 판, T014 1바퀴 V1R1-01)
@@ -72,7 +72,7 @@ function llReset(){
   if(LL.ed&&LL.ed.c){const c=LL.ed.c;LL.ed.closed=true;LL.ed=null;try{c.close(true)}catch(e){}}   // T015 : 열쇠가 바뀌면 사례 창도 닫는다
   LL.idxP=null;LL.idxAt=0;LL.idxFresh=false;LL.idxTried=false;LL._ix=null;LL._ixOf=null;LL._ixSites=null;LL.arch=false;LL.xf=null;LL.dmsg=null;   // T015 · T018
   Object.keys(LL.media).forEach(k=>{try{if(String(LL.media[k]).indexOf('blob:')===0)URL.revokeObjectURL(LL.media[k])}catch(e){}});
-  LL.feats=null;LL.summary=null;LL.sites=null;LL.cases=null;LL.since='';LL.err='';LL.loadP=null;LL.route=null;LL.gq='';LL.f={};
+  LL.feats=null;LL.summary=null;LL.sites=null;LL.cases=null;LL.since='';LL.err='';LL.errCode='';LL.setupBusy=false;LL.loadP=null;LL.route=null;LL.gq='';LL.f={};
   LL.detail={};LL.detailP={};LL.detailErr={};LL.detailFor={};LL.scroll={};LL.media={};LL.mediaWait={};LL.mediaFail={};LL.queue={w480:[],w1600:[]};LL.inflight=0;LL.dlBusy={};
   try{sessionStorage.removeItem('ll-gq');Object.keys(sessionStorage).forEach(k=>{if(k.indexOf('ll-f-')===0)sessionStorage.removeItem(k)})}catch(e){}
   const t=document.getElementById('tabLL');if(t)t.hidden=true;
@@ -161,14 +161,66 @@ async function llLoad(force){
       if(!rl.same){LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||''}
       else if(rl.since)LL.since=rl.since;
       if(rl.mediaMode)LL.mediaMode=rl.mediaMode==='direct'?'direct':'proxy';
-      LL.err='';llXFill();   // T015 : 목록이 바뀌면 역색인 칩 다시 셈
+      LL.err='';LL.errCode='';llXFill();   // T015 : 목록이 바뀌면 역색인 칩 다시 셈
     }catch(e){
       if(gen!==LL.gen)return;
       LL.err=(e&&e.message)||'레슨스런드 자료를 불러오지 못했습니다.';
+      LL.errCode=(e&&e.code)||'';
       if(e&&e.code==='LL_FORBIDDEN'){LL.feats=[];llSyncTab()}
     }finally{if(gen===LL.gen){LL.loadP=null;if(typeof view!=='undefined'&&view==='lessons')llRender(true)}}
   })();
   return LL.loadP;
+}
+function llIsNotReadyErr(){return LL.errCode==='LL_NOT_READY'||String(LL.err||'').indexOf('준비되지 않았습니다')>=0}
+function llErrBtns(){
+  let h=' <button type="button" class="ll-btn" data-ll-act="retry"'+(LL.setupBusy?' disabled':'')+'>다시 시도</button>';
+  if((llIsNotReadyErr()||LL.setupBusy)&&llAdmin()){
+    h+=' <button type="button" class="ll-btn" data-ll-act="autosetup"'+(LL.setupBusy?' disabled':'')+'>'+(LL.setupBusy?'저장소 준비 중...':'저장소 자동 준비')+'</button>';
+  }
+  return h;
+}
+async function llRunAutoSetup(){
+  if(!llAdmin()||LL.setupBusy)return;
+  const gen=LL.gen;
+  LL.setupBusy=true;
+  LL.err='레슨스런드 저장소와 기초 데이터를 자동으로 준비하는 중입니다...';
+  llRender();
+  try{
+    const r1=await api('ll_auto_setup',{},{flow:'레슨스런드 자동 준비'});
+    if(gen!==LL.gen)return;
+    if(Array.isArray(LL.feats)&&LL.feats.indexOf('ll')<0)LL.feats.push('ll');
+    LL.summary={ready:true,sites:1,cases:(r1&&r1.cases_count)||71,published:(r1&&r1.cases_count)||71};
+    LL.err='드라이브 슬라이드와 첨부 이미지를 매핑하는 중입니다...';
+    llRender();
+    let mapWarn='';
+    try{
+      let cursor='',tries=0;
+      while(tries++<6){
+        const pay=cursor?{site_id:'b3cc1',cursor:cursor}:{site_id:'b3cc1'};
+        const mr=await api('ll_map_drive',pay,{flow:'레슨스런드 드라이브 매핑'});
+        if(gen!==LL.gen)return;
+        if(mr&&mr.partial&&mr.nextCursor)cursor=mr.nextCursor;
+        else break;
+      }
+    }catch(me){
+      mapWarn=(me&&me.message)||'드라이브 파일 매핑을 건너뛰었습니다.';
+    }
+    if(gen!==LL.gen)return;
+    LL.err='';LL.errCode='';LL.sites=null;LL.cases=null;LL.since='';LL.detail={};LL.detailFor={};LL.idxTried=false;
+    LL.setupBusy=false;
+    await llLoad(true);
+    if(gen!==LL.gen)return;
+    llSay(mapWarn?'저장소를 준비했습니다. ('+mapWarn+')':'레슨스런드 저장소 준비와 드라이브 매핑을 마쳤습니다.');
+    llRender(true);
+  }catch(e){
+    if(gen!==LL.gen)return;
+    LL.setupBusy=false;
+    LL.err=(e&&e.message)||'저장소 자동 준비에 실패했습니다.';
+    LL.errCode=(e&&e.code)||'';
+    llRender(true);
+  }finally{
+    if(gen===LL.gen&&LL.setupBusy){LL.setupBusy=false;if(typeof view!=='undefined'&&view==='lessons')llRender(true)}
+  }
 }
 function llPrep(c){
   c=Object.assign({},c);
@@ -379,7 +431,7 @@ function llRenderIn(fromLoad){
   llCrumb();
   const key=llRouteKey();
   if(!LL.cases||!LL.sites){
-    root.innerHTML='<div class="ll-wrap"><div class="ll-state'+(LL.err?' ll-err':'')+'" role="status">'+(LL.err?escA(LL.err)+' <button type="button" class="ll-btn" data-ll-act="retry">다시 시도</button>':'레슨스런드 자료를 불러오는 중입니다.')+'</div></div>';
+    root.innerHTML='<div class="ll-wrap"><div class="ll-state'+(LL.err?' ll-err':'')+'" role="status">'+(LL.err?escA(LL.err)+llErrBtns():'레슨스런드 자료를 불러오는 중입니다.')+'</div></div>';
     return}
   const site=r.s?llSite(r.s):null;
   if(r.s&&!site){root.innerHTML='<div class="ll-wrap"><div class="ll-state ll-err" role="status">현장을 찾을 수 없습니다. <button type="button" class="ll-btn" data-ll-act="home">현장 선택으로</button></div></div>';return}
@@ -388,7 +440,7 @@ function llRenderIn(fromLoad){
   if(!site)llRenderPick(root);
   else if(r.no)llRenderDetail(root,site,r.no);
   else llRenderList(root,site);
-  if(LL.err&&LL.cases){const band=document.createElement('div');band.className='ll-state ll-err ll-band';band.setAttribute('role','status');band.innerHTML=escA(LL.err)+' <button type="button" class="ll-btn" data-ll-act="retry">다시 시도</button>';const w=q$('.ll-wrap',root);if(w)w.prepend(band)}
+  if(LL.err&&LL.cases){const band=document.createElement('div');band.className='ll-state ll-err ll-band';band.setAttribute('role','status');band.innerHTML=escA(LL.err)+llErrBtns();const w=q$('.ll-wrap',root);if(w)w.prepend(band)}
   if(keepFocus){const n=document.getElementById(keepFocus);if(n){n.focus();try{if(caret!=null)n.setSelectionRange(caret,caret)}catch(e){}}}
   llHydrate(root);
   if(LL.wantScroll!=null&&!root._llWait){root.scrollTop=LL.wantScroll;LL.wantScroll=null}   // T014 2바퀴 V1R2-02 : 본문 없는 불러오는 중 화면은 건너뜀. 경로를 바꾼 뒤 첫 내용 그림에서 한 번만 (돌아온 목록은 기억한 자리, 새 화면은 맨 위)
@@ -1291,7 +1343,8 @@ function llBind(){
     const t=e.target;if(t.closest('#ll-lb'))return;
     const act=t.closest('[data-ll-act]');
     if(act){const a=act.dataset.llAct;
-      if(a==='retry'){LL.err='';llRender();llLoad(true);return}
+      if(a==='retry'){LL.err='';LL.errCode='';llRender();llLoad(true);return}
+      if(a==='autosetup'){llRunAutoSetup();return}
       if(a==='home'){LL.xf=null;llGo({s:null,no:null});return}   // T015 : 현장 선택으로 가면 연결 거르기 풀기
       if(a==='list'){llGo({s:LL.route.s,no:null});return}
       if(a==='dretry'){const c=llCasesOf(LL.route.s).find(x=>x.case_no===LL.route.no);if(c){delete LL.detailErr[c.case_id];llRender()}return}
