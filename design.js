@@ -1,7 +1,7 @@
 /* DECV 프로젝트 관리 · 설계도서 관리 화면 (도면검토실 v2 이식, 2단계)
  * 현장 목록, 현장 종합현황, 인허가, 제출도서, 설계단계 Tracker, BD·TD·ED 출도 현황
  * index.html의 공용 함수(api, el, esc, $, setSave, iso, NOW, PERMS, view, setTabs, showHome)를 쓴다. */
-const DS={recs:null,perm:null,err:'',page:'list',site:null,sub:'overview',track:'final',withRef:false,q:'',cat:'전체',ref:false,pq:'',pst:'전체',sq:'',sst:'전체'};
+const DS={recs:null,perm:null,err:'',page:'list',site:null,sub:'overview',track:'final',withRef:false,q:'',cat:'전체',ref:false,pq:'',pst:'전체',sq:'',sst:'전체',since:'',syncedAt:0,syncP:null,optSaving:Object.create(null),_srvLatest:Object.create(null),_srvDeleted:Object.create(null)};
 let EXTERNAL=false;
 const D_STAGE_LIST=[['MP','MP','Master plan'],['CONCEPT','CONCEPT','Concept design'],['EP_ER','EP / ER','EP / ER 세부 구분 확인'],['BD','BD','Basic design'],['TD','TD','Technical design'],['TDFF','TDFF','TDFF 도서 · 범위 확인'],['ED','ED','Execution design'],['INTERIOR','INTERIOR','Interior design'],['EXTERIOR','EXTERIOR','Exterior special design'],['LANDSCAPE','LANDSCAPE','Landscape design']];
 const D_ORDER=['MP','CONCEPT','EP_ER','BD','TD','ED'];
@@ -101,18 +101,473 @@ const dRecBody=(rec,id,project,kind,data)=>{const o={id:id,project:project,kind:
 let D_STALE={},D_NUM_PEND={};   // D_NUM_PEND : 번호 넣기 거절 뒤 다시 채울 내 입력 (기록 ID → 번호)
 const dStaleKey=r=>r&&r.id&&r.baseUpdated?r.id+'|'+r.baseUpdated:'';
 const dStaleErr=x=>{const e=new Error(x.message||'');e.code=x.code;e.resp=x.resp;return e};
-async function dApiSave(action,payload){
+async function dApiSave(action,payload,opt){
   if(action==='d_save'){const k=dStaleKey(payload.record);if(k&&D_STALE[k])throw dStaleErr(D_STALE[k]);
-    try{return await api(action,payload)}catch(e){if(k&&isStale(e))D_STALE[k]={message:e.message,code:e.code,resp:e.resp};throw e}}
+    try{return await api(action,payload,opt)}catch(e){if(k&&isStale(e))D_STALE[k]={message:e.message,code:e.code,resp:e.resp};throw e}}
   const R=payload.records||[],res=new Array(R.length),send=[];   // d_save_many : 막힌 건은 보내지 않고 건별 거절 결과로 돌려준다
   R.forEach((r,i)=>{const k=dStaleKey(r),x=k&&D_STALE[k];if(x)res[i]=Object.assign({},x.resp||{},{code:x.code,error:x.message});else send.push(i)});
-  if(send.length){const j=await api(action,Object.assign({},payload,{records:send.map(i=>R[i])}));
+  if(send.length){const j=await api(action,Object.assign({},payload,{records:send.map(i=>R[i])}),opt);
     send.forEach((i,n)=>{const x=(j.results||[])[n]||{},k=dStaleKey(R[i]);res[i]=x;if(k&&(x.code==='STALE'||x.code==='REV_REQUIRED'))D_STALE[k]={message:x.error,code:x.code,resp:x}})}
   return {ok:true,results:res}}
+/** T010: 설계도서 먼저 보여 주기 + 0.8초 모으기 (d_save_many) 엔진 */
+const D_SAVE_BATCH_MS=800,D_SAVE_MAX_WAIT_MS=1600;
+let D_OPT_SEQ=0,D_SAVE_TIMER=null,D_SAVE_FIRST_AT=0,D_OPT_FLUSH_P=null;
+const D_SAVE_Q=[],D_INFLIGHT_IDS=new Set(),D_OPT_PREV=Object.create(null),D_OPT_ID_MAP=Object.create(null);
+const D_OPT_ROLL_SEQ=Object.create(null);   // T010 (V1R4B-03): 기록별 되돌림 횟수 (앞선 저장 배출 성공 여부 확인용)
+const dClone=o=>o==null?o:JSON.parse(JSON.stringify(o));
+const dIsOptSaving=id=>!!(id&&DS.optSaving&&DS.optSaving[id]);
+const dSiteHasOptSaving=site=>!!(site&&DS.optSaving&&Object.keys(DS.optSaving).some(k=>DS.optSaving[k]&&DS.optSaving[k].site===site));
+function dOptServerBase(id){
+  const orig=D_OPT_PREV[id];
+  if(!orig||orig.isNew)return null;
+  return orig;
+}
+function dOptHasPending(){return D_SAVE_Q.length>0||D_INFLIGHT_IDS.size>0||Object.keys(DS.optSaving).length>0}
+function dOptCancelAll(){
+  if(D_SAVE_TIMER){clearTimeout(D_SAVE_TIMER);D_SAVE_TIMER=null}
+  D_SAVE_FIRST_AT=0;D_SAVE_Q.length=0;D_INFLIGHT_IDS.clear();
+  Object.keys(DS.optSaving).forEach(k=>{delete DS.optSaving[k]});
+  Object.keys(D_OPT_PREV).forEach(k=>{delete D_OPT_PREV[k]});
+  Object.keys(D_OPT_ID_MAP).forEach(k=>{delete D_OPT_ID_MAP[k]});
+  DS._srvLatest=Object.create(null);DS._srvDeleted=Object.create(null);
+}
+function dOptEnqueue(item){
+  const sk=dStaleKey(item.record);
+  if(sk&&D_STALE[sk]){
+    const err=dStaleErr(D_STALE[sk]);
+    if(item.onStaleBlocked)item.onStaleBlocked(err);
+    else if(item.onRollback)item.onRollback(err);
+    return false;
+  }
+  if(!DS.recs)DS.recs=[];
+  if(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale)item.fromStaleCache=true;
+  const id=item.id,nowIso=new Date().toISOString();
+  if(!Object.prototype.hasOwnProperty.call(D_OPT_PREV,id)){
+    if(item.isNew)D_OPT_PREV[id]={isNew:true};
+    else{
+      const cur=DS.recs.find(x=>x.id===id)||item.prevRec;
+      D_OPT_PREV[id]=cur?dClone(cur):{isNew:true};
+    }
+  }
+  if(item.isNew){
+    const idx=DS.recs.findIndex(x=>x.id===id);
+    const optRec={id:id,project:item.site,kind:item.kind,data:dClone(item.record.data),created:nowIso,updated:'',_optTemp:true};
+    if(idx>=0)DS.recs[idx]=optRec;else DS.recs.push(optRec);
+  }else{
+    const idx=DS.recs.findIndex(x=>x.id===id);
+    const baseRec=idx>=0?DS.recs[idx]:item.prevRec;
+    const optRec=Object.assign({},baseRec||{id:id,project:item.site,kind:item.kind,created:nowIso,updated:''},{data:dClone(item.record.data)});
+    if(idx>=0)DS.recs[idx]=optRec;else DS.recs.push(optRec);
+  }
+  DS.optSaving[id]={site:item.site,kind:item.kind,isNew:!!item.isNew,label:item.label||'저장 중',startedAt:performance.now()};
+  dFinalReset();
+  const qIdx=D_SAVE_Q.findIndex(q=>q.id===id);
+  if(qIdx>=0){
+    const prev=D_SAVE_Q[qIdx];
+    prev.record=Object.assign({},prev.record,{data:dClone(item.record.data)});
+    prev.copyText=item.copyText||prev.copyText;
+    prev.onCommit=item.onCommit||prev.onCommit;
+    if(item.onRollback){
+      prev.onRollback=item.onRollback;
+      prev.onBaseAdvance=item.onBaseAdvance||null;
+      prev.modalRecId=item.modalRecId||'';
+      prev.onModalBatchRollback=item.onModalBatchRollback||null;
+    }else{
+      if(item.onBaseAdvance)prev.onBaseAdvance=item.onBaseAdvance;
+      if(item.modalRecId!==undefined)prev.modalRecId=item.modalRecId;
+      if(item.onModalBatchRollback!==undefined)prev.onModalBatchRollback=item.onModalBatchRollback;
+    }
+    prev.uiMs=item.uiMs!=null?item.uiMs:prev.uiMs;
+    if(item.fromStaleCache)prev.fromStaleCache=true;
+    if(item.numberVal!==undefined)prev.numberVal=item.numberVal;
+  }else{
+    D_SAVE_Q.push(item);
+  }
+  if(!D_SAVE_FIRST_AT)D_SAVE_FIRST_AT=Date.now();
+  if(D_SAVE_TIMER){clearTimeout(D_SAVE_TIMER);D_SAVE_TIMER=null}
+  const waitMs=Math.min(D_SAVE_BATCH_MS,Math.max(0,D_SAVE_MAX_WAIT_MS-(Date.now()-D_SAVE_FIRST_AT)));
+  D_SAVE_TIMER=setTimeout(()=>{D_SAVE_TIMER=null;dOptFlush()},waitMs);
+  return true;
+}
+async function dOptFlushNow(){
+  if(D_SAVE_TIMER){clearTimeout(D_SAVE_TIMER);D_SAVE_TIMER=null}
+  D_SAVE_FIRST_AT=0;
+  let guard=0;
+  while((D_SAVE_Q.length||D_OPT_FLUSH_P)&&guard++<10){
+    if(D_OPT_FLUSH_P){try{await D_OPT_FLUSH_P}catch(e){}}
+    if(D_SAVE_Q.length)await dOptFlush();
+  }
+}
+function dOptRestoreStateOne(it){
+  const id=it.id,orig=D_OPT_PREV[id];
+  D_OPT_ROLL_SEQ[id]=(D_OPT_ROLL_SEQ[id]||0)+1;
+  if(!DS.recs)DS.recs=[];
+  const idx=DS.recs.findIndex(x=>x.id===id);
+  if(orig&&orig.isNew){if(idx>=0)DS.recs.splice(idx,1)}
+  else if(DS._srvDeleted[id]){if(idx>=0)DS.recs.splice(idx,1)}
+  else if(DS._srvLatest[id]){if(idx>=0)DS.recs[idx]=dClone(DS._srvLatest[id]);else DS.recs.push(dClone(DS._srvLatest[id]))}
+  else if(orig){if(idx>=0)DS.recs[idx]=dClone(orig);else DS.recs.push(dClone(orig))}
+  delete DS.optSaving[id];delete D_OPT_PREV[id];delete DS._srvLatest[id];delete DS._srvDeleted[id];
+}
+function dOptRollbackBatch(rolled){
+  if(!rolled||!rolled.length)return;
+  if(rolled.length===1){dOptRollbackOne(rolled[0].it,rolled[0].err);return}
+  rolled.forEach(({it})=>{
+    dOptRestoreStateOne(it);
+    if(it.numberVal!==undefined)D_NUM_PEND[it.id]=it.numberVal;
+  });
+  dFinalReset();
+  if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+  if(view==='design')renderDesign();else if(typeof updPmLink==='function'){updPmLink();if(view==='board')render()}
+  if(typeof dWinRefresh==='function')dWinRefresh();
+  const wOpen=typeof dWin==='function'?dWin():null;
+  const openRecId=wOpen&&wOpen.dlg&&wOpen.dlg.open?wOpen.dlg._optRecId:'';
+  const modalRolled=[],bgRolled=[];
+  rolled.forEach(x=>{
+    if(openRecId&&x.it.modalRecId&&x.it.modalRecId===openRecId&&typeof x.it.onModalBatchRollback==='function')modalRolled.push(x);
+    else bgRolled.push(x);
+  });
+  if(modalRolled.length)modalRolled[0].it.onModalBatchRollback(modalRolled);
+  if(!bgRolled.length)return;
+  const hasStale=bgRolled.some(x=>isStale(x.err));
+  const list=bgRolled.map(({it,err})=>{
+    const who=it.copyText?String(it.copyText).split('\n')[0]:(D_KIND_NAME[it.kind]||it.kind)+' '+it.id;
+    const why=isStale(err)?staleMsg(err):dErrMsg(err);
+    return who+' : '+why;
+  });
+  const allCopy=bgRolled.map(({it,err})=>{
+    const why=isStale(err)?staleMsg(err):dErrMsg(err);
+    return (it.copyText||((D_KIND_NAME[it.kind]||it.kind)+' '+it.id))+'\n사유 : '+why;
+  }).join('\n\n');
+  const numItems=bgRolled.filter(x=>x.it.numberVal!==undefined);
+  const headMsg=hasStale?'설계도서 '+bgRolled.length+'건 중 다른 사람이 먼저 고쳤거나 저장에 실패해 되돌렸습니다. 새로 고침 뒤 다시 저장해 주세요.':'설계도서 '+bgRolled.length+'건 저장에 실패해 되돌렸습니다.';
+  const btns=[];
+  if(hasStale){
+    btns.push({text:'새로 고침',cls:'primary',onClick:async ev=>{
+      const b=ev&&ev.currentTarget;if(b){if(b.disabled)return;b.disabled=true}
+      try{
+        numItems.forEach(({it})=>{D_NUM_PEND[it.id]=it.numberVal});
+        if(await dReload()){topBandHide();setSave('새 내용을 불러왔습니다.');renderDesign()}
+      }finally{if(b&&b.isConnected)b.disabled=false}
+    }});
+  }
+  btns.push({text:'내 입력 전체 복사',onClick:()=>copyText(allCopy,'내 입력을 복사했습니다.')});
+  topBand(headMsg,btns,list,'design');
+  setSave(headMsg,true);
+}
+async function dOptCheckStaleCache(myGen){
+  const needSrv=typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale;
+  if(needSrv){
+    setSave('최신 판을 확인하는 중');
+    if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
+    if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    if(CACHE_STATE.dsStale){
+      try{
+        const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};
+        const d=await api('d_data',pay,{flow:'보관본 판 확인'});
+        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+        CACHE_STATE.dsStale=false;
+        if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);
+        dApplyDeltaOrFull(d,{fromCache:true,keepOpt:true});
+      }catch(e){
+        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+        // 확인 실패 시 dsStale 유지 및 미확인 저장 차단 (낡은 덮어쓰기 방지)
+        const err=new Error('최신 판을 확인하지 못해 저장을 중단했습니다: '+dErrMsg(e));
+        const aborted=[];
+        for(let i=D_SAVE_Q.length-1;i>=0;i--){
+          if(!D_INFLIGHT_IDS.has(D_SAVE_Q[i].id)){aborted.unshift({it:D_SAVE_Q[i],err:err});D_SAVE_Q.splice(i,1)}
+        }
+        if(aborted.length)dOptRollbackBatch(aborted);
+        return false;
+      }
+    }
+  }
+  // 보관본 확인 결과(또는 0.8초 대기 중 boot 완료로 수신된 최신 판) 이미 서버에서 바뀐 기록은 보내기 전에 STALE 거절
+  const staleRolled=[];
+  for(let i=D_SAVE_Q.length-1;i>=0;i--){
+    const it=D_SAVE_Q[i];
+    if(it.isNew||!it.record)continue;
+    const srvDel=!!DS._srvDeleted[it.id],srvRec=DS._srvLatest[it.id],preRec=D_OPT_PREV[it.id];
+    const baseU=String(it.record.baseUpdated||'');
+    const srvU=srvRec?String(srvRec.updated||''):'';
+    const preU=preRec&&!preRec.isNew?String(preRec.updated||''):'';
+    const srvChg=!!(srvRec&&(srvU!==baseU||(!baseU&&!srvU&&preRec&&!preRec.isNew&&JSON.stringify(srvRec.data)!==JSON.stringify(preRec.data))));
+    const preStale=!!(preRec&&!preRec.isNew&&preU!==baseU&&(it.fromStaleCache||baseU));
+    if(srvDel||srvChg||preStale){
+      const latest=srvRec||(preStale?preRec:null);
+      D_SAVE_Q.splice(i,1);
+      const err=new Error('보관된 지난 화면이 낡았습니다. 다른 사람이 먼저 고쳤습니다. 새로 고침 뒤 다시 저장해 주세요.');
+      err.code='STALE';err.resp={code:'STALE',by:(latest&&latest.data&&latest.data.updatedBy)||'',at:(latest&&latest.updated)||''};
+      const sk=dStaleKey(it.record);if(sk)D_STALE[sk]={message:err.message,code:err.code,resp:err.resp};
+      staleRolled.unshift({it,err});
+    }
+  }
+  if(staleRolled.length)dOptRollbackBatch(staleRolled);
+  return true;
+}
+function dOptRollbackOne(it,err){
+  dOptRestoreStateOne(it);
+  dFinalReset();
+  if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+  if(view==='design')renderDesign();else if(typeof updPmLink==='function'){updPmLink();if(view==='board')render()}
+  if(it.onRollback)it.onRollback(err);
+  if(typeof dWinRefresh==='function')dWinRefresh();
+}
+async function dOptFlush(){
+  if(D_SAVE_TIMER){clearTimeout(D_SAVE_TIMER);D_SAVE_TIMER=null}
+  D_SAVE_FIRST_AT=0;
+  if(!D_SAVE_Q.length)return;
+  if(D_OPT_FLUSH_P){
+    try{await D_OPT_FLUSH_P}catch(e){}
+    if(D_SAVE_Q.length)return dOptFlush();
+    return;
+  }
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+  const run=(async()=>{
+    const okPre=await dOptCheckStaleCache(myGen);
+    if(!okPre||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
+    const ready=[];
+    for(let i=0;i<D_SAVE_Q.length;i++){
+      if(!D_INFLIGHT_IDS.has(D_SAVE_Q[i].id)){ready.push(D_SAVE_Q[i]);D_SAVE_Q.splice(i,1);i--}
+    }
+    if(!ready.length)return;
+    ready.forEach(it=>{
+      D_INFLIGHT_IDS.add(it.id);
+      const sd=it.record&&it.record.data;
+      if(sd&&typeof sd.supersedes==='string'&&sd.supersedes.indexOf('~opt_')===0){
+        const mp=D_OPT_ID_MAP[sd.supersedes];
+        if(mp&&dRec(mp))sd.supersedes=mp;else delete sd.supersedes;
+      }
+    });
+    const tS=performance.now();
+    let results=null;
+    try{
+      if(ready.length===1){
+        try{
+          const r=await dApiSave('d_save',{record:ready[0].record},{flow:'도서 저장',bg:true});
+          results=[{record:r.record}];
+        }catch(e){results=[{error:e.message,code:e.code,resp:e.resp,errObj:e}]}
+      }else{
+        results=[];
+        for(let i=0;i<ready.length;i+=50){
+          const part=ready.slice(i,i+50);
+          try{
+            const r=await dApiSave('d_save_many',{records:part.map(x=>x.record)},{flow:'도서 저장 (묶음)',bg:true});
+            const arr=Array.isArray(r.results)?r.results:[];
+            part.forEach((_,k)=>results.push(arr[k]||{error:'저장 결과를 받지 못했습니다.'}));
+          }catch(e){part.forEach(()=>results.push({error:e.message,code:e.code,resp:e.resp,errObj:e}))}
+        }
+      }
+    }finally{
+      ready.forEach(it=>D_INFLIGHT_IDS.delete(it.id));
+    }
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(!Array.isArray(DS.recs))return;
+    const srvMs=Math.round(performance.now()-tS);
+    let okCnt=0,failCnt=0,lastOkMsg='';
+    const rolled=[];
+    ready.forEach((it,k)=>{
+      const res=(results&&results[k])||{error:'저장 결과를 받지 못했습니다.'};
+      const qNextIdx=D_SAVE_Q.findIndex(q=>q.id===it.id);
+      const qNext=qNextIdx>=0?D_SAVE_Q[qNextIdx]:null;
+      if(res&&res.record&&!res.error&&!res.code){
+        okCnt++;
+        const oldId=it.id,newId=res.record.id;
+        if(oldId!==newId)D_OPT_ID_MAP[oldId]=newId;
+        const idx=DS.recs.findIndex(x=>x.id===oldId||x.id===newId);
+        delete DS._srvLatest[oldId];delete DS._srvDeleted[oldId];
+        if(qNext){
+          // 전송 중 2차 편집이 쌓였으면 1차 응답으로 2차 화면을 덮어쓰지 않고, 실 ID · updated 만 갱신
+          const keepOpt=Object.assign({},res.record,{data:dClone(qNext.record.data)});
+          delete keepOpt._optTemp;
+          if(idx>=0)DS.recs[idx]=keepOpt;else DS.recs.push(keepOpt);
+          qNext.id=newId;qNext.isNew=false;qNext.record=Object.assign({},qNext.record,{id:newId,baseUpdated:res.record.updated||''});
+          if(typeof qNext.onBaseAdvance==='function')qNext.onBaseAdvance(res.record.updated||'',qNext.record);
+          delete D_OPT_PREV[oldId];D_OPT_PREV[newId]=dClone(res.record);
+          if(oldId!==newId&&DS.optSaving[oldId]){DS.optSaving[newId]=DS.optSaving[oldId];delete DS.optSaving[oldId]}
+          const wOwn=typeof dWin==='function'?dWin():null;
+          if(wOwn&&typeof wOwn._onOwnOptCommit==='function')wOwn._onOwnOptCommit(keepOpt);
+        }else{
+          if(idx>=0)DS.recs[idx]=res.record;else DS.recs.push(res.record);
+          delete DS.optSaving[oldId];delete D_OPT_PREV[oldId];
+          const wOwn=typeof dWin==='function'?dWin():null;
+          if(wOwn&&typeof wOwn._onOwnOptCommit==='function')wOwn._onOwnOptCommit(res.record);
+        }
+        if(it.onCommit){const m=it.onCommit(res.record);if(typeof m==='string'&&m)lastOkMsg=m}
+      }else{
+        failCnt++;
+        const err=res.errObj||(()=>{const e=new Error(res.error||'저장하지 못했습니다.');if(res.code)e.code=res.code;e.resp=res.resp||res;return e})();
+        if(qNext){
+          D_SAVE_Q.splice(qNextIdx,1);
+          // 1차 실패 시 전송 중 들어온 2차 최신 입력(qNext)을 무음 유실하지 않고 2차 기준으로 복구 · 롤백
+          rolled.push({it:qNext,err:err});
+        }else{
+          rolled.push({it,err});
+        }
+      }
+    });
+    dFinalReset();
+    if(rolled.length){
+      dOptRollbackBatch(rolled);
+    }else{
+      if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+      if(view==='design')renderDesign();else if(typeof updPmLink==='function'){updPmLink();if(view==='board')render()}
+      if(okCnt&&!dOptHasPending()&&lastOkMsg)setSave(lastOkMsg);
+      else if(okCnt>1&&!dOptHasPending())setSave('설계도서 '+okCnt+'건을 저장했습니다.');
+    }
+    if(typeof dWinRefresh==='function')dWinRefresh();
+    const maxUi=ready.reduce((a,x)=>Math.max(a,Number(x.uiMs)||0),0);
+    if(typeof perfFlow==='function')perfFlow(ready.length>=2?'도서 저장 (0.8초 합침)':'도서 저장',Math.ceil(ready.length/50),0,maxUi,(ready.length>=2?'d_save_many '+ready.length+'건':'d_save 1건')+(failCnt?' (실패 '+failCnt+')':''),srvMs);
+  })();
+  D_OPT_FLUSH_P=run;
+  try{await run}finally{if(D_OPT_FLUSH_P===run)D_OPT_FLUSH_P=null}
+  if(D_SAVE_Q.length&&!D_SAVE_TIMER&&!(typeof BRD_SESSION_GEN==='number'&&myGen!==BRD_SESSION_GEN))dOptFlush();
+}
+function dHydrateCache(c){
+  if(!c||!Array.isArray(c.records)||(c.perm&&c.perm.external))return false;
+  DS.recs=c.records;DS.perm=c.perm||DS.perm;DS.ver=c.version||DS.ver;DS.since=c.since||'';DS.err='';dFinalReset();
+  return true;
+}
+function dApplyDeltaOrFull(d,opt){
+  opt=opt||{};
+  if(!d)return false;
+  if(d.error){if(!DS.recs)DS.err=d.error;return true}
+  if(d.same===true){if(d.since)DS.since=d.since;if(d.perm)DS.perm=d.perm;else if(typeof PERMS!=='undefined'&&PERMS&&Array.isArray(PERMS.sites))DS.perm=PERMS;DS.syncedAt=Date.now();if(!opt.fromCache&&typeof llSyncPerm==='function')llSyncPerm(true);return false}
+  if(d.delta===true){
+    if(!Array.isArray(DS.recs))DS.recs=[];
+    const delSet=new Set(d.deleted||[]),up=d.records||[];
+    let chg=false;
+    if(delSet.size){
+      delSet.forEach(id=>{if(dIsOptSaving(id))DS._srvDeleted[id]=true});
+      const before=DS.recs.length;
+      DS.recs=DS.recs.filter(r=>!delSet.has(r.id)||dIsOptSaving(r.id));
+      if(DS.recs.length!==before)chg=true;
+    }
+    up.forEach(r=>{
+      if(!r||!r.id)return;
+      if(dIsOptSaving(r.id)){DS._srvLatest[r.id]=r;return}
+      const i=DS.recs.findIndex(x=>x.id===r.id);
+      if(i>=0){if(JSON.stringify(DS.recs[i])!==JSON.stringify(r)){DS.recs[i]=r;chg=true}}
+      else{DS.recs.push(r);chg=true}
+    });
+    if(d.since)DS.since=d.since;
+    if(d.perm){DS.perm=d.perm;if(!opt.fromCache&&typeof llSyncPerm==='function')llSyncPerm(true)}
+    if(d.version)DS.ver=d.version;
+    DS.syncedAt=Date.now();
+    if(chg)dFinalReset();
+    if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+    return chg;
+  }
+  if(Array.isArray(d.records)){
+    const hadOpt=Object.keys(DS.optSaving).length>0&&opt.keepOpt!==false;
+    const canonMap=arr=>{const m=Object.create(null);(arr||[]).forEach(r=>{if(r&&r.id&&!r._optTemp)m[r.id]=r});return m};
+    const curSrvMap=opt.fromCache&&Array.isArray(DS.recs)?(()=>{
+      const m=Object.create(null);
+      DS.recs.forEach(r=>{
+        if(!r||!r.id||r._optTemp)return;
+        if(dIsOptSaving(r.id)){
+          if(DS._srvDeleted&&DS._srvDeleted[r.id])return;
+          const b=(DS._srvLatest&&DS._srvLatest[r.id])||dOptServerBase(r.id);
+          if(b)m[r.id]=b;
+          return;
+        }
+        m[r.id]=r;
+      });
+      return m;
+    })():null;
+    const prevSig=opt.fromCache&&Array.isArray(DS.recs)?DS.recs.length+'|'+(DS.since||''):'';
+    if(hadOpt){
+      const newById=Object.create(null);d.records.forEach(r=>{if(r&&r.id)newById[r.id]=r});
+      Object.keys(DS.optSaving).forEach(id=>{
+        if(DS.optSaving[id].isNew)return;
+        if(newById[id])DS._srvLatest[id]=newById[id];else DS._srvDeleted[id]=true;
+      });
+      const optRows=DS.recs.filter(r=>r&&dIsOptSaving(r.id));
+      const merged=d.records.filter(r=>!dIsOptSaving(r.id)).concat(optRows);
+      DS.recs=merged;if(d.perm){DS.perm=d.perm;if(!opt.fromCache&&typeof llSyncPerm==='function')llSyncPerm(true)}if(d.version)DS.ver=d.version;if(d.since)DS.since=d.since;DS.syncedAt=Date.now();dFinalReset();
+    }else{
+      dApplyRecs(d,!opt.fromCache);
+      if(d.since)DS.since=d.since;
+      DS.syncedAt=Date.now();
+    }
+    if(!opt.noCacheSave&&typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+    if(opt.forceDiff&&opt.fromCache&&curSrvMap){
+      const nextMap=canonMap(d.records);
+      const ks1=Object.keys(curSrvMap),ks2=Object.keys(nextMap);
+      if(ks1.length!==ks2.length)return true;
+      for(let i=0;i<ks2.length;i++){const k=ks2[i];if(!curSrvMap[k]||JSON.stringify(curSrvMap[k])!==JSON.stringify(nextMap[k]))return true}
+      return false;
+    }
+    const nextSig=(DS.recs||[]).length+'|'+(DS.since||'');
+    return !(opt.fromCache&&prevSig&&DS.since&&prevSig===nextSig);
+  }
+  return false;
+}
+function dApplyBoot(d,opt){
+  if(!d)return false;
+  if(d.error){if(!DS.recs)DS.err=d.error;return true}
+  if(d.mode==='summary'){
+    if(!DS.recs&&Array.isArray(d.sites)){DS.recs=d.sites;DS.ver=d.version||DS.ver;dFinalReset()}
+    return true;
+  }
+  return dApplyDeltaOrFull(d,opt);
+}
+async function dSyncSince(reason,opt){
+  opt=opt||{};
+  if(typeof KEY==='undefined'||!KEY||typeof SRV_T162==='undefined'||!SRV_T162||!DS.since||DS.loading||DS.deleting)return false;
+  if(!opt.force&&Date.now()-(DS.syncedAt||0)<2000)return false;
+  if(DS.syncP)return DS.syncP;
+  const tS=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+  DS.syncP=(async()=>{
+    try{
+      const d=await api('d_data',{since:DS.since},{flow:reason||'탭 이동',bg:true});
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      const srvMs=Math.round(performance.now()-tS);
+      const chg=dApplyDeltaOrFull(d,{fromCache:true,keepOpt:true});
+      if(chg){
+        if(view==='design')renderDesign();
+        else if(typeof updPmLink==='function'){updPmLink();if(view==='board')render()}
+      }
+      if(typeof perfFlow==='function')perfFlow(reason||'탭 이동 (since)',1,0,0,d.same?'변동 없음 (122B)':d.delta?'부분 갱신 ('+(d.records||[]).length+'건)':'전체',srvMs);
+      return chg;
+    }catch(e){return false}
+    finally{DS.syncP=null}
+  })();
+  return DS.syncP;
+}
+function dOnCrossTabCache(c){
+  if(!c||!Array.isArray(c.records)||(c.perm&&c.perm.external))return;
+  if(!Array.isArray(DS.recs))return;
+  // 서버 확정본 기준 ID별 대조(배열 순서·진행 중 낙관 편집과 무관) 및 localStorage 재기록 금지로 핑퐁 폭주 원천 차단
+  const curMap=Object.create(null);
+  DS.recs.forEach(r=>{
+    if(!r||!r.id||r._optTemp)return;
+    if(dIsOptSaving(r.id)){
+      if(DS._srvDeleted&&DS._srvDeleted[r.id])return;
+      const b=(DS._srvLatest&&DS._srvLatest[r.id])||dOptServerBase(r.id);
+      if(b)curMap[r.id]=b;
+      return;
+    }
+    curMap[r.id]=r;
+  });
+  const incMap=Object.create(null);
+  c.records.forEach(r=>{if(r&&r.id&&!r._optTemp)incMap[r.id]=r});
+  const ks1=Object.keys(curMap),ks2=Object.keys(incMap);
+  let sameRecs=ks1.length===ks2.length;
+  if(sameRecs){for(let i=0;i<ks2.length;i++){const k=ks2[i];if(!curMap[k]||JSON.stringify(curMap[k])!==JSON.stringify(incMap[k])){sameRecs=false;break}}}
+  if(sameRecs&&(!c.since||c.since===DS.since))return;
+  const chg=dApplyDeltaOrFull({records:c.records,perm:c.perm,version:c.version,since:c.since||DS.since||''},{fromCache:true,keepOpt:true,forceDiff:true,noCacheSave:true});
+  if(chg){
+    if(view==='design')renderDesign();
+    else if(typeof updPmLink==='function'){updPmLink();if(view==='board')render()}
+    setSave('다른 탭의 변경을 반영했습니다.');
+  }
+}
 /** T007 fix4 (V1R4-05): d_data 새 기록 반영 공통 처리 (D_STALE 초기화 · D_NUM_PEND 선점·삭제 정리 · 필요 시 낡은 설계도서 띠 숨김) */
 function dApplyRecs(d,clearBand){
   const prev={};Object.keys(D_NUM_PEND).forEach(id=>{const r=dRec(id);prev[id]=(r&&r.data&&r.data.title)||id});
   D_STALE={};DS.recs=d.records;DS.perm=d.perm;DS.ver=d.version||(clearBand?'이전 버전':DS.ver);dFinalReset();
+  if(d.perm&&typeof llSyncPerm==='function')llSyncPerm(true);
   const notes=[];
   Object.keys(D_NUM_PEND).forEach(id=>{const v=D_NUM_PEND[id],nr=dRec(id),no=nr?dDrawNo(nr.data):'';
     if(!nr||no){delete D_NUM_PEND[id];const nm=(nr&&nr.data&&nr.data.title)||prev[id]||id;
@@ -126,7 +581,23 @@ function dApplyRecs(d,clearBand){
   if(clearBand&&sb&&!sb.hidden&&sb.dataset.o==='design'&&!(sb.dataset.numpend&&D_NUM_PEND[sb.dataset.numpend])){topBandHide();setSave('새 내용을 불러왔습니다.')}
 }
 /** 화면 그림은 그대로 두고 기록만 다시 받는다 (창 · 가져오기 목록의 내 입력 유지) */
-async function dReload(){try{const d=await api('d_data');dApplyRecs(d,false);return true}catch(e){setSave('불러오지 못했습니다: '+e.message,true);return false}}
+async function dReload(opt){
+  opt=opt||{};
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0,tS=performance.now();
+  try{
+    if(opt.flush!==false&&dOptHasPending())await dOptFlushNow();
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    const pay=(typeof SRV_T162!=='undefined'&&SRV_T162)?{fresh:true,tok:true}:{};
+    const d=await api('d_data',pay,{flow:'설계도서 새로 고침'});
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    dApplyRecs(d,false);if(d.since)DS.since=d.since;DS.syncedAt=Date.now();
+    if(typeof CACHE_STATE!=='undefined'){CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false)}
+    if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+    const ms=Math.round(performance.now()-tS);
+    if(typeof perfFlow==='function')perfFlow('설계도서 새로 고침',1,ms,ms,'전체 갱신',ms);
+    return true;
+  }catch(e){if(typeof BRD_SESSION_GEN==='number'&&myGen!==BRD_SESSION_GEN)return false;setSave('불러오지 못했습니다: '+e.message,true);return false}
+}
 /** 창 밖 동작의 거절 : 화면 위쪽 띠 "○○ 님이 hh:mm 에 먼저 고쳤습니다..." + [새로 고침] [내 입력 복사]. refresh 가 없으면 기록을 다시 받고 화면을 다시 그림 (T007 fix4 V1R4-07: 불러오기 성공 뒤에만 띠 숨김 + 중복 클릭 방지) */
 function dStaleTop(e,copy,refresh){const m=staleMsg(e);
   const sb=topBand(m,[{text:'새로 고침',cls:'primary',onClick:async ev=>{const b=ev&&ev.currentTarget;if(b){if(b.disabled)return;b.disabled=true}
@@ -179,15 +650,32 @@ function dCsv(name,head,rows){
 }
 
 /* ---------- 불러오기와 전환 ---------- */
-function loadDesign(){
+function loadDesign(opt){
+  opt=opt||{};
   if(DS.loading)return DS.loading;   // 같은 불러오기를 두 번 보내지 않는다
-  DS.err='';$('design').innerHTML='<div class="dbox">설계도서를 불러오는 중</div>';
-  return DS.loading=(async()=>{try{const d=await api('d_data');dApplyRecs(d,true)}catch(e){DS.recs=null;DS.err=e.message}finally{DS.loading=null}})();
+  DS.err='';if(!opt.bg&&!DS.recs)$('design').innerHTML='<div class="dbox">설계도서를 불러오는 중</div>';
+  const tS=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+  return DS.loading=(async()=>{
+    try{
+      if(opt.fresh&&dOptHasPending())await dOptFlushNow();
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      const pay=(typeof SRV_T162!=='undefined'&&SRV_T162)?(opt.fresh?{fresh:true,tok:true}:{tok:true}):{};
+      const d=await api('d_data',pay,{flow:opt.fresh?'새로 고침 (설계도서)':'설계도서 불러오기',bg:!!opt.bg});
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      dApplyRecs(d,!opt.bg);if(d.since)DS.since=d.since;DS.syncedAt=Date.now();
+      if(typeof CACHE_STATE!=='undefined'){CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false)}
+      if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+      if(opt.fresh&&typeof perfFlow==='function'){const ms=Math.round(performance.now()-tS);perfFlow('새로 고침 (설계도서 fresh)',1,ms,ms,'전체 갱신',ms)}
+      return true;
+    }catch(e){if(!DS.recs)DS.recs=null;DS.err=e.message;return false}finally{DS.loading=null}
+  })();
 }
 async function showDesign(){
   if(D_ADMIN[DS.page])DS.page=DS.back&&!D_ADMIN[DS.back.page]?DS.back.page:'list';document.body.classList.remove('admin');
-  view='design';document.body.classList.remove('home');document.body.classList.add('design');setTabs();
-  if(!DS.recs)await loadDesign();renderDesign();if(typeof navPush==='function')navPush();
+  view='design';document.body.classList.remove('home','lessons');document.body.classList.add('design');if(typeof llLbClose==='function')llLbClose();setTabs();   // T014: 레슨스런드에서 오면 그 화면을 닫는다
+  if(!DS.recs)await loadDesign();
+  renderDesign();if(typeof navPush==='function')navPush();
+  if(DS.recs&&typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since&&!(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.revalidating))dSyncSince('탭 이동');
 }
 /** 관리자 화면 (오른쪽 위 관리자 메뉴에서 연다) */
 const D_ADMIN={keys:'열쇠 관리',access:'접속 기록',aiuse:'AI 사용량'};
@@ -195,11 +683,11 @@ function showAdmin(page){
   if(!dP().all)return;
   if(!D_ADMIN[DS.page]){DS.back={view:view,page:DS.page||'list'};DS.keysAt=0;DS.keysP=null}   // T001-V1-03 · T001-V1R3-02 (받는 중 요청도 버림): 바깥에서 새로 들어오면 열쇠 목록을 새로 받는다
   else if(page===DS.page){DS.keysAt=0;DS.keysP=null}   // T001-V1R2-03 · T001-V1R3-02: 보고 있는 메뉴를 다시 누르면 새로 받는다 (원본과 같음)
-  DS.page=page;view='design';document.body.classList.remove('home');document.body.classList.add('design','admin');
-  $('tabPM').setAttribute('aria-pressed','false');$('tabDS').setAttribute('aria-pressed','false');renderDesign();$('design').scrollTop=0;
+  DS.page=page;view='design';document.body.classList.remove('home','lessons');document.body.classList.add('design','admin');if(typeof llLbClose==='function')llLbClose();
+  $('tabPM').setAttribute('aria-pressed','false');$('tabDS').setAttribute('aria-pressed','false');updHomeGo();renderDesign();$('design').scrollTop=0;   // T016: 관리자 화면에서도 [프로젝트] 탭 = 전체 현황 표시
 }
 function adminBack(){const b=DS.back||{view:'home',page:'list'};document.body.classList.remove('admin');DS.page=b.page;
-  if(b.view==='design')showDesign();else if(b.view==='board'){document.body.classList.remove('design');showBoard()}else{document.body.classList.remove('design');showHome()}}
+  if(b.view==='design')showDesign();else if(b.view==='board'){document.body.classList.remove('design');showBoard()}else if(b.view==='lessons'&&typeof llShow==='function'){document.body.classList.remove('design');llShow()}else{document.body.classList.remove('design');showHome()}}   // T014: 레슨스런드에서 연 관리자 화면은 레슨스런드로 돌아간다
 /** 설계도서 → 프로젝트 일정표로 갈 때, 돌아올 자리를 기억 */
 function dToPM(s,p){const pg=DS.page,st=DS.site,sub=DS.sub,ik=DS.ik,top=$('design').scrollTop;
   (DS.subOf=DS.subOf||{})[st]=sub;DS.topOf=DS.topOf||{};DS.topOf[st]=top;
@@ -215,9 +703,10 @@ function dCrumb(P){const c=$('dcrumb'),r=$('dcrumbR');if(!c)return;c.innerHTML='
     sel.onchange=()=>{(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;dGo('site',sel.value,(DS.subOf[sel.value])||'overview')};
     c.append(el('span','csep','›'),sel);
     const s=dRec(DS.site),pj=typeof projOfSite==='function'?projOfSite(DS.site):[];
-    if(s&&!P.external)pj.forEach(p=>{const b=el('button','xlink','⇄ 일정표 '+esc(p));b.type='button';b.title='프로젝트 관리에서 '+p+' 일정표 열기';b.onclick=()=>dToPM(s,p);c.append(b)})}
+    if(s&&!P.external)pj.forEach(p=>{const b=el('button','xlink','⇄ 일정표 '+esc(p));b.type='button';b.title='프로젝트 관리에서 '+p+' 일정표 열기';b.onclick=()=>dToPM(s,p);c.append(b)})
+    if(s&&!P.external&&typeof llXChip==='function'){const lx=llXChip('d',DS.site);if(lx)c.append(lx)}}   // T015: ⇄ 레슨스런드 n건 (이 현장 design · 도면 · 검토의견 연결, 사내만)
   r.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||''))));
-  r.append(dBtn('새로 고침','',async()=>{await loadDesign();renderDesign()},'서버: '+(DS.ver||'')));
+  r.append(dBtn('새로 고침','',async()=>{await loadDesign({fresh:true});renderDesign()},'서버: '+(DS.ver||'')));
 }
 function dGo(page,site,sub){DS.page=page;if(page!=='site'&&DS.drwAsOf&&DS.site&&!DS._asOfSite)DS._asOfSite=DS.site;if(site!==undefined&&site!==null){if((DS.site&&site!==DS.site)||(DS._asOfSite&&site!==DS._asOfSite)){DS.drwAsOf='';DS._asOfSite=''}DS.site=site}if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
 
@@ -253,8 +742,9 @@ function dImportBox(empty){
     let list;try{const j=JSON.parse(await f.text());list=Array.isArray(j)?j:j.records}catch(e){out.textContent='JSON 파일을 읽지 못했습니다.';return}
     if(!Array.isArray(list)){out.textContent='records 목록이 없는 파일입니다.';return}
     go.disabled=true;out.textContent=list.length+'건을 보내는 중';
-    try{const r=await api('d_import',{records:list});await loadDesign();renderDesign();setSave('가져오기: 새로 '+r.added+'건, 건너뜀 '+r.skipped+'건')}
-    catch(e){go.disabled=false;out.textContent='가져오지 못했습니다: '+e.message}});
+    const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+    try{const r=await api('d_import',{records:list});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;await loadDesign();if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;renderDesign();setSave('가져오기: 새로 '+r.added+'건, 건너뜀 '+r.skipped+'건')}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;go.disabled=false;out.textContent='가져오지 못했습니다: '+e.message}});
   const row=el('div','rowx');row.append(fi,go);ib.append(row,out);return ib;
 }
 
@@ -293,7 +783,7 @@ function dList(box){
       if(qq&&![s.id,d.name,d.subtitle,d.location,d.focus,d.description].join(' ').toLowerCase().includes(qq))return;
       const x=all[i];const c=el('button','dcard dsite');c.type='button';c.onclick=()=>dGo('site',s.id,'overview');
       c.append(dImgBox(d,s.id,false));   // T006 S-04: 이미지가 없거나 못 받으면 머리글자 기본 그림
-      const h3=el('h3');h3.append(document.createTextNode(d.name||s.id),el('span','mono',esc(s.id)));if(d.referenceOnly)h3.append(dTag('참고 현장','na'));c.append(h3);
+      const h3=el('h3');h3.append(document.createTextNode(d.name||s.id),el('span','mono',esc(s.id)));if(d.referenceOnly)h3.append(dTag('참고 현장','na'));if(dIsOptSaving(s.id)||dSiteHasOptSaving(s.id))h3.append(el('span','opt-saving','저장 중'));c.append(h3);
       c.append(el('div','note',esc([d.subtitle,d.location].filter(Boolean).join(' · '))));
       const ch=el('div','dchips');ch.append(dTag('인허가 '+x.pm.length),dTag('보완 '+x.supp,x.supp?'warn':''),dTag('등록도서 '+x.draw.length),dTag('최종도면 갱신 '+(x.finDate||'없음'),x.finDate?'':'na'),dTag('미해결 의견 '+x.open,x.open?'warn':''),dTag('현재 '+x.cur));c.append(ch);
       c.append(el('div','dnext',esc(x.next?'다음 '+(x.next.per?dPeriodLabel(x.next.d.slice(0,7)):x.next.d)+' · '+x.next.label:'다음 목표 일정 설정 필요')));
@@ -336,6 +826,8 @@ function dNextForm(site,pre){   // T007: pre = 새로 고친 뒤 다시 채울 {
   const sel=el('select');sel.name='stage';st.forEach(r=>{const o=el('option');o.value=r.id;o.textContent=dStageName(r.data.stage)+(r.data.finalTargetDate?' · 지금 목표 '+r.data.finalTargetDate:' · 목표일 없음');sel.append(o)});sel.value=first.id;
   const dt=el('input');dt.type='date';dt.name='finalTargetDate';dt.min=dToday();
   const base=new Map(st.map(r=>[r.id,r])),stales=new Map();   // T007 fix4 (V1R4-06c): 단계별 거절 관리 (다른 정상 단계 저장 허용)
+  // T010 (V1R4B-01): 창을 연 뒤 내 앞 저장이 확정되면 그 단계의 기준 판을 확정판으로 올린다 (다른 사람 변경은 그대로 STALE)
+  ctl._onOwnOptCommit=saved=>{if(ctl._gen!==gen||!ctl.dlg.open||!saved||!base.has(saved.id))return;base.set(saved.id,saved)};
   let prevId=sel.value;
   const fill=()=>{const r=dRec(sel.value);dt.value=r&&r.data.finalTargetDate&&r.data.finalTargetDate>=dToday()?r.data.finalTargetDate:''};
   fill();
@@ -347,22 +839,31 @@ function dNextForm(site,pre){   // T007: pre = 새로 고친 뒤 다시 채울 {
       const sn=pre.stage||dStageName(base.get(pre.id).data.stage),cp=site+' '+sn+' 최종 목표일 '+pre.v,m='새 내용을 불러와 내 입력 ('+pre.v+') 을 다시 채웠습니다. 확인 뒤 저장해 주세요.';
       ctl.showBand(m,'warn',[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}]);setSave(m)}
     else showPreMiss()}
-  async function save(){const r=dRec(sel.value),v=dt.value;
+  async function save(){const r=dRec(sel.value),v=dt.value,t0=performance.now();
     if(!r)return {ok:false,error:'단계를 고르세요.',field:sel};
     if(!v)return {ok:false,error:'최종 목표일: 필수 항목을 입력해야 합니다.',field:dt};
     if(v<dToday())return {ok:false,error:'다음 목표는 오늘 이후 날짜로 넣습니다.',field:dt};
     const stE=stales.get(r.id);if(stE){stE.v=v;dStaleWin(ctl,stE.e,stE.refresh,stE.copy);return {ok:false,error:''}}   // T007: 같은 판으로 다시 보내지 않는다
-    const b0=base.get(r.id)||r,nd=Object.assign({},b0.data,{finalTargetDate:v});
-    let res;try{res=await dApiSave('d_save',{record:dRecBody(b0,r.id,site,'stage',nd)})}
-    catch(e){if(!isStale(e))throw e;
-      const sn=dStageName(r.data.stage),entry={e:e,v:v};
-      const curV=()=>sel.isConnected&&sel.value===r.id?dt.value:entry.v;   // T007 fix4 (V1R4-04): 거절 뒤 이어 고친 날짜 반영
-      entry.copy=()=>site+' '+sn+' 최종 목표일 '+curV();
-      entry.refresh=async()=>{const mv=curV();if(!await dReload())return;renderDesign();if(ctl._gen!==gen||!ctl.dlg.open)return;dNextForm(site,{id:r.id,stage:sn,v:mv})};   // T007 fix4 (V1R4-06a): 창을 닫지 않고 다시 그려 close 이벤트가 띠를 지우지 않게
-      stales.set(r.id,entry);dStaleWin(ctl,e,entry.refresh,entry.copy);return {ok:false,error:''}}
-    const i=DS.recs.findIndex(x=>x.id===res.record.id);if(i>=0)DS.recs[i]=res.record;
+    const b0=base.get(r.id)||r,nd=Object.assign({},b0.data,{finalTargetDate:v}),sn=dStageName(r.data.stage);
+    const cp=site+' '+sn+' 최종 목표일 '+v;
+    const okQ=dOptEnqueue({
+      id:r.id,isNew:false,site:site,kind:'stage',record:dRecBody(b0,r.id,site,'stage',nd),prevRec:b0,copyText:cp,
+      onStaleBlocked:e=>{const curV=()=>sel.value===r.id&&dt.isConnected?dt.value:(stales.get(r.id)?stales.get(r.id).v:v);const entry={e:e,v:v,copy:()=>site+' '+sn+' 최종 목표일 '+curV(),refresh:async()=>{const cv=curV();entry.v=cv;if(!await dReload())return;renderDesign();if(ctl._gen!==gen||!ctl.dlg.open)return;dNextForm(site,{id:r.id,stage:sn,v:cv})}};stales.set(r.id,entry);dStaleWin(ctl,e,entry.refresh,entry.copy)},
+      onCommit:()=>site+' '+sn+' 최종 목표일을 '+v+' 로 저장했습니다.',
+      onRollback:e=>{
+        const m=isStale(e)?staleMsg(e):'최종 목표일을 저장하지 못했습니다: '+dErrMsg(e);
+        topBand(m,[
+          {text:isStale(e)?'새로 고침 후 다시 열기':'내 입력 다시 열기',cls:'primary',onClick:async()=>{if(isStale(e)){if(!await dReload())return;renderDesign()}topBandHide();dNextForm(site,{id:r.id,stage:sn,v:v})}},
+          {text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}
+        ],[cp],'design');
+        setSave(m,true);
+      }
+    });
+    if(!okQ)return {ok:false,error:''};
     if(ctl._gen===gen&&ctl.dlg.open)ctl.close(true);
-    setSave(site+' '+dStageName(r.data.stage)+' 최종 목표일을 '+v+' 로 저장했습니다.');renderDesign();return true}
+    setSave(site+' '+sn+' 최종 목표일 저장 중');renderDesign();
+    const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===r.id);if(qi)qi.uiMs=uiMs;
+    return true}
 }
 
 /* ---------- 현장 ---------- */
@@ -372,6 +873,7 @@ function dSite(box){
   const ht=el('div');ht.append(el('div','deyebrow','DESIGN COORDINATION / '+esc(s.id)),el('h2','',esc(d.name||s.id)),el('div','note',esc([d.subtitle,d.focus].filter(Boolean).join(' · '))));
   const bs=el('div','dbase');const bd=d.baselineDrawing&&dRec(d.baselineDrawing);
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준본 도면 연결 필요')));
+  if(dIsOptSaving(s.id))bs.append(el('span','opt-saving','저장 중'));
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   if(DS.sub==='req'&&!dP().external&&dOnSiteReq(s.id))dQuickClearUnseen(s.id);
   const tg=el('div','tabs dsub');
@@ -420,7 +922,7 @@ function dOverview(box,s,x){
   else{const tl=el('ol','dtl');pl.slice(0,8).forEach(r=>{const p=r.data,li=el('li','dtli '+dStCls(p.status)),it=el('button');it.type='button';it.onclick=()=>dForm('permit',r,s.id);
     const when=p.approvedDate||p.targetDate||(p.targetPeriod?dPeriodLabel(p.targetPeriod):'');
     it.append(el('span','dtwhen'+(when?'':' none'),esc(when||'일정 미설정')),el('span','dttitle',esc(p.title)));
-    const ft=el('span','dtfoot');ft.append(dTag(p.status,dStCls(p.status)),el('small','',esc(p.approvedDate?'승인 '+p.approvedDate:'승인일 미확인')));it.append(ft);
+    const ft=el('span','dtfoot');ft.append(dTag(p.status,dStCls(p.status)),el('small','',esc(p.approvedDate?'승인 '+p.approvedDate:'승인일 미확인')));if(dIsOptSaving(r.id))ft.append(el('span','opt-saving','저장 중'));it.append(ft);
     li.append(el('i','dtdot'),it);tl.append(li)});ms.append(tl)}
   R.append(ms);
   // 인허가 현안
@@ -479,8 +981,13 @@ const dChipOk=(r,cur)=>!cur||cur==='전체'||dDocClass(r.data)===cur;
 /** 표: cells의 각 칸은 [첫 줄, 둘째 줄] (문자열 또는 요소) */
 function dTable(head,rows,onOpen){
   const w=el('div','dtwrap');const t=el('table','dt');const th=el('thead');const tr=el('tr');head.forEach(h=>tr.append(el('th','',esc(h))));th.append(tr);t.append(th);
-  const tb=el('tbody');rows.forEach(r=>{const row=el('tr');if(onOpen){row.tabIndex=0;row.onclick=e=>onOpen(r.rec,e);row.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();onOpen(r.rec,e)}}}
-    r.cells.forEach(c=>{const td=el('td');(Array.isArray(c)?c:[c]).forEach((v,i)=>{if(v==null||v==='')return;if(typeof v==='string'||typeof v==='number')td.append(el(i?'small':'div','',esc(String(v))));else td.append(v)});row.append(td)});tb.append(row)});
+  const tb=el('tbody');rows.forEach(r=>{const row=el('tr');const rid=r.rec&&r.rec.id;if(rid)row.dataset.id=rid;const sav=dIsOptSaving(rid);if(sav)row.classList.add('drow-saving');
+    if(onOpen){row.tabIndex=0;row.onclick=e=>onOpen(r.rec,e);row.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();onOpen(r.rec,e)}}}
+    let badgePlaced=false;
+    r.cells.forEach((c,ci)=>{const td=el('td');const arr=Array.isArray(c)?c:[c];
+      arr.forEach((v,i)=>{if(v==null||v==='')return;if(typeof v==='string'||typeof v==='number')td.append(el(i?'small':'div','',esc(String(v))));else td.append(v)});
+      if(sav&&!badgePlaced&&!(ci===0&&head[0]==='')){badgePlaced=true;td.append(el('span','opt-saving','저장 중'))}
+      row.append(td)});tb.append(row)});
   t.append(tb);w.append(t);return w;
 }
 
@@ -569,6 +1076,7 @@ function dTrack(box){
         const p=r.data;const g=el('div','dkv2');g.append(el('span','','목표'),el('b','',esc(p.finalTargetDate||'-')),el('span','','완료'),el('b','',esc(p.finalCompletedDate||'-')));td.append(g);
         if(p.finalCompletedDate||p.verification!=='증빙 미확인')td.append(el('small',p.verification==='증빙 미확인'?'chk':'ok',esc(p.verification)));
         if(dStageDiff(p))td.append(el('small','warn','범위 확인 필요'));
+        if(dIsOptSaving(r.id)){td.classList.add('drow-saving');td.append(el('span','opt-saving','저장 중'))}
         if(dStaff()){td.tabIndex=0;td.classList.add('dclick');td.onclick=()=>dForm('stage',r,s.id);td.onkeydown=e=>{if(e.key==='Enter')dForm('stage',r,s.id)}}
         tr.append(td)});tb.append(tr)});
     /* T006 DM-04: 마지막 줄 "준공 (DOC 검사 포함)". 그 현장의 DOC 검사 인허가 항목 (준공·사용승인) 이 모두 "승인" 이어야 준공 완료. 선행 = 기존 predecessorId */
@@ -590,6 +1098,7 @@ function dTrack(box){
         td.append(el('small','',esc(p.issueState==='완료'?(p.issuedPeriod?dPeriodLabel(p.issuedPeriod):'날짜 미기재'):p.issueState==='예정'?dPeriodLabel(p.issueTargetPeriod):'')));
         if(p.issueState==='예정'&&p.issueTargetPeriod&&dPeriodEnd(p.issueTargetPeriod)<dToday())td.append(el('small','late','출도 목표 경과 · 실적 확인'));
         if(dStageDiff(p))td.append(el('small','warn','최종 목표와 월 차이'));
+        if(r&&dIsOptSaving(r.id)){td.classList.add('drow-saving');td.append(el('span','opt-saving','저장 중'))}
         if(r&&dStaff()){td.tabIndex=0;td.classList.add('dclick');td.onclick=()=>dForm('stage',r,s.id);td.onkeydown=e=>{if(e.key==='Enter')dForm('stage',r,s.id)}}
         tr.append(td)});tb.append(tr)});
   }
@@ -616,12 +1125,17 @@ function dPut(url,blob,start,total,type,onp){return new Promise((ok,no)=>{
 /** 1순위: 브라우저 → 드라이브 직접 (32MB 조각, 중계 없음). 막히면 2순위: Apps Script 중계 (8MB 조각, 300MB까지) */
 async function dUpload(site,file,onp,folder){
   dCheckFile(file);
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+  const chkSess=()=>{if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)){const e=new Error('로그아웃되어 업로드를 중단했습니다.');e._aborted=true;throw e}};
   const st=await api('d_up_start',{project:site,name:file.name,size:file.size,origin:location.origin,folder:folder||''});
+  chkSess();
   let pos=0,direct=!!st.url&&location.protocol==='https:';onp&&onp(0,direct?'직접':'중계');
   while(direct&&pos<file.size){
+    chkSess();
     const end=Math.min(file.size,pos+D_DIRECT_CHUNK);let x;
-    for(let t=0;;t++){try{x=await dPut(st.url,file.slice(pos,end),pos,file.size,file.type,p=>onp&&onp(p,'직접'));break}
-      catch(e){if(pos===0&&t===0){direct=false;break}if(t>=2)throw new Error('올리는 중 연결이 끊겼습니다. 다시 시도하세요.');await new Promise(z=>setTimeout(z,2000*(t+1)))}}
+    for(let t=0;;t++){chkSess();try{x=await dPut(st.url,file.slice(pos,end),pos,file.size,file.type,p=>onp&&onp(p,'직접'));break}
+      catch(e){if(e&&e._aborted)throw e;if(pos===0&&t===0){direct=false;break}if(t>=2)throw new Error('올리는 중 연결이 끊겼습니다. 다시 시도하세요.');await new Promise(z=>setTimeout(z,2000*(t+1)))}}
+    chkSess();
     if(!direct)break;
     if(x.status===200||x.status===201){const f=JSON.parse(x.responseText||'{}');onp&&onp(1,'직접');
       return {done:true,fileKey:'drive:'+f.id,fileName:f.name||file.name,size:Number(f.size||file.size),fileType:f.mimeType||file.type}}
@@ -631,9 +1145,11 @@ async function dUpload(site,file,onp,folder){
   if(file.size>(st.relayMax||300*1048576))throw new Error('이 브라우저에서는 드라이브 직접 올리기가 막혀 300MB까지만 올릴 수 있습니다. 큰 파일은 "드라이브에서 가져오기"로 등록하세요.');
   pos=0;
   for(;;){
+    chkSess();
     const end=Math.min(file.size,pos+st.chunk),b64=await dB64(file.slice(pos,end));let r;
-    for(let t=0;;t++){try{r=await api('d_up_chunk',{upload:st.upload,start:pos,data:b64});break}
-      catch(e){if(t>=2||/세션|권한|위치|조각|300MB/.test(e.message))throw e;await new Promise(z=>setTimeout(z,1500*(t+1)))}}
+    for(let t=0;;t++){chkSess();try{r=await api('d_up_chunk',{upload:st.upload,start:pos,data:b64});break}
+      catch(e){if(e&&e._aborted)throw e;if(t>=2||/세션|권한|위치|조각|300MB/.test(e.message))throw e;await new Promise(z=>setTimeout(z,1500*(t+1)))}}
+    chkSess();
     if(r.done){onp&&onp(1,'중계');return r}
     pos=typeof r.next==='number'&&r.next>0?r.next:end;onp&&onp(pos/file.size,'중계');
   }
@@ -869,6 +1385,7 @@ const dIsPdf=r=>/pdf/.test(r.data.fileType||'')||/\.pdf$/i.test(r.data.fileName|
 /** 설계파트 (관리자 · 설계파트 = dStaff) 만 : 이 차수를 최종본으로 직접 바꾸기. 사유 필수(최대 500자), 누가 · 언제 · 왜는 finalOverride 에 (서버가 by · at 을 다시 찍음) */
 async function dFinalOverride(rec,site,onStale,onErr){
   if(!dStaff()||!rec||DS.overriding||DS.deleting)return false;
+  if(rec._optTemp){setSave('방금 추가한 도면을 저장 중입니다. 완료된 뒤 진행해 주세요.');return false}
   const i=dDrawInfo(rec);if(!i)return false;
   if(i.g&&i.g.lastDeleted){setSave('가장 늦은 차수가 삭제됨이어서 최종본으로 직접 바꿀 수 없습니다.',true);return false}
   let msg='이 차수를 최종본으로 직접 바꿉니다.\n'+dDrawOpt(rec)+'\n지금 최종본 : '+(i.g.deleted?'없음 (삭제됨)':dDrawOpt(i.g.final))+'\n\n철회 · 잘못 접수일 때만 씁니다. 새 차수가 접수되면 자동 판정으로 돌아갑니다. 누가 · 언제 · 왜가 이력에 남습니다.',reason='';
@@ -878,22 +1395,37 @@ async function dFinalOverride(rec,site,onStale,onErr){
     if(reason.length>500){if(msg.indexOf('500자까지')<0)msg='최종본 지정 사유는 500자까지 입력할 수 있습니다.\n\n'+msg;continue}
     break}
   if(DS.overriding||DS.deleting)return false;const cur=dRec(rec.id);if(!cur)return false;
-  const P=dP(),nd=Object.assign({},cur.data,{finalOverride:{reason:reason,by:P.name||'',at:new Date().toISOString()}});
-  DS.overriding=true;dWinRefresh();
-  try{const r=await dApiSave('d_save',{record:dRecBody(cur,cur.id,site,'drawing',nd)});const k=DS.recs.findIndex(x=>x.id===cur.id);if(k>=0)DS.recs[k]=r.record;else DS.recs.push(r.record);dFinalReset();
-    const ni=dDrawInfo(r.record);
-    if(ni&&ni.g&&ni.g.override&&ni.g.override.id===r.record.id)setSave(ni.st==='final'?'최종본을 바꿨습니다: '+dDrawOpt(r.record):'직접 지정을 저장했습니다 (삭제됨 시트여서 최종 세트에서 빠집니다): '+dDrawOpt(r.record));
-    else setSave('직접 지정을 저장했으나 현재 최종본으로 적용되지 않았습니다: '+dDrawOpt(r.record)+(ni&&ni.g&&ni.g.final?' (현재 최종본 : '+dDrawOpt(ni.g.final)+')':''),true);
-    return true}
-  catch(e){if(isStale(e)){const cp='최종본 직접 바꾸기 : '+dDrawOpt(cur)+'\n사유 : '+reason;if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp);return false}   // T007 fix4 (V1R4-01): 모달 안 호출은 창 내부 띠
-    const em='최종본을 바꾸지 못했습니다: '+dErrMsg(e);setSave(em,true);if(typeof onErr==='function')onErr(em);return false}
-  finally{DS.overriding=false;dWinRefresh()}
+  const t0=performance.now(),P=dP(),nd=Object.assign({},cur.data,{finalOverride:{reason:reason,by:P.name||'',at:new Date().toISOString()}});
+  const cp='최종본 직접 바꾸기 : '+dDrawOpt(cur)+'\n사유 : '+reason;
+  const okQ=dOptEnqueue({
+    id:cur.id,isNew:false,site:site,kind:'drawing',record:dRecBody(cur,cur.id,site,'drawing',nd),prevRec:cur,copyText:cp,
+    modalRecId:typeof onErr==='function'?rec.id:'',
+    onModalBatchRollback:typeof onErr==='function'?items=>{
+      const hasSt=items.some(x=>isStale(x.err));
+      const allCp=items.map(x=>x.it.copyText||'').filter(Boolean).join('\n\n')||cp;
+      if(hasSt&&typeof onStale==='function'){onStale(items.find(x=>isStale(x.err)).err,allCp);return}
+      const em='최종본을 바꾸지 못했습니다 ('+items.length+'건): '+dErrMsg(items[0].err);setSave(em,true);onErr(em,allCp);
+    }:null,
+    onStaleBlocked:e=>{if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp)},
+    onCommit:saved=>{const ni=dDrawInfo(saved);
+      if(ni&&ni.g&&ni.g.override&&ni.g.override.id===saved.id)return ni.st==='final'?'최종본을 바꿨습니다: '+dDrawOpt(saved):'직접 지정을 저장했습니다 (삭제됨 시트여서 최종 세트에서 빠집니다): '+dDrawOpt(saved);
+      return '직접 지정을 저장했으나 현재 최종본으로 적용되지 않았습니다: '+dDrawOpt(saved)},
+    onRollback:e=>{if(isStale(e)){if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp);return}
+      const em='최종본을 바꾸지 못했습니다: '+dErrMsg(e);setSave(em,true);
+      if(typeof onErr==='function')onErr(em,cp);
+      else topBand(em,[{text:'사유 복사',onClick:()=>copyText(cp,'사유를 복사했습니다.')}],[cp],'design')}
+  });
+  if(!okQ)return false;
+  const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===cur.id);if(qi)qi.uiMs=uiMs;
+  setSave('최종본 직접 바꾸기 저장 중');
+  return true;
 }
 /** T013(K01 나 · K08) : 최종본 직접 지정 풀기 (관리자 · 설계파트만, 사유 필수 · 최대 500자).
  *  서버 Design.gs D_DRW_EDIT (12칸) 계약상 delete nd.finalOverride 로 해제한다 (해제 사유 별도 칸 미전송).
  *  이미 만료된 과거 이력 지정은 보존(asOf 정합)하고, 현재 미만료(부활 가능한) 중첩 지정만 오래된 순으로 해제한다. */
 async function dFinalUnoverride(rec,site,onStale,onErr){
   if(!dStaff()||!rec||DS.overriding||DS.deleting)return false;
+  if(rec._optTemp){setSave('방금 추가한 도면을 저장 중입니다. 완료된 뒤 진행해 주세요.');return false}
   const i=dDrawInfo(rec);if(!i||!i.g||!i.g.override)return false;
   const active=i.g.override,targets=i.g.list.filter(r=>dFoOk(r.data)&&!i.g.list.some(o=>o!==r&&dFoAfter(o,r))).sort((a,b)=>dTimeCmp(dFoAt(a),dFoAt(b)));
   if(!targets.length)return false;
@@ -906,30 +1438,48 @@ async function dFinalUnoverride(rec,site,onStale,onErr){
     if(!reason){if(msg.indexOf('해제 사유를 적어야')<0)msg='해제 사유를 적어야 풀 수 있습니다.\n\n'+msg;continue}
     if(reason.length>500){if(msg.indexOf('500자까지')<0)msg='해제 사유는 500자까지 입력할 수 있습니다.\n\n'+msg;continue}
     break}
-  if(DS.overriding||DS.deleting)return false;DS.overriding=true;dWinRefresh();let cleared=0;
-  try{
-    for(let t=0;t<targets.length;t++){
-      const cur=dRec(targets[t].id);if(!cur||!dFoOk(cur.data))continue;
-      const nd=Object.assign({},cur.data);delete nd.finalOverride;
-      try{
-        const r=await dApiSave('d_save',{record:dRecBody(cur,cur.id,site,'drawing',nd)});
-        const k=DS.recs.findIndex(x=>x.id===cur.id);if(k>=0)DS.recs[k]=r.record;else DS.recs.push(r.record);
-        cleared++;
-      }catch(e){
-        dFinalReset();
-        if(cleared)renderDesign();
-        if(isStale(e)){
-          const cp='직접 바꾸기 풀기 : '+dDrawOpt(cur)+'\n해제 사유 : '+reason+(cleared?'\n(이전 지정 '+cleared+'건은 이미 해제됨)':'');
-          if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp);
-          return false}
-        const em='직접 바꾸기를 풀지 못했습니다: '+dErrMsg(e)+(cleared?' (이전 지정 '+cleared+'건은 이미 해제됨)':'');
-        setSave(em,true);if(typeof onErr==='function')onErr(em);return false}
+  if(DS.overriding||DS.deleting)return false;
+  const t0=performance.now(),batchSt={ok:0};let queued=0;
+  // T010 V1R1-17: 다건 중 하나라도 이미 D_STALE 거절 상태면 1건도 넣지 않고 즉시 차단 (부분 해제로 과거 지정 부활 방지)
+  for(let t=0;t<targets.length;t++){
+    const cur=dRec(targets[t].id);if(!cur||!dFoOk(cur.data))continue;
+    const nd0=Object.assign({},cur.data);delete nd0.finalOverride;
+    const sk0=dStaleKey(dRecBody(cur,cur.id,site,'drawing',nd0));
+    if(sk0&&D_STALE[sk0]){
+      const err0=dStaleErr(D_STALE[sk0]);
+      const cp0='직접 바꾸기 풀기 : '+dDrawOpt(cur)+'\n해제 사유 : '+reason;
+      if(typeof onStale==='function')onStale(err0,cp0);else dStaleTop(err0,cp0);
+      return false;
     }
-    dFinalReset();
-    if(!cleared){setSave('직접 지정이 이미 해제되어 있습니다.');return true}
-    setSave('직접 지정을 풀고 자동 판정으로 돌아갔습니다 ('+cleared+'건 해제 · 사유 확인됨).');
-    return true}
-  finally{DS.overriding=false;dWinRefresh()}
+  }
+  let staleHit=false;
+  for(let t=0;t<targets.length;t++){
+    const cur=dRec(targets[t].id);if(!cur||!dFoOk(cur.data))continue;
+    const nd=Object.assign({},cur.data);delete nd.finalOverride;
+    const cp='직접 바꾸기 풀기 : '+dDrawOpt(cur)+'\n해제 사유 : '+reason;
+    const okQ=dOptEnqueue({
+      id:cur.id,isNew:false,site:site,kind:'drawing',record:dRecBody(cur,cur.id,site,'drawing',nd),prevRec:cur,copyText:cp,
+      modalRecId:typeof onErr==='function'?rec.id:'',
+      onModalBatchRollback:typeof onErr==='function'?items=>{
+        const hasSt=items.some(x=>isStale(x.err));
+        const allCp=items.map(x=>x.it.copyText||'').filter(Boolean).join('\n\n')||cp;
+        if(hasSt&&typeof onStale==='function'){onStale(items.find(x=>isStale(x.err)).err,allCp);return}
+        const em='직접 바꾸기를 풀지 못했습니다 ('+items.length+'건): '+dErrMsg(items[0].err)+(batchSt.ok?' ('+batchSt.ok+'건은 이미 해제됨)':'');setSave(em,true);onErr(em,allCp);
+      }:null,
+      onStaleBlocked:e=>{staleHit=true;if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp)},
+      onCommit:()=>{batchSt.ok++;return '직접 지정을 풀고 자동 판정으로 돌아갔습니다 ('+batchSt.ok+'건 해제 · 사유 확인됨).'},
+      onRollback:e=>{if(isStale(e)){if(typeof onStale==='function')onStale(e,cp);else dStaleTop(e,cp);return}
+        const em='직접 바꾸기를 풀지 못했습니다: '+dErrMsg(e)+(batchSt.ok?' ('+batchSt.ok+'건은 이미 해제됨)':'');setSave(em,true);
+        if(typeof onErr==='function')onErr(em,cp);
+        else topBand(em,[{text:'사유 복사',onClick:()=>copyText(cp,'해제 사유를 복사했습니다.')}],[cp],'design')}
+    });
+    if(okQ)queued++;
+  }
+  if(!queued){if(staleHit)return false;setSave('직접 지정이 이미 해제되어 있습니다.');return true}
+  const uiMs=Math.round(performance.now()-t0);
+  targets.forEach(tg=>{const qi=D_SAVE_Q.find(q=>q.id===tg.id);if(qi)qi.uiMs=uiMs});
+  setSave('직접 바꾸기 풀기 저장 중 ('+queued+'건)');
+  return true;
 }
 /** 최종본만 차례로 내려받기 (PDF 만, 묶음은 안의 PDF). 한 권으로 합치기는 DM-08-3 */
 async function dFinalDownloadAll(fs){
@@ -949,25 +1499,33 @@ async function dDeleteMany(ids,done){
   const names=ids.slice(0,5).map(id=>{const r=dRec(id);return '· '+(r?dRecName(r.kind,r.data)||id:id)}).join('\n');
   // T004: confirm 대신 창 (uiAsk). 답을 기다리는 동안 다른 삭제가 시작됐거나 기록이 이미 지워졌으면 그만큼 빼고 진행
   if(!await uiAsk(ids.length+'건을 삭제합니다.\n'+names+(ids.length>5?'\n외 '+(ids.length-5)+'건':'')+'\n\n삭제 이력은 남고, 앱이 올리거나 복사한 파일은 드라이브 휴지통으로 이동합니다(30일 안 복구 가능).\n다른 기록이 연결한 도면은 삭제되지 않습니다.',{ok:'삭제',danger:true}))return;
-  if(DS.deleting||DS.overriding)return;ids=ids.filter(id=>dRec(id));if(!ids.length)return;
+  if(DS.deleting||DS.overriding)return;
+  if(ids.some(id=>dIsOptSaving(id)))await dOptFlushNow();
+  ids=[...new Set(ids.map(id=>D_OPT_ID_MAP[id]||id))].filter(id=>{const r=dRec(id);return r&&!r._optTemp});
+  if(!ids.length){setSave('삭제할 기록이 이미 취소되거나 사라졌습니다.');return}
   const delKey=id=>{const r=dRec(id);const u=r&&typeof r.updated==='string'&&r.updated?r.updated:'~norev';return id+'|'+u};
   const all={deleted:[],blocked:[],trashed:0},send=[];
   ids.forEach(id=>{const k=delKey(id),x=D_STALE[k];if(x)all.blocked.push(Object.assign({id:id,reason:x.message,code:x.code},x.resp||{}));else send.push(id)});
   // 15건씩 나눠 보내고 진행을 보여 준다
   let batchErr='',leftN=0;
+  const tDel=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;let delReqs=0;
   if(send.length){DS.deleting=true;dWinRefresh();
     let sentN=0;
     try{for(let i=0;i<send.length;i+=15){setSave('삭제 중 '+Math.min(send.length,i+15)+' / '+send.length);
         const chunk=send.slice(i,i+15),base={};
         chunk.forEach(id=>{const r=dRec(id);if(r&&typeof r.updated==='string'&&r.updated)base[id]=r.updated});
-        const r=await api('d_delete',{ids:chunk,base:base});
+        delReqs++;
+        const r=await api('d_delete',{ids:chunk,base:base},{flow:'응답 대기 작업 (도서 삭제)'});
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
         sentN+=chunk.length;
         all.deleted.push(...(r.deleted||[]));
         (r.blocked||[]).forEach(b=>{all.blocked.push(b);if(b&&(b.code==='STALE'||b.code==='REV_REQUIRED')){const k=b.id+'|'+(base[b.id]||'~norev');D_STALE[k]={message:b.reason||'',code:b.code,resp:b}}});
         all.trashed+=(r.trashed||0)}}
-    catch(e){batchErr=dErrMsg(e);leftN=send.length-sentN;setSave(batchErr+(leftN?' (미처리 '+leftN+'건)':''),true)}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;batchErr=dErrMsg(e);leftN=send.length-sentN;setSave(batchErr+(leftN?' (미처리 '+leftN+'건)':''),true)}
     finally{DS.deleting=false;dWinRefresh()}}
-  const gone=new Set(all.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));if(all.deleted.length)dFinalReset();
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+  if(delReqs&&typeof perfFlow==='function'){const ms=Math.round(performance.now()-tDel);perfFlow('응답 대기 작업 (도서 삭제)',delReqs,ms,ms,'삭제 '+all.deleted.length+'건',ms)}
+  const gone=new Set(all.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));if(all.deleted.length){dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs()}
   gone.forEach(id=>{delete D_NUM_PEND[id]});const _dsb=$('staleband');if(_dsb&&!_dsb.hidden&&(gone.has(_dsb.dataset.numpend)||gone.has(_dsb.dataset.numfilled)))topBandHide();
   const staleBlk=all.blocked.filter(b=>b&&(b.code==='STALE'||b.code==='REV_REQUIRED'));
   const otherBlk=all.blocked.filter(b=>!(b&&(b.code==='STALE'||b.code==='REV_REQUIRED')));
@@ -1125,8 +1683,9 @@ function dOutBox(box,s,fs){
   const mk=(cls,head,note,L,extra)=>{if(!L.length)return;const b=el('section','dbox doutbox '+cls);b.setAttribute('aria-label',head);
     const h=el('div','dsec');h.append(el('b','dout-h',esc(head)));b.append(h);if(note)b.append(el('div','note',esc(note)));
     const t=el('table','dt doutt'),th=el('thead'),hr=el('tr');['공종','도면명','단계 · Rev','접수일',''].forEach(x=>hr.append(el('th','',x)));th.append(hr);t.append(th);const tb=el('tbody');
-    L.slice().sort(ord).forEach(r=>{const d=r.data,tr=el('tr');tr.dataset.id=r.id;const td=el('td','dout-act');td.append(dBtn('열기','icon',()=>dForm('drawing',dRec(r.id)||r,s.id)));if(extra)extra(r,td);
-      tr.append(el('td','',esc(d.discipline||'-')),el('td','',esc(d.title||r.id)),el('td','',esc((d.stage||'-')+' · '+dRevText(d))),el('td','',esc(dRecvDate(d)||'-')),td);tb.append(tr)});
+    L.slice().sort(ord).forEach(r=>{const d=r.data,tr=el('tr');tr.dataset.id=r.id;if(dIsOptSaving(r.id))tr.classList.add('drow-saving');const td=el('td','dout-act');td.append(dBtn('열기','icon',()=>dForm('drawing',dRec(r.id)||r,s.id)));if(extra)extra(r,td);
+      const tCell=el('td','',esc(d.title||r.id));if(dIsOptSaving(r.id))tCell.append(el('span','opt-saving','저장 중'));
+      tr.append(el('td','',esc(d.discipline||'-')),tCell,el('td','',esc((d.stage||'-')+' · '+dRevText(d))),el('td','',esc(dRecvDate(d)||'-')),td);tb.append(tr)});
     t.append(tb);const w=el('div','dtwrap');w.append(t);b.append(w);box.append(b)};
   mk('dnonum','번호 입력 필요 '+fs.noNumberList.length+'건',(fs.asOf?fs.asOf+' 기준 · ':'')+'도면번호가 없어 최종도면 판정에 넣지 않은 도면입니다 (최종도면 숫자에 들어가지 않음).'+(stf?' 줄에서 도면번호를 넣으면 같은 공종 · 번호의 차수로 묶입니다 (처음 한 번).':''),fs.noNumberList,stf&&!fs.asOf?(r,td)=>{
     const inp=el('input');inp.type='text';inp.placeholder='도면번호';inp.maxLength=200;inp.setAttribute('aria-label',(r.data.title||r.id)+' 도면번호');inp.className='dnum-in';
@@ -1134,33 +1693,53 @@ function dOutBox(box,s,fs){
       const sb=$('staleband');if(sb&&!sb.hidden&&sb.dataset.numpend===r.id){delete sb.dataset.numpend;sb.dataset.numfilled=r.id;sb.dataset.numval=pv;sb.dataset.numnm=nm;
         const bt=sb.querySelector('.sbmsg b');if(bt)bt.textContent='"'+nm+'" 줄에 내 입력 '+pv+' 을(를) 다시 채웠습니다. 확인 뒤 [번호 넣기] 를 눌러 주세요.'}}   // T007 fix3 (V1R3-01) · fix4 (V1R4-11): 1회 채움 후 띠 문구 일치
     const st=el('small','note dnum-st');const go=dBtn('번호 넣기','primary',()=>dSetNumber(r,inp,go,st,s.id));
+    if(r._optTemp){inp.disabled=true;go.disabled=true;st.textContent='저장 완료 후 입력'}
     inp.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();go.click()}};td.prepend(inp,go);td.append(st)}:null);
   mk('dwaitbox','접수 확인 대기 '+fs.waitList.length+'건',stf?'외부 설계사가 등록한 도면입니다. [접수 확인] 에서 구분을 고르고 확인하면 최종본 판정에 들어갑니다.':'설계파트가 접수를 확인하면 최종본 판정에 들어갑니다.',fs.waitList,(r,td)=>{
     td.prepend(dTag('접수 확인 대기','warn dwait'));if(stf)td.append(dBtn('접수 확인','primary',()=>dForm('drawing',dRec(r.id)||r,s.id,null,{focus:'intake'})))});
 }
 /** T007 (Q1): 번호 없는 도면에 도면번호를 처음 넣는다 (서버 좁은 수정 칸 number). 화면에서 길이 · 중복 (서버 규칙) 을 먼저 본다 */
-async function dSetNumber(r0,inp,go,st,site){
-  const v=inp.value.trim(),say=(t,c)=>{st.textContent=t;st.className='note dnum-st'+(c?' '+c:'')};
+function dSetNumber(r0,inp,go,st,site){
+  const t0=performance.now(),v=inp.value.trim(),say=(t,c)=>{st.textContent=t;st.className='note dnum-st'+(c?' '+c:'')};
   if(!v){say('도면번호를 입력해 주세요.','warn');inp.focus();return}
   if(v.length>200){say('도면번호는 200자까지 입력할 수 있습니다.','warn');inp.focus();return}
   const cur=dRec(r0.id);if(!cur){say('기록을 찾을 수 없습니다. 새로 고친 뒤 다시 하세요.','warn');return}
+  if(cur._optTemp){say('방금 등록한 도면을 저장 중입니다. 완료된 뒤 도면번호를 넣어 주세요.','warn');return}
   if(dDrawNo(cur.data)){say('도면번호는 처음 넣을 때만 입력할 수 있습니다.','warn');return}
   const nd=Object.assign({},cur.data,{number:v}),dup=dDupFind(site,nd,cur.id);
   if(dup){say(D_DUP_MSG+' ('+dup.id+').','warn');inp.focus();return}
-  if(go.disabled)return;go.disabled=true;inp.disabled=true;say('저장 중...');
-  try{const res=await dApiSave('d_save',{record:dRecBody(cur,cur.id,site,'drawing',nd)});const k=DS.recs.findIndex(x=>x.id===cur.id);if(k>=0)DS.recs[k]=res.record;dFinalReset();
-    delete D_NUM_PEND[cur.id];const sb=$('staleband');if(sb&&!sb.hidden&&(sb.dataset.numpend===cur.id||sb.dataset.numfilled===cur.id))topBandHide();
-    setSave('"'+(cur.data.title||cur.id)+'" 에 도면번호 '+v+' 을(를) 넣었습니다.');renderDesign()}
-  catch(e){go.disabled=false;inp.disabled=false;
-    if(isStale(e)){say(staleMsg(e),'warn');const cp='도면 '+(cur.data.title||'')+' ('+cur.id+') 도면번호 : '+v;dStaleTop(e,cp,async()=>{if(!await dReload())return false;renderDesign();const n=document.querySelector('.dnonum tr[data-id="'+CSS.escape(cur.id)+'"] .dnum-in');if(n){delete D_NUM_PEND[cur.id];n.value=v;n.classList.add('drefill');n.focus();setSave('새 내용을 불러왔습니다. 도면번호를 확인하고 다시 넣어 주세요.');return true}
-      // T007 fix2 (V1R2-04): 그 사이 다른 사람이 번호를 넣었거나 지웠으면 줄이 없다. 내 입력 · 서버 값을 알리고 복사를 남긴다
-      const nr=dRec(cur.id),no=nr?dDrawNo(nr.data):'';
-      if(nr&&!no){D_NUM_PEND[cur.id]=v;const m='새 내용을 불러왔습니다. "'+(cur.data.title||cur.id)+'" 도면번호는 아직 비어 있습니다. 내 입력 '+v+' 은(는) 도면 탭 줄에 다시 채워 둡니다.';   // T007 fix3 (V1R3-01): 다른 탭 · 현장이라 줄이 안 보일 뿐이면 내 번호를 기억해 두었다가 그 줄을 그릴 때 채운다
-        const sb=topBand(m,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[],'design');sb.dataset.numpend=cur.id;setSave(m);return true}
-      delete D_NUM_PEND[cur.id];
-      const m=!nr?'"'+(cur.data.title||cur.id)+'" 은(는) 다른 사람이 지웠습니다. 내 입력 : '+v:no===v?'"'+(cur.data.title||cur.id)+'" 에는 같은 도면번호 '+no+' 이(가) 이미 들어가 있습니다.':'"'+(cur.data.title||cur.id)+'" 에는 다른 사람이 먼저 도면번호 '+no+' 을(를) 넣었습니다. 내 입력 : '+v+'. 다르면 담당자와 확인해 주세요.';
-      topBand(m,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[],'design');setSave(m,no!==v);return true})}
-    else say(dErrMsg(e),'warn')}
+  if(go.disabled)return;
+  const cp='도면 '+(cur.data.title||'')+' ('+cur.id+') 도면번호 : '+v;
+  const onFail=e=>{
+    if(isStale(e)){
+      D_NUM_PEND[cur.id]=v;
+      const elIn=document.querySelector('.dnonum tr[data-id="'+CSS.escape(cur.id)+'"] .dnum-in');if(elIn)elIn.value=v;
+      dStaleTop(e,cp,async()=>{if(!await dReload())return false;renderDesign();const n=document.querySelector('.dnonum tr[data-id="'+CSS.escape(cur.id)+'"] .dnum-in');if(n){delete D_NUM_PEND[cur.id];n.value=v;n.classList.add('drefill');n.focus();setSave('새 내용을 불러왔습니다. 도면번호를 확인하고 다시 넣어 주세요.');return true}
+        const nr=dRec(cur.id),no=nr?dDrawNo(nr.data):'';
+        if(nr&&!no){D_NUM_PEND[cur.id]=v;const m='새 내용을 불러왔습니다. "'+(cur.data.title||cur.id)+'" 도면번호는 아직 비어 있습니다. 내 입력 '+v+' 은(는) 도면 탭 줄에 다시 채워 둡니다.';
+          const sb=topBand(m,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[],'design');sb.dataset.numpend=cur.id;setSave(m);return true}
+        delete D_NUM_PEND[cur.id];
+        const m=!nr?'"'+(cur.data.title||cur.id)+'" 은(는) 다른 사람이 지웠습니다. 내 입력 : '+v:no===v?'"'+(cur.data.title||cur.id)+'" 에는 같은 도면번호 '+no+' 이(가) 이미 들어가 있습니다.':'"'+(cur.data.title||cur.id)+'" 에는 다른 사람이 먼저 도면번호 '+no+' 을(를) 넣었습니다. 내 입력 : '+v+'. 다르면 담당자와 확인해 주세요.';
+        topBand(m,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[],'design');setSave(m,no!==v);return true});
+      return;
+    }
+    D_NUM_PEND[cur.id]=v;renderDesign();
+    const em='도면번호를 저장하지 못했습니다: '+dErrMsg(e);
+    topBand(em,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');
+    setSave(em,true);
+  };
+  const okQ=dOptEnqueue({
+    id:cur.id,isNew:false,site:site,kind:'drawing',record:dRecBody(cur,cur.id,site,'drawing',nd),prevRec:cur,copyText:cp,numberVal:v,
+    onStaleBlocked:e=>{say(staleMsg(e),'warn');onFail(e)},
+    onCommit:()=>{delete D_NUM_PEND[cur.id];const sb=$('staleband');if(sb&&!sb.hidden&&(sb.dataset.numpend===cur.id||sb.dataset.numfilled===cur.id))topBandHide();return '"'+(cur.data.title||cur.id)+'" 에 도면번호 '+v+' 을(를) 넣었습니다.'},
+    onRollback:onFail
+  });
+  if(!okQ)return;
+  delete D_NUM_PEND[cur.id];
+  const sb=$('staleband');if(sb&&!sb.hidden&&(sb.dataset.numpend===cur.id||sb.dataset.numfilled===cur.id))topBandHide();
+  renderDesign();
+  const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===cur.id);if(qi)qi.uiMs=uiMs;
+  setSave('"'+(cur.data.title||cur.id)+'" 도면번호 저장 중');
 }
 /** 줄 펼치기 : 같은 도면번호의 차수 이력 (최근 차수가 위, 표시는 목록과 같은 날짜 기준). 설계파트는 지금 최종본이 아닌 차수를 [최종본으로 지정] (사유 필수). T005 fix1 (V1R1-09): "이 날짜 기준" 보기에서는 [최종본으로 지정] 을 두지 않는다 (표시 기준이 섞이지 않게) */
 function dDrawHist(btn,g,s,fs){
@@ -1174,8 +1753,8 @@ function dDrawHist(btn,g,s,fs){
     if(dFoOk(r.data)&&!(fs&&fs.asOf&&dLocalDay(dFoAt(r))>fs.asOf))ln.append(el('small',g.override===r?'warn':'note',esc((g.override===r?'':'만료됨 · ')+dFoText(r.data.finalOverride))));
     ln.append(dBtn('열기','icon',()=>dForm('drawing',r,s.id)));
     const i=dDrawInfo(r);
-    if(allowAct&&i&&i.g&&i.g.override===r)ln.append(dBtn('직접 바꾸기 풀기','icon',async()=>{if(await dFinalUnoverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
-    if(allowAct&&i&&i.st!=='final'&&!(i.g&&i.g.override&&i.g.override.id===r.id)&&!(i.g&&i.g.lastDeleted))ln.append(dBtn('최종본으로 지정','icon',async()=>{if(await dFinalOverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
+    if(allowAct&&!r._optTemp&&i&&i.g&&i.g.override===r)ln.append(dBtn('직접 바꾸기 풀기','icon',async()=>{if(await dFinalUnoverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
+    if(allowAct&&!r._optTemp&&i&&i.st!=='final'&&!(i.g&&i.g.override&&i.g.override.id===r.id)&&!(i.g&&i.g.lastDeleted))ln.append(dBtn('최종본으로 지정','icon',async()=>{if(await dFinalOverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
     td.append(ln)});
   tr.after(h);btn.setAttribute('aria-expanded','true');
 }
@@ -1237,21 +1816,26 @@ function dDriveImport(site){
     const pick=files.filter(f=>f.chk.checked&&!f.done);if(!pick.length)return {ok:false,error:'등록할 파일을 고르세요.'};
     if(M==='bundle')return doBundle(pick,comRd);
     for(let i=0;i<pick.length;i++){const frEl=pick[i].rd,frv=(frEl&&frEl.value.trim())||'';if((frEl&&frEl.validity&&frEl.validity.badInput)||(frv&&!dDateOk(frv)))return {ok:false,error:'접수일은 YYYY-MM-DD 로 입력합니다.',field:frEl}}
-    let ok=0,bad=0;const why=[];
+    let ok=0,bad=0;const why=[],tImp=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
     setBusyUi(true);
     try{
-      for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
+      for(let i=0;i<pick.length;i++){
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+        const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
         const item={id:f.id,title:f.nm.value.trim(),discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value};
         const rdv=(f.rd&&f.rd.value.trim())||comRd;if(rdv)item.receivedDate=rdv;
-        try{const r=await api('d_drive_import',{project:site,item:item});
+        try{const r=await api('d_drive_import',{project:site,item:item},{flow:'응답 대기 작업 (드라이브 가져오기)'});
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
           DS.recs.push(r.record);f.done=true;f.chk.disabled=true;if(f.nm)f.nm.disabled=true;if(f.rd)f.rd.disabled=true;f.st.textContent='등록됨 '+r.record.id;f.st.className='ok';ok++}
-        catch(e){f.st.textContent=e.message;f.st.className='warn';bad++;if(why.indexOf(e.message)<0)why.push(e.message)}}
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;f.st.textContent=e.message;f.st.className='warn';bad++;if(why.indexOf(e.message)<0)why.push(e.message)}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tImp);perfFlow('응답 대기 작업 (드라이브 가져오기)',pick.length,ms,ms,'등록 '+ok+'건',ms)}
       /* T004 fix2 (V1R2-05): 실패가 있으면 띠에 실패 수와 이유. 전부 실패 = 실패로 돌려줌 (창 그대로, 성공 문구 없음). 일부 실패 = 성공 · 실패 건수 함께 */
       const whyT=why.slice(0,3).join(' / ')+(why.length>3?' 외 '+(why.length-3)+'가지':'');
       if(!ok){msg.textContent='등록 0건, 실패 '+bad+'건 (줄 아래 사유 확인).';setSave('드라이브 도면 등록 실패 '+bad+'건',true);
         return {ok:false,error:'등록하지 못했습니다. 실패 '+bad+'건: '+whyT}}
       msg.textContent='등록 '+ok+'건'+(bad?', 실패 '+bad+'건 (줄 아래 사유 확인)':'')+'. 닫으면 도면 목록에 반영됩니다.';
-      dFinalReset();DS.formRender=true;m0=snapMeta();if(!bad)f0=files.map(rowSnap);else files.forEach((f,i)=>{if(f.done)f0[i]='D';else if(f.chk&&f0[i]&&f0[i]!=='D')f0[i]=(f.chk.checked?'1':'0')+f0[i].slice(1)});
+      dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();DS.formRender=true;m0=snapMeta();if(!bad)f0=files.map(rowSnap);else files.forEach((f,i)=>{if(f.done)f0[i]='D';else if(f.chk&&f0[i]&&f0[i]!=='D')f0[i]=(f.chk.checked?'1':'0')+f0[i].slice(1)});
       if(bad){setSave('드라이브에서 도면 '+ok+'건을 등록했습니다. 실패 '+bad+'건',true);ctl.setStatus('일부 실패','bad');ctl.showBand('등록 '+ok+'건, 실패 '+bad+'건: '+whyT,'bad')}
       else setSave('드라이브에서 도면 '+ok+'건을 등록했습니다.');
       return true}
@@ -1260,25 +1844,30 @@ function dDriveImport(site){
   /** 묶음: 폴더 만들기 → 파일마다 드라이브 안에서 복사 → 기록 1건 저장 */
   async function doBundle(pick,comRd){
     const title=bt.value.trim();if(!title)return {ok:false,error:'묶음 이름을 입력하세요.',field:bt};
-    const got=[];let folderId='',bad=0;
+    const got=[];let folderId='',bad=0;const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
     setBusyUi(true);
     try{
-      for(let i=0;i<pick.length;i++){const f=pick[i];msg.textContent='드라이브 안에서 복사 '+(i+1)+' / '+pick.length+': '+f.name;f.st.textContent='복사 중';f.st.className='';
+      for(let i=0;i<pick.length;i++){
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+        const f=pick[i];msg.textContent='드라이브 안에서 복사 '+(i+1)+' / '+pick.length+': '+f.name;f.st.textContent='복사 중';f.st.className='';
         try{if(f.inSite){got.push({id:f.id,name:f.name,size:f.size,type:f.type,path:f.path||''});f.st.textContent='현장 폴더 파일 그대로 사용'}
-          else{if(!folderId){const b=await api('d_bundle_folder',{project:site,title:title});folderId=b.folderId}
-            const r=await api('d_bundle_copy',{project:site,folderId:folderId,id:f.id,path:f.path||''});got.push(r.file);f.st.textContent='복사됨'}
+          else{if(!folderId){const b=await api('d_bundle_folder',{project:site,title:title});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;folderId=b.folderId}
+            const r=await api('d_bundle_copy',{project:site,folderId:folderId,id:f.id,path:f.path||''});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;got.push(r.file);f.st.textContent='복사됨'}
           f.st.className='ok'}
-        catch(e){f.st.textContent=e.message;f.st.className='warn';bad++}}
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;f.st.textContent=e.message;f.st.className='warn';bad++}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
       if(!got.length)throw new Error('복사된 파일이 없어 등록하지 않았습니다.');
       msg.textContent='묶음 기록 저장 중';
       const data={title:title,discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value,files:got,notes:'드라이브에서 가져옴 · 파일 '+got.length+'개'+(bad?' (실패 '+bad+'개 제외)':'')};
       if(comRd)data.receivedDate=comRd;
       if(folderId)data.folderId=folderId;
-      const r=await api('d_save',{record:{id:'',project:site,kind:'drawing',data:data}});DS.recs.push(r.record);dFinalReset();
+      const r=await api('d_save',{record:{id:'',project:site,kind:'drawing',data:data}},{flow:'응답 대기 작업 (드라이브 묶음)'});
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+      DS.recs.push(r.record);dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
       pick.forEach(f=>{if(f.st.className==='ok'){f.done=true;f.chk.disabled=true;if(f.nm)f.nm.disabled=true;if(f.rd)f.rd.disabled=true}});
       msg.textContent='도서 묶음 1건 등록 (파일 '+got.length+'개'+(bad?', 실패 '+bad+'개':'')+'). 닫으면 도면 목록에 반영됩니다.';
       setSave('도서 묶음 "'+title+'"을(를) 등록했습니다.');DS.formRender=true;m0=snapMeta();f0=files.map(rowSnap);return true}
-    catch(e){msg.textContent=e.message;return {ok:false,error:e.message}}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;msg.textContent=e.message;return {ok:false,error:e.message}}
     finally{setBusyUi(false)}}
   load();
 }
@@ -1286,7 +1875,7 @@ function dDriveImport(site){
 /* ---------- 건축 · 구조 비교 + 층별 검토표 ---------- */
 function dCompare(box,s){
   // T005 DM-00 (4): 고르기 목록은 최종본이 맨 위 (같은 순위는 최근 접수 먼저). 기본값 = 오른쪽 최종본, 왼쪽 직전 차수 (없으면 현장 기준본, 그것도 없으면 예전처럼 건축)
-  const PS=dPickSort(dBy(s.id,'drawing').filter(r=>r.data.discipline!=='OTHER'),s.id),draws=PS.list;   // T005 fix1 (V1R1-05): 순위 · 표시 글을 미리 계산
+  const PS=dPickSort(dBy(s.id,'drawing').filter(r=>!r._optTemp&&r.data.discipline!=='OTHER'),s.id),draws=PS.list;   // T005 fix1 (V1R1-05): 순위 · 표시 글을 미리 계산 · T010 V1R3-01: _optTemp 제외
   const pick=dsc=>(draws.find(r=>r.data.discipline===dsc&&dHasFile(r))||draws.find(r=>r.data.discipline===dsc)||{}).id||'';
   const defaults=()=>{const fin=draws.filter(r=>PS.rank(r)===0),R=fin.find(dHasFile)||fin[0];if(!R)return {L:pick('ARCH'),R:pick('STR')};
     const i=dDrawInfo(R),prev=i&&i.g.prev,bl=s.data.baselineDrawing&&dRec(s.data.baselineDrawing)?s.data.baselineDrawing:'';
@@ -1839,7 +2428,18 @@ function dReview(box,s){
     if(rs)rs.saving=true;
     run.disabled=true;applyRsSave(rs,null);
     let finished=false;
+    const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
     try{
+      /* T010 (V1R4B-03): 반영 확인 대상 기록이 먼저 보여 주기 저장 중이면 먼저 배출하고 확정판에 이어 붙인다. 배출이 실패하면 등록하지 않는다 */
+      {const optIds=[...new Set(L.filter(it=>it.kind==='followup'&&dIsOptSaving(it.id)).map(it=>it.id))];
+        if(optIds.length){const roll0=optIds.map(id=>D_OPT_ROLL_SEQ[id]||0);
+          applyRsSave(rs,{text:'앞선 수정 저장 완료 대기 중'});
+          await dOptFlushNow();
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+          const failIds=optIds.filter((id,k)=>dIsOptSaving(id)||(D_OPT_ROLL_SEQ[id]||0)!==roll0[k]||!dRec(id));
+          if(failIds.length){const fm='앞선 수정 저장이 완료되지 않아 등록하지 않았습니다. 확인 뒤 다시 등록해 주세요.';
+            L.filter(it=>it.kind==='followup'&&failIds.indexOf(it.id)>=0).forEach(m=>{m.doneMsg=fm;m.doneCls='warn';if(m.st){m.st.textContent=fm;m.st.className='warn'}});
+            applyRsSave(rs,{text:fm});finished=true;setSave(fm,true);return}}}
       let ok=0,bad=0;const cnt={};
       L.forEach(it=>{it.note=it.note||bulk;it.who=who});
       let units=L.map(it=>({it:it,members:[it]}));
@@ -1855,14 +2455,17 @@ function dReview(box,s){
         f.r.record.data.aiFollow+='\n'+j.r.line;f.members=f.members.concat(j.members);f.extra=(f.extra||0)+1;jobs.splice(k,1);k--}}
       let staleN=0,staleTxt=[],staleE=null;const staleBy=new Set();
       for(let i=0;i<jobs.length;i+=50){const part=jobs.slice(i,i+50);applyRsSave(rs,{text:(i+part.length)+' / '+jobs.length+' 등록 중 (한 번에 보냄)'});
-        let res;try{res=(await dApiSave('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){part.forEach(j=>{j.members.forEach(m=>{m.doneMsg=e.message;m.doneCls='warn';if(m.st){m.st.textContent=e.message;m.st.className='warn'}});bad++});continue}
+        let res;try{res=(await dApiSave('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;part.forEach(j=>{j.members.forEach(m=>{m.doneMsg=e.message;m.doneCls='warn';if(m.st){m.st.textContent=e.message;m.st.className='warn'}});bad++});continue}
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
         part.forEach((j,k)=>{const x=res[k]||{},it=j.it;
           if(x.code==='STALE'||x.code==='REV_REQUIRED'){const e={code:x.code,message:x.error,resp:x};staleE=staleE||e;staleBy.add(String(x.by||'').trim());   // T007: 건별 거절. 이 항목은 등록되지 않음 (체크 그대로, 새로 고친 뒤 다시 등록)
             const sm=staleMsg(e,x);j.members.forEach(m=>{m.doneMsg=sm;m.doneCls='warn';if(m.st){m.st.textContent=sm;m.st.className='warn'}});staleN+=j.members.length;staleTxt=staleTxt.concat(j.members.map(m=>(m.id||j.r.record.id)+' : '+(m.result||m.title||'')+(m.revision?' ('+m.revision+')':'')+(m.evidence?' · '+m.evidence:'')));bad++;return}
           if(x.error){j.members.forEach(m=>{m.doneMsg=x.error;m.doneCls='warn';if(m.st){m.st.textContent=x.error;m.st.className='warn'}});bad++;return}
-          if(j.r.old)DS.recs[DS.recs.indexOf(j.r.old)]=x.record;else DS.recs.push(x.record);
+          if(j.r.old){const oi=DS.recs.indexOf(j.r.old);if(oi>=0)DS.recs[oi]=x.record;else DS.recs.push(x.record)}else DS.recs.push(x.record);
           j.members.forEach(m=>{const dm=j.r.ok||(j.members.length>1?'묶음 '+x.record.id+'에 포함':'등록됨 '+x.record.id);m.done=true;m.doneMsg=dm;m.doneCls='ok';if(m.st){m.st.textContent=dm;m.st.className='ok'}if(m.chk)m.chk.disabled=true});
           ok++;cnt[it.kind]=(cnt[it.kind]||0)+1})}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+      if(ok){dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs()}
       const kindPart=ok?' ('+Object.keys(cnt).map(k=>(k==='issue'?'오류대장':D_KIND_KO[k])+' '+cnt[k]).join(', ')+')':'';
       const sumTxt='등록 '+ok+'건'+(modeVal==='bundle'?' (묶음 포함)':'')+kindPart+(bad?', 실패 '+bad+'건':'')+'.';
       const goKinds=ok?[['issue','오류대장 보기'],['comment','검토의견 보기']].filter(([k])=>cnt[k]):[];
@@ -1875,6 +2478,7 @@ function dReview(box,s){
         dStaleTop(staleE,'AI 검토 결과 중 등록하지 못한 '+staleN+'건\n'+staleTxt.join('\n'),async()=>{if(!await dReload())return false;setSave('새 내용을 불러왔습니다. 가져온 목록은 그대로이니 [등록] 을 다시 누르세요.');return true})}
     }finally{
       if(rs)rs.saving=false;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
       if(!finished)applyRsSave(rs,null);
       if(isLive()){syncAllChk();syncCountMsg()}
       else if(DS._quickView&&DS._quickView.site===s.id&&DS._quickView.im&&DS._quickView.im.isConnected&&DS._quickView.sync)DS._quickView.sync(rs);
@@ -1911,8 +2515,16 @@ async function dBuildOuts(files,maxPages,base,onMsg){
   await flush();
   return outs.map((o,i)=>Object.assign(o,{name:base+(outs.length>1?'_'+(i+1)+'of'+outs.length:'')+'.pdf',map:dSegMap(o.segs)}));
 }
-/* ---------- AI 즉시 검토 상수 · 요청서 분리 · 스트리밍 자르기 · 동시 실행 (T008 · T160) ---------- */
-const D_AI_PRICE={'claude-sonnet-5-5':[2,10],'claude-opus-5-5':[4,20]};
+/* ---------- AI 즉시 검토 상수 · 요청서 분리 · 스트리밍 자르기 · 동시 실행 (T008 · T160 · T018 Opus 단일/$300) ---------- */
+const D_AI_MODEL='claude-opus-5-5',D_AI_LIMIT_DEF=300;
+const D_AI_PRICE={'claude-opus-5-5':[4,20]};
+function dAiModelLabel(m,short){
+  const s=String(m||'').trim();
+  if(!s)return 'Opus';
+  if(/opus/i.test(s)){if(short)return 'Opus';const v=s.replace(/^claude-opus-?/i,'').replace(/-/g,'.');return v?'Opus '+v:'Opus'}
+  if(/sonnet/i.test(s)){if(short)return 'Sonnet';const v=s.replace(/^claude-sonnet-?/i,'').replace(/-/g,'.');return v?'Sonnet '+v:'Sonnet'}
+  return s;
+}
 const D_AI_KIND_OUT={overview:8000,quality:12000,follow:12000,pair:16000,change:16000,cost:16000,mep:16000,permit:20000,pccc:20000};
 const D_AI_KIND_DEF=20000;
 const D_AI_Q_PAGES=30,D_AI_Q_BYTES=20*1048576,D_AI_Q_INLINE=8*1048576,D_AI_Q_B64=Math.ceil(8*1048576/3)*4+4,D_AI_Q_PROMPT=60000,D_AI_Q_CONC=4,D_AI_Q_MAX_RETRY=3;
@@ -1930,7 +2542,7 @@ function dAiKindOut(types){
 function dAiEstLine(n,model,speed,types,promptLen,bad){
   if(!n)return 'PDF를 먼저 고르세요';
   if(model==='chat')return n+'쪽'+(bad?' · 잘못된 쪽 범위':'');
-  const p=D_AI_PRICE[model]||D_AI_PRICE['claude-sonnet-5-5'];
+  const p=D_AI_PRICE[model]||D_AI_PRICE[D_AI_MODEL];
   const outTok=dAiKindOut(types);
   const pLen=Math.max(0,Number(promptLen)||0);
   let txt='';
@@ -2100,7 +2712,7 @@ function dQuickEmptyRes(){
 function dQuickGet(site){return DS.quick&&DS.quick[site]||null}
 function dQuickEnsure(site){
   DS.quick=DS.quick||{};
-  if(!DS.quick[site])DS.quick[site]={site:site,review:'',model:'claude-sonnet-5-5',kinds:[],fixed:'',conc:D_AI_Q_CONC,
+  if(!DS.quick[site])DS.quick[site]={site:site,review:'',model:D_AI_MODEL,kinds:[],fixed:'',conc:D_AI_Q_CONC,
     cutting:false,splittingCount:0,cutMsg:'',stopped:'',stopShort:'',startedAt:null,firstDoneAt:null,finishedAt:null,spent:null,limit:null,costSum:0,
     usedSlices:new Set(),sliceSeq:0,slices:[],unseen:0,res:dQuickEmptyRes(),batchTimings:[],timingOpen:false,resumed:false,lastSliceFetchAt:0,pollDelayMs:5000,trackMsg:false,notice:'',fetchNotice:''};
   return DS.quick[site];
@@ -2118,7 +2730,7 @@ function dQuickStartState(site,meta){
   dQuickStopTimers(prev);
   DS._sliceFetchSeq=DS._sliceFetchSeq||{};
   DS._sliceFetchSeq[site]=(DS._sliceFetchSeq[site]||0)+1;
-  const q={site:site,review:meta.review,model:meta.model,kinds:(meta.kinds||[]).slice(),fixed:meta.fixed||'',conc:D_AI_Q_CONC,
+  const q={site:site,review:meta.review,model:(meta&&meta.model&&/opus/i.test(meta.model))?meta.model:D_AI_MODEL,kinds:(meta.kinds||[]).slice(),fixed:meta.fixed||'',conc:D_AI_Q_CONC,
     cutting:true,splittingCount:0,cutMsg:'PDF 준비 중',stopped:'',stopShort:'',startedAt:Date.now(),firstDoneAt:null,finishedAt:null,
     spent:prev?prev.spent:null,limit:prev?prev.limit:null,costSum:0,
     usedSlices:new Set(),sliceSeq:0,slices:[],unseen:0,res:dQuickEmptyRes(),
@@ -2238,7 +2850,7 @@ function dQuickRefreshView(site){
     DS._quickMsg.el.textContent=dQuickStatusMsg(q);
   }
   if(q&&q.spent!=null&&DS._aiJobsInfo&&DS._aiJobsInfo.site===site&&DS._aiJobsInfo.el&&DS._aiJobsInfo.el.isConnected){
-    DS._aiJobsInfo.el.textContent='이번 달 사용 약 $'+q.spent+' / 한도 $'+(q.limit!=null?q.limit:50);
+    DS._aiJobsInfo.el.textContent='이번 달 사용 약 $'+q.spent+' / 한도 $'+(q.limit!=null?q.limit:D_AI_LIMIT_DEF);
   }
   if(DS.needUpd&&dOnSiteReq(site))DS.needUpd();
 }
@@ -2307,7 +2919,7 @@ function dQuickRenderBox(site,sec){
   hd.append(el('h3','','즉시 AI 검토 진행'));
   const metaTxt=(q.slices.length?doneN+' / '+q.slices.length+' 끝'+(failN?' · 실패·중단 '+failN:'')+(q.cutting?' · 자르는 중':''):(q.cutting?'자르는 중':(q.stopped||q.notice?'실패':'대기')))
     +(q.costSum?' · 누적 $'+q.costSum.toFixed(4):'')
-    +(q.spent!=null?' · 이번 달 $'+q.spent+' / $'+(q.limit!=null?q.limit:50):'')
+    +(q.spent!=null?' · 이번 달 $'+q.spent+' / $'+(q.limit!=null?q.limit:D_AI_LIMIT_DEF):'')
     +(q.conc<D_AI_Q_CONC?' · 동시 '+q.conc+'로 축소':'');
   hd.append(el('span','note',esc(metaTxt)),el('span','grow'));
   if(q.review){
@@ -2399,7 +3011,15 @@ function dAiTimingFill(site,det){
   const totTxt=fmTxt(totalMs);
   const fstTxt=fmTxt(firstMs);
   det.append(el('summary','',esc(hasSlices?'걸린 시간 (총 '+totTxt+(firstMs!=null?' · 첫 결과 '+fstTxt:'')+' · 조각 '+q.slices.length+'개)':hasBatch?'걸린 시간 (배치 '+q.batchTimings.length+'건)':'걸린 시간')));
-  if(!hasSlices&&!hasBatch){det.append(el('div','note','아직 측정 기록이 없습니다.'));return}
+  const pSum0=typeof perfSummaryText==='function'?perfSummaryText():'';
+  if(!hasSlices&&!hasBatch){
+    det.append(el('div','note','아직 AI 호출 기록이 없습니다.'));
+    if(pSum0){
+      det.append(el('div','note dflowsum',esc(pSum0)));
+      det.append(dBtn('복사','icon',()=>dCopy((typeof perfCopyLines==='function'?perfCopyLines():[pSum0]).join('\n'),'걸린 시간을 복사했습니다.')));
+    }
+    return;
+  }
   const lines=[];
   if(hasSlices){
     const costSumN=dSafeNum(q.costSum)||0;
@@ -2445,6 +3065,8 @@ function dAiTimingFill(site,det){
     });
     tb.append(bd);tw.append(tb);det.append(tw);
   }
+  const pSum=typeof perfSummaryText==='function'?perfSummaryText():'';
+  if(pSum){det.append(el('div','note dflowsum',esc(pSum)));if(typeof perfCopyLines==='function')lines.push(...perfCopyLines())}
   det.append(dBtn('복사','icon',()=>dCopy(lines.join('\n'),'걸린 시간을 복사했습니다.')));
 }
 function dQuickUncheckSuperseded(q,sl){
@@ -2590,9 +3212,10 @@ async function dQuickRunSlice(q,sl){
     dQuickSaveKey(q.site,q.review);
     dQuickEnsureTimer();dQuickRefreshView(q.site);
     apiT0=performance.now();
-    const r=await api('d_ai_quick',{project:q.site,review:q.review,slice:sl.id,file:fileObj,fixed:q.fixed,prompt:sl.prompt,kinds:q.kinds.slice(),model:q.model});
+    const r=await api('d_ai_quick',{project:q.site,review:q.review,slice:sl.id,file:fileObj,fixed:q.fixed,prompt:sl.prompt,kinds:q.kinds.slice(),model:q.model},{flow:'AI 즉시 검토'});
     sl.ms.rtt=Math.round(performance.now()-apiT0);
     if(DS.quick[q.site]!==q)return;
+    if(typeof perfFlow==='function'&&(typeof KEY==='undefined'||KEY))perfFlow('AI 즉시 검토',1,sl.ms.rtt,sl.ms.rtt,sl.id,sl.ms.rtt);
     const sr=(r&&r.slice)||{};
     const rSp=dSafeNum(r&&r.spent),rLm=dSafeNum(r&&r.limit);
     if(rSp!=null)q.spent=rSp;
@@ -2696,6 +3319,7 @@ function dQuickSchedulePoll(site,review,boxSec,delayMs){
   if(!boxSec||!boxSec.isConnected||!dOnSiteReq(site))return;
   DS._resumeTimers[site]=setTimeout(()=>{
     delete DS._resumeTimers[site];
+    if(typeof KEY!=='undefined'&&!KEY)return;
     const qNow=dQuickGet(site);
     if(!boxSec.isConnected||!dOnSiteReq(site))return;
     if(qNow&&qNow.review&&qNow.review!==review)return;
@@ -2703,14 +3327,16 @@ function dQuickSchedulePoll(site,review,boxSec,delayMs){
   },delayMs==null?5000:delayMs);
 }
 function dQuickAutoResume(site,boxSec){
-  if(dP().external)return;
+  if(dP().external||(typeof KEY!=='undefined'&&!KEY))return;
   const saved=dQuickLoadKey(site);
   if(!saved)return;
   DS._resuming=DS._resuming||{};
   if(DS._resuming[site])return;
   DS._resuming[site]=true;
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   dQuickFetchSlices(site,saved,boxSec,false).finally(()=>{
     delete DS._resuming[site];
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
     if(DS._batchAutoRetry&&DS._batchAutoRetry[site]){
       const fn=DS._batchAutoRetry[site];
       delete DS._batchAutoRetry[site];
@@ -2719,7 +3345,8 @@ function dQuickAutoResume(site,boxSec){
   });
 }
 async function dQuickFetchSlices(site,review,boxSec,manual){
-  if(dP().external||!review||!D_AI_REV_RE.test(review))return;
+  if(dP().external||!review||!D_AI_REV_RE.test(review)||(typeof KEY!=='undefined'&&!KEY))return;
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   DS._sliceFetchSeq=DS._sliceFetchSeq||{};
   const seq=(DS._sliceFetchSeq[site]||0)+1;
   DS._sliceFetchSeq[site]=seq;
@@ -2728,6 +3355,7 @@ async function dQuickFetchSlices(site,review,boxSec,manual){
   let r;
   try{r=await api('d_ai_slices',{project:site,review:review})}
   catch(e){
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
     if(seq!==DS._sliceFetchSeq[site])return;
     const q=dQuickGet(site);
     if(q&&(!q.review||q.review===review)){
@@ -2753,6 +3381,7 @@ async function dQuickFetchSlices(site,review,boxSec,manual){
     }
     return;
   }
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
   if(seq!==DS._sliceFetchSeq[site])return;
   if(!r||!Array.isArray(r.slices)){
     const qx=dQuickGet(site);
@@ -2871,11 +3500,11 @@ function dPdfCut(box,s,opt,updReq){
   const fi=el('input');fi.type='file';fi.accept='.pdf,application/pdf';fi.multiple=true;fi.setAttribute('aria-label','검토할 PDF 고르기');
   const top=el('div','dfilter');top.append(fi,el('small','note','G: 드라이브 동기화 폴더의 원본을 바로 고르면 됩니다. 파일은 이 브라우저에서 자른 뒤 회사 드라이브를 거쳐 Claude로만 갑니다.'));sec.append(top);
   const tw=el('div');sec.append(tw);
-  // 모델 하나 고르기
-  const MODES=(staff?[['claude-sonnet-5-5','자동 검토 · Sonnet 5.5','추천. 결과가 오른쪽에 자동으로 채워짐'],['claude-opus-5-5','자동 검토 · Opus 5.5','더 정밀, 비용 약 2배']]:[])
+  // 방식 고르기 (T018: Opus 단일 고정 + 채팅용 PDF 받기)
+  const MODES=(staff?[[D_AI_MODEL,'자동 검토 · Opus','Opus 단일 적용 · 결과가 오른쪽에 자동으로 채워짐']]:[])
     .concat([['chat','채팅용 PDF 받기','100쪽 이하로 잘라 내려받고, Claude 대화창에 직접 첨부']]);
   if(!MODES.some(m=>m[0]===st.model))st.model=MODES[0][0];
-  const mb=el('div','dmode dmode3');const md={get value(){return st.model}};
+  const mb=el('div','dmode');const md={get value(){return st.model}};
   MODES.forEach(([v,l,d])=>{const w=el('label','dmodeopt');const r=el('input');r.type='radio';r.name='daimode';r.value=v;r.checked=st.model===v;r.onchange=()=>{st.model=v;tally()};
     w.append(r,el('span','',' <b>'+esc(l)+'</b><br><small class="note">'+esc(d)+'</small>'));mb.append(w)});
   sec.append(mb);
@@ -2943,7 +3572,7 @@ function dPdfCut(box,s,opt,updReq){
       b.append(el('small','note','받은 파일을 요청서(위 "요청서 복사")와 함께 Claude 대화창에 올리세요.'));outBox.append(b);setOwnMsg('완료.')}
     catch(e){setOwnMsg('만들지 못했습니다: '+e.message)}finally{batchBusy=false;tally()}}
   async function runAiQuick(){tally();const sel=picked();if(!sel.length)return;
-    const mName=md.value==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5';
+    const mName=dAiModelLabel(md.value,true);
     if(!await uiAsk('AI 자동 검토를 신청합니다 ('+mName+' · 빠르게/즉시).\n'+sum.textContent+'\n신청 뒤 앱 안의 다른 탭·현장·일정표로 이동해도 검토가 이어집니다. 다만 브라우저 탭을 닫거나 새로 고침하면 진행 중인 조각이 끊깁니다.\n보낸 뒤에는 화면에서 취소할 수 없습니다. 계속할까요?',{ok:'신청'}))return;
     if(!go.isConnected||go.disabled)return;
     const taVal=(document.querySelector('textarea[aria-label="검토 요청서"]')||{}).value||'';
@@ -3003,7 +3632,7 @@ function dPdfCut(box,s,opt,updReq){
     const snapOpt=Object.assign({},opt,{types:snapKinds,attach:(opt.attach||[]).slice()});
     const snapSel=sel.map(f=>({file:f.file,name:f.name,size:f.size,count:f.count,pages:(f.pages||[]).slice()}));
     // T001-U10: 비용이 드는 신청이라 보내기 전에 쪽수·예상 비용을 한 번 확인. T004: uiAsk, 답한 뒤 단추 상태를 다시 확인
-    if(!await uiAsk('AI 자동 검토를 신청합니다 ('+(snapModel==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5')+' · 천천히/배치).\n'+sum.textContent+'\n보낸 뒤에는 화면에서 취소할 수 없습니다. 계속할까요?',{ok:'신청'}))return;
+    if(!await uiAsk('AI 자동 검토를 신청합니다 ('+dAiModelLabel(snapModel,true)+' · 천천히/배치).\n'+sum.textContent+'\n보낸 뒤에는 화면에서 취소할 수 없습니다. 계속할까요?',{ok:'신청'}))return;
     if(!go.isConnected||go.disabled||!dOnSiteReq(snapSite))return;
     batchBusy=true;go.disabled=chat.disabled=true;outBox.innerHTML='';
     const say=t=>{setOwnMsg(t);go.textContent=t.length>28?t.slice(0,28)+'…':t};
@@ -3028,8 +3657,9 @@ function dPdfCut(box,s,opt,updReq){
       const upMs=Math.round(performance.now()-u0);
       say('Claude에 보내는 중');
       const m0=performance.now();
-      await api('d_ai_submit',{project:snapSite,files:files,model:snapModel,prompt:prompt,kinds:snapKinds});
+      await api('d_ai_submit',{project:snapSite,files:files,model:snapModel,prompt:prompt,kinds:snapKinds},{flow:'AI 배치 신청'});
       const submitMs=Math.round(performance.now()-m0);
+      if(typeof perfFlow==='function')perfFlow('AI 배치 신청',1,submitMs,submitMs,files.length+'개 파일',submitMs);
       const totalPages=parts.reduce((a,o)=>a+o.count,0);
       const q=dQuickEnsure(snapSite);
       q.trackMsg=false;
@@ -3102,7 +3732,7 @@ function dAiJobsBox(box,s){
     try{const r=await api('d_ai_jobs',{project:s.id});
       if(!sec.isConnected||!dOnSiteReq(s.id))return;
       const fresh=r.jobs.find(j=>j.status==='ended'&&!j.costed&&!DS.aiDone[j.id]&&!inFlight.has(String(j.id||'')));   // 막 끝난 검토는 자동으로 결과 채우기 (즉시 검토 진행·미등록 결과 보유·비행 중 보류)
-      info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+r.limit:'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
+      info.textContent=r.ready?'이번 달 사용 약 $'+r.spent+' / 한도 $'+(r.limit!=null?r.limit:D_AI_LIMIT_DEF):'Claude API 열쇠가 아직 등록되지 않았습니다 (관리자 설정 필요)';draw(r.jobs);
       if(!skipAuto){
         if(fresh)scheduleAuto(fresh);
         else if(DS._batchAutoRetry)delete DS._batchAutoRetry[s.id];
@@ -3132,7 +3762,7 @@ function dAiJobsBox(box,s){
         catch(x){if(autoOwned)delete DS.aiDone[j.id];if(!sec.isConnected||!dOnSiteReq(s.id))return;setSave(x.message,true);resetBtn()}
         finally{inFlight.delete(jkey)}});jb.dataset.jid=jkey;if(inFlight.has(jkey)){jb.disabled=true;jb.textContent='불러오는 중'}act.append(jb)}
       const fl=el('span','',j.files.length+'개 · '+(j.pages||'?')+'쪽');fl.title=j.files.join('\n');
-      return {rec:j,cells:[[new Date(j.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),j.by],[fl,j.model==='claude-opus-5-5'?'Opus 5.5':'Sonnet 5.5'],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
+      return {rec:j,cells:[[new Date(j.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}),j.by],[fl,dAiModelLabel(j.model)],[dTag(st[j.status]||j.status,j.status==='ended'?'ok':j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],[j.cost!=null?'$'+j.cost:'예상 최대 $'+j.est],[act]]}})))}
   load();
 }
 
@@ -3142,7 +3772,8 @@ function dAiJobsBox(box,s){
 /* T001-V1R3-02: 받는 중인 d_keys 는 DS.keysP 에 두고 탭 전환 때 함께 쓴다. 캐시를 비우는 곳에서 DS.keysP 도 버리면, 늦게 온 옛 응답은 캐시를 채우지 않는다 (캐시는 dKeysGet 만 채운다. dKeysPage 는 다시 쓰지 않는다, T001-V1R4-01). 실패하면 지워서 다음에 다시 받는다 */
 function dKeysGet(){if(DS.keys&&Date.now()-(DS.keysAt||0)<60000)return Promise.resolve(DS.keys);
   if(DS.keysP)return DS.keysP;   // T001-V1R3-02
-  const p=api('d_keys').then(K=>{if(DS.keysP===p){DS.keys=K;DS.keysAt=Date.now();DS.keysP=null}return K},
+  const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
+  const p=api('d_keys').then(K=>{if(DS.keysP===p&&!(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))){DS.keys=K;DS.keysAt=Date.now();DS.keysP=null}return K},
     e=>{if(DS.keysP===p)DS.keysP=null;throw e});   // T001-V1R3-02
   DS.keysP=p;return p}
 async function dAccessPage(box){
@@ -3164,11 +3795,11 @@ async function dAiUsagePage(box){
   const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
   let U;try{U=await api('d_ai_usage')}catch(e){wrap.textContent=e.message;return}
   wrap.innerHTML='';const m=x=>x.slice(0,4)+'.'+x.slice(4);
-  const kp=el('div','dkpis');const pct=U.limit?Math.round(U.spent/U.limit*100):0;
-  [['이번 달 사용','$'+U.spent],['월 한도','$'+U.limit],['사용률',pct+'%'],['누적 검토',U.log.length+'건'],['API 열쇠',U.ready?'등록됨':'없음']].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',v),el('span','',l));kp.append(c)});
+  const kp=el('div','dkpis');const lim=U.limit!=null?U.limit:D_AI_LIMIT_DEF;const pct=lim?Math.round(U.spent/lim*100):0;
+  [['이번 달 사용','$'+U.spent],['월 한도','$'+lim],['사용률',pct+'%'],['누적 검토',U.log.length+'건'],['API 열쇠',U.ready?'등록됨':'없음']].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',v),el('span','',l));kp.append(c)});
   wrap.append(kp);
   const bar=el('div','dusebar');const f=el('i');f.style.width=Math.min(100,pct)+'%';if(pct>=80)f.className='hi';bar.append(f);wrap.append(bar,
-    el('div','note','한도를 넘으면 새 신청이 막힙니다. 한도는 Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. 비용은 배치 50% 할인이 반영된 추정치이며, 실제 청구는 Claude Console에서 확인합니다.'));
+    el('div','note','한도를 넘으면 새 신청이 막힙니다. 월 기본 한도는 $'+D_AI_LIMIT_DEF+'이며, Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. AI 모델은 Opus 단일 기준 (배치는 50% 할인, 즉시 검토는 정가) 추정치이며, 실제 청구는 Claude Console에서 확인합니다.'));
   const g=el('div','drv2');const L=el('div','drvcol'),R=el('div','drvcol');g.append(L,R);wrap.append(g);
   const sec=(t,c)=>{const b=el('section','dbox');b.append(el('h3','',t),c);return b};
   const mk=Object.keys(U.months).sort().reverse();
@@ -3176,10 +3807,280 @@ async function dAiUsagePage(box){
   const bySite={};U.log.forEach(x=>{const o=bySite[x.site]=bySite[x.site]||{n:0,p:0,c:0};o.n++;o.p+=x.pages;o.c+=x.cost});
   const sk=Object.keys(bySite).sort((a,b)=>bySite[b].c-bySite[a].c);
   R.append(sec('현장별 (누적)',sk.length?dTable(['현장','검토','쪽수','비용'],sk.map(k=>({cells:[[k],[bySite[k].n+'건'],[bySite[k].p+'쪽'],['$'+Math.round(bySite[k].c*100)/100]]}))):el('div','note','기록 없음')));
-  wrap.append(sec('검토 기록 (최근 100건)',U.log.length?dTable(['날짜','현장','요청자','모델','쪽수','토큰 (입력 / 출력)','비용'],U.log.slice(0,100).map(x=>({cells:[[x.at],[x.site],[x.by],[x.model.indexOf('opus')>=0?'Opus':'Sonnet'],[x.pages+'쪽'],[x.inTok.toLocaleString()+' / '+x.outTok.toLocaleString()],['$'+x.cost]]}))):el('div','note','아직 기록이 없습니다. 이번 배포 뒤 끝난 검토부터 기록됩니다.')));
+  wrap.append(sec('검토 기록 (최근 100건)',U.log.length?dTable(['날짜','현장','요청자','모델','쪽수','토큰 (입력 / 출력)','비용'],U.log.slice(0,100).map(x=>({cells:[[x.at],[x.site],[x.by],[dAiModelLabel(x.model,true)],[x.pages+'쪽'],[x.inTok.toLocaleString()+' / '+x.outTok.toLocaleString()],['$'+x.cost]]}))):el('div','note','아직 기록이 없습니다. 이번 배포 뒤 끝난 검토부터 기록됩니다.')));
   const pend=U.jobs.filter(j=>j.status!=='ended');
   if(pend.length)wrap.append(sec('진행 중·실패 작업',dTable(['보낸 시각','현장','요청자','상태','예상 최대'],pend.map(j=>({cells:[[String(j.at).replace('T',' ').slice(0,16)],[j.site],[j.by],[j.status,j.err],['$'+j.est]]})))));
 }
+
+/* ---------- T017 관리자: 리비전 로그 (output/back/API_REVLOG.md 6절) ----------
+   차수 · 변경 내용 = 화면 저장소의 revisions.json, 차수별 운영 메모 · 가동 서버 표기 = 서버 rev_list (관리자만).
+   모든 글은 텍스트 노드로만 그린다 (innerHTML 금지). 메모 저장 = rev_note_save (판 rev 필수, STALE 이면 서버 메모를 보여 주고 확인 뒤 다시 저장).
+   서버가 답하지 않으면 쓴 글을 이 브라우저에 임시 보관 (decv_revnote_ 접두사 : 사용자 글이라 캐시 공간 정리 (decv_cache_) 에는 안 걸리고, 열쇠 지우기 (brdCacheClearAll) 때 함께 지워짐) */
+const RV_TYPES={feat:'신규 기능',perf:'속도·구조',fix:'오류 수정',sec:'권한·보안'};
+const RV_TAG_RE=/^R\d{2}(\.\d{1,2})?$/,RV_MAX=2000;
+const RV={gen:0,c:null,rel:null,relErr:'',srv:null,srvErr:'',srvOff:false,srvLate:false,notes:{},f:'all',q:'',cards:{},hist:false,skip:0,sesGen:0,
+  listWait:10000,saveWait:10000};   // T017 fix1 (V1R1-03 · 04): 이 창 안 대기 상한 (공통 api() 는 그대로). rev_list 는 넘으면 차수 표부터, 메모 저장은 넘으면 안내 + 다시 저장 가능
+const RV_LIST_WAIT_MSG='서버 메모를 불러오지 못했습니다 : 응답이 없습니다 (늦게 오면 채웁니다).';
+/** 저장 중인 카드가 있으면 창을 닫지 않는다 (uiWin lock : ✕ · Esc · 뒤로 · [다시 불러오기] 잠금). T017 fix1 (V1R1-02) */
+function rvBusyAny(){return Object.keys(RV.cards).some(t=>RV.cards[t].busy)}
+function rvBusy(k,on){k.busy=!!on;const c=RV.c;if(!c||!c.dlg.open)return;if(on)c.hideBand();c.refresh();   // T017 fix2 (V1R2-01): 잠글 때 미리 떠 있던 띠 (메모 버리고 닫기) 를 숨김 (c.save · 열쇠 갱신 · 마법사와 같게)
+  c.setStatus(rvBusyAny()?'메모 저장 중...':'')}
+function rvIsAdmin(){return !!(KEY&&PERMS&&PERMS.all&&!PERMS.external&&!(typeof EXTERNAL!=='undefined'&&EXTERNAL))}
+function rvTx(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=String(text);return n}
+function rvTagKey(t){const m=/^R(\d{2})(?:\.(\d{1,2}))?$/.exec(String(t||''));return m?[+m[1],m[2]==null?-1:+m[2]]:null}
+function rvTagCmp(a,b){const x=rvTagKey(a),y=rvTagKey(b);if(!x||!y)return x?-1:y?1:String(a)<String(b)?-1:String(a)>String(b)?1:0;return x[0]-y[0]||x[1]-y[1]}
+/** 지금 화면의 ?v= 캐시 번호 (배포기가 design.js?v=<번호> 로 바꿈, 개발판은 0) */
+function rvCacheNo(){const s=document.querySelector('script[src*="design.js"]');const m=s&&/[?&]v=([^&#]*)/.exec(s.getAttribute('src')||'');try{return m?decodeURIComponent(m[1]):''}catch(e){return m?m[1]:''}}
+/** revisions.json 검사 : 형식이 맞는 차수만 쓰고 나머지는 센다 (화면이 깨지지 않게) */
+function rvParse(j){
+  if(!j||typeof j!=='object'||j.schema!=='brd-revisions/1'||!Array.isArray(j.releases))throw new Error('revisions.json 형식이 맞지 않습니다.');
+  const out=[],seen={};let bad=0;
+  j.releases.forEach(r=>{
+    if(!r||typeof r!=='object'||typeof r.tag!=='string'||!RV_TAG_RE.test(r.tag)||seen[r.tag]||(r.status!=='deployed'&&r.status!=='planned')||!Array.isArray(r.changes)){bad++;return}
+    seen[r.tag]=1;const s=v=>v==null?'':String(v);
+    const ch=r.changes.filter(c=>c&&typeof c==='object'&&RV_TYPES[c.type]&&typeof c.text==='string'&&c.text.trim()).map(c=>({type:c.type,text:c.text,ref:s(c.ref)}));
+    bad+=r.changes.length-ch.length;
+    const rd=Array.isArray(r.redeploys)?r.redeploys.filter(x=>x&&typeof x==='object').map(x=>({deployedAt:s(x.deployedAt),server:s(x.server),front:s(x.front),cache:s(x.cache)})):[];
+    out.push({tag:r.tag,status:r.status,deployedAt:s(r.deployedAt),server:s(r.server),front:s(r.front),cache:s(r.cache),title:s(r.title),changes:ch,redeploys:rd})});
+  out.sort((a,b)=>rvTagCmp(b.tag,a.tag));   // 최신 차수 먼저
+  return {list:out,bad:bad,generatedAt:j.generatedAt?String(j.generatedAt):''};
+}
+async function rvLoadRel(){
+  const ac=typeof AbortController==='function'?new AbortController():null,to=ac?setTimeout(()=>ac.abort(),10000):0;
+  try{const r=await fetch('revisions.json',{cache:'no-cache',credentials:'omit',signal:ac?ac.signal:undefined});
+    if(!r.ok)throw new Error('revisions.json 을 받지 못했습니다 ('+r.status+').');
+    let j;try{j=await r.json()}catch(e){throw new Error('revisions.json 을 읽지 못했습니다.')}
+    return rvParse(j)}
+  catch(e){throw new Error(e&&e.name==='AbortError'?'revisions.json 응답이 없습니다.':(e&&e.message)||'revisions.json 을 받지 못했습니다.')}
+  finally{if(to)clearTimeout(to)}
+}
+/* 이 브라우저 임시 보관 (서버 미응답 때만) : {tag:{note, base, at}} */
+/* T017 fix2 (V1R2-04): 키 = decv_revnote_<열쇠 해시>. 예전 키 (decv_cache_revnote_, 개발 중에만 생김) 에 남은 글은 창을 열 때 옮긴다 */
+const RV_DRAFT_PRE='decv_revnote_';
+function rvDraftKey(){return KEY&&typeof brdKeyHash==='function'?RV_DRAFT_PRE+brdKeyHash(KEY):''}
+function rvDraftMove(){const k=rvDraftKey(),o=typeof brdCacheKey==='function'?brdCacheKey('revnote'):'';if(!k||!o)return;
+  try{const v=localStorage.getItem(o);if(v==null)return;let a={};try{a=JSON.parse(v)}catch(e){}
+    if(a&&typeof a==='object'&&!Array.isArray(a)){const m=Object.assign(a,rvDrafts());if(Object.keys(m).length)localStorage.setItem(k,JSON.stringify(m))}   // 새 키의 글이 있으면 그것이 우선
+    localStorage.removeItem(o)}catch(e){}}
+function rvDrafts(){const k=rvDraftKey();if(!k)return {};try{const o=JSON.parse(localStorage.getItem(k)||'{}');return o&&typeof o==='object'&&!Array.isArray(o)?o:{}}catch(e){return {}}}
+function rvDraftSet(tag,v){const k=rvDraftKey();if(!k)return false;try{const o=rvDrafts();if(v==null)delete o[tag];else o[tag]=v;
+  if(Object.keys(o).length)localStorage.setItem(k,JSON.stringify(o));else localStorage.removeItem(k);return true}catch(e){return false}}
+/** 서버 메모 다듬기 (서버 규칙과 같게 : 줄바꿈 \n, 제어 문자 제거, 앞뒤 공백) : 고친 것 판단 · 글자 수 표시용 */
+function rvNorm(s){return String(s==null?'':s).replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g,'').trim()}
+function rvFmtAt(s){s=String(s||'');const m=/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(s);return m?m[1]+(m[2]?' '+m[2]:''):s}
+/** 임시 글 보관 시각 (toISOString, UTC) 을 호찌민 시각 (+07:00 고정, 서머타임 없음) 으로. 서버 시각 (revNow_) · deployedAt 과 같은 기준이라 브라우저 시간대에 따라 바뀌지 않음.
+ *  시간대 표시가 없는 글은 rvFmtAt 그대로. T017 fix2 (V1R2-03) · fix3 (V1R3-02) */
+function rvFmtHcm(s){s=String(s||'');const t=/(Z|[+-]\d{2}:?\d{2})$/.test(s)?Date.parse(s):NaN;if(isNaN(t))return rvFmtAt(s);
+  const d=new Date(t+7*3600e3),p=n=>(n<10?'0':'')+n;return d.getUTCFullYear()+'-'+p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate())+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes())}
+/** 화면 차수 : ?v= 번호가 같은 차수. 0 · 빈 값 = 개발판.
+ *  T017 fix4 (V1R4-01) : 최상위 cache = 그 차수의 최신 배포 (redeploys 가 있으면 재배포판 re), redeploys 안 cache = 재배포 전 옛 빌드 (old, 계약 8절 "이전 점") */
+function rvFrontTag(list,cache){if(!cache||cache==='0')return {dev:true};
+  for(const r of list)if(r.cache===cache)return {tag:r.tag,re:r.redeploys.length>0};
+  for(const r of list)if(r.redeploys.some(x=>x.cache===cache))return {tag:r.tag,old:true};
+  return {unknown:true}}
+function rvSrvTag(ver){const m=/(?:^|[^A-Za-z0-9])(R\d{2}(?:\.\d{1,2})?)(?![0-9])/.exec(String(ver||''));return m?m[1]:''}
+function rvFeatsNoRev(){return Array.isArray(typeof BRD_FEATS!=='undefined'?BRD_FEATS:null)&&BRD_FEATS.indexOf('revlog')<0}
+
+function showRevLog(){
+  if(!rvIsAdmin())return;
+  rvDraftMove();
+  const gen=++RV.gen;RV.sesGen=BRD_SESSION_GEN;RV.rel=null;RV.relErr='';RV.srv=null;RV.srvErr='';RV.srvOff=rvFeatsNoRev();RV.srvLate=false;RV.notes={};RV.cards={};RV.f='all';RV.q='';
+  const reload=uiBtn('다시 불러오기','',()=>{if(c.isDirty()){c.showBand('저장하지 않은 메모가 있어 다시 불러오지 않았습니다. 저장하거나 지운 뒤 눌러 주세요.','warn');return}showRevLog()});reload.title='revisions.json 과 서버 메모를 다시 받습니다';
+  const c=uiWin({id:'revlogwin',title:'리비전 로그',cls:'rvwin',extraHead:[reload],discardText:'메모 버리고 닫기',dirtyMsg:()=>'저장하지 않은 메모가 있습니다.',lock:rvBusyAny,
+    onClose:()=>{if(RV.c===c)RV.c=null;RV.gen++;if(RV.hist){RV.hist=false;try{if(history.state&&history.state.rv){RV.skip++;history.back()}}catch(e){}}}});
+  RV.c=c;
+  c.setDirtyFn(()=>Object.keys(RV.cards).some(t=>{const k=RV.cards[t];return k.ta&&rvNorm(k.ta.value)!==rvNorm(k.clean)}));
+  if(!RV.hist){try{history.pushState(Object.assign({},history.state||(typeof navState==='function'?navState():{}),{rv:1}),'');RV.hist=true}catch(e){}}   // 브라우저 [뒤로] = 이 창 닫기
+  const sum=rvTx('div','rv-sum'),bar=rvTx('div','rv-bar'),list=rvTx('div','rv-list'),cnt=rvTx('span','rv-cnt');
+  sum.setAttribute('aria-label','지금 가동 버전');list.setAttribute('aria-live','polite');
+  const fl=rvTx('div','rv-filter');fl.setAttribute('role','group');fl.setAttribute('aria-label','구분');
+  [['all','전체']].concat(Object.keys(RV_TYPES).map(k=>[k,RV_TYPES[k]])).forEach(([k,t])=>{const b=uiBtn(t,'rv-f');b.dataset.f=k;b.setAttribute('aria-pressed',String(k==='all'));b.onclick=()=>{RV.f=k;rvApply()};fl.append(b)});
+  const q=rvTx('input','rv-q');q.type='search';q.placeholder='차수 · 내용 · 참조 · 메모 검색';q.setAttribute('aria-label','리비전 검색');q.maxLength=100;q.oninput=()=>{RV.q=q.value;rvApply()};
+  bar.append(fl,q,cnt);
+  list.append(rvTx('div','note','불러오는 중입니다.'));
+  c.body.append(sum,bar,list);rvSum();
+  const alive=()=>gen===RV.gen&&RV.c===c&&c.dlg.open&&RV.sesGen===BRD_SESSION_GEN&&rvIsAdmin();
+  const pRel=rvLoadRel().then(r=>{RV.rel=r},e=>{RV.relErr=e.message});
+  let srvDone=false;
+  const pSrv=RV.srvOff?Promise.resolve():api('rev_list',{},{flow:'리비전 로그'}).then(r=>{
+      if(gen!==RV.gen)return;   // 닫고 다시 연 창의 값을 늦은 응답이 바꾸지 않게
+      RV.srv={version:String(r.version||''),api:r.api,feats:Array.isArray(r.feats)?r.feats:[],today:String(r.today||'')};
+      if(!Array.isArray(r.notes)){RV.srvErr='서버가 리비전 메모를 지원하지 않습니다.';RV.srvOff=true;return}
+      r.notes.forEach(n=>{if(n&&typeof n.release_tag==='string')RV.notes[n.release_tag]={note:String(n.note==null?'':n.note),updatedAt:String(n.updatedAt||''),updatedBy:String(n.updatedBy||''),rev:Number(n.rev)||0}})},
+    e=>{if(gen!==RV.gen)return;RV.srvErr=e&&e.code==='REV_FORBIDDEN'?e.message:'서버 메모를 불러오지 못했습니다'+(e&&e.message?' : '+e.message:'.')});
+  /* T017 fix1 (V1R1-03): rev_list 가 RV.listWait 안에 답하지 않으면 revisions.json 만으로 차수 표를 그린다 (계약 6절). 요청은 늘리지 않고 늦은 응답을 기다린다 */
+  const pSrvCap=RV.srvOff?pSrv:Promise.race([pSrv,new Promise(z=>setTimeout(()=>{if(!srvDone&&gen===RV.gen){RV.srvErr=RV_LIST_WAIT_MSG;RV.srvLate=true}z()},RV.listWait))]);
+  pRel.then(()=>{if(alive()){rvSum();if(RV.relErr)rvDraw()}});
+  pSrv.then(()=>{srvDone=true;if(!alive())return;
+    if(RV.srvLate){RV.srvLate=false;   // 늦게 온 응답 : 쓰던 메모가 없으면 메모 칸을 채우고, 있으면 덮지 않고 안내만
+      if(RV.srv&&!RV.srvOff&&RV.srvErr===RV_LIST_WAIT_MSG){if(!RV.rel&&!RV.relErr){RV.srvErr='';rvSum();return}   // 차수 표를 아직 안 그렸으면 Promise.all 이 그린다
+        const a=document.activeElement,lst=c.body.querySelector('.rv-list');
+        if(!c.isDirty()&&!rvBusyAny()&&!(a&&lst&&lst.contains(a)&&a.tagName==='TEXTAREA')){RV.srvErr='';rvSum();rvDraw();return}
+        RV.srvErr='서버 메모가 늦게 도착했습니다. 쓰던 글을 저장 (임시 보관) 한 뒤 [다시 불러오기] 를 누르면 보입니다.'}}
+    rvSum()});
+  Promise.all([pRel,pSrvCap]).then(()=>{if(alive()){rvSum();rvDraw()}});
+}
+/** 위쪽 요약 띠 : 화면 차수 · ?v= · 서버 D_VERSION · 기록된 서버 배포판 · 정합 배지 */
+function rvSum(){const c=RV.c;if(!c)return;const box=c.body.querySelector('.rv-sum');if(!box)return;box.replaceChildren();
+  const cache=rvCacheNo(),L=RV.rel?RV.rel.list:[],ft=RV.rel?rvFrontTag(L,cache):null;
+  const it=(lb,val,sub)=>{const d=rvTx('div','rv-it');d.append(rvTx('span','rv-lb',lb),rvTx('b','',val));if(sub)d.append(rvTx('small','',sub));box.append(d)};
+  const fTag=ft&&ft.tag?ft.tag:'',fRel=fTag?L.find(r=>r.tag===fTag):null;
+  it('화면 차수',!RV.rel?(RV.relErr?'확인 불가':'확인 중'):ft.dev?'개발판 (배포 전)':ft.unknown?'기록 없음':fTag+(ft.old?' (옛 빌드)':ft.re?' (재배포)':''),'캐시 ?v='+(cache||'없음'));
+  const srvVer=RV.srv&&RV.srv.version?RV.srv.version:(typeof DS!=='undefined'&&DS.ver&&DS.ver!=='mock'?String(DS.ver):'');
+  const fe=RV.srv&&RV.srv.feats&&RV.srv.feats.length?'기능 '+RV.srv.feats.length+'종'+(RV.srv.feats.indexOf('revlog')>=0?' (revlog 포함)':''):'';   // 보조 표시만 (일치 판단에 안 씀)
+  it('가동 서버',srvVer||(RV.srv||RV.srvErr?'확인 불가':'확인 중'),[RV.srv&&RV.srv.api!=null?'API '+RV.srv.api:'',fe].filter(Boolean).join(' · '));
+  const lastDep=L.find(r=>r.status==='deployed');
+  it('서버 배포판 (기록)',fRel&&fRel.server?'v'+fRel.server:lastDep&&lastDep.server?'v'+lastDep.server:'-',fRel?fTag+' 기록':lastDep?lastDep.tag+' (마지막 배포)':'');
+  const sTag=rvSrvTag(srvVer);let bt,bk,bh='';
+  /* T017 fix4 (V1R4-02) : 옛 화면 = 화면 차수가 revisions.json 의 최신 deployed 차수 (lastDep, planned 제외) 보다 앞이거나 화면 cache 가 redeploys 안 (같은 차수 옛 빌드).
+     배포 기록 (no-cache 로 새로 받음) 에 근거하므로 3바퀴 "화면이 옛 판" 과 같은 빨강. 서버 표기가 화면보다 높은 경우는 3바퀴 문구 그대로 */
+  const oldFront=!!fTag&&(!!ft.old||!!lastDep&&rvTagCmp(fTag,lastDep.tag)<0)&&!(sTag&&rvTagCmp(sTag,fTag)>0);
+  /* T017 fix3 (V1R3-01) : 서버 표기 차수는 D_VERSION 글에서 뽑은 참고값 (계약에 차수 규칙 없음). 표기가 화면보다 앞 차수면 주의만, 화면이 옛 판 (표기가 더 높음) 일 때만 빨강 */
+  if(!RV.rel&&!RV.relErr||!RV.srv&&!RV.srvErr&&!RV.srvOff){bt='확인 중';bk=''}
+  else if(oldFront){bt=ft.old?'옛 빌드 : 화면 '+fTag+' (재배포 전)':'옛 화면 : 화면 '+fTag+' · 최신 '+lastDep.tag;bk='bad';bh='화면이 옛 판일 수 있습니다. 새로 고침해 주세요.'}
+  else if(!srvVer){bt='서버 확인 불가';bk='warn'}
+  else if(!fTag){bt=ft&&ft.dev?'개발판 : 비교 안 함':'화면 차수 확인 불가';bk=''}
+  else if(!sTag){bt='서버 표기에 차수 없음';bk='warn'}
+  else if(sTag===fTag){bt='화면 · 서버 일치 ('+fTag+')';bk='ok'}
+  else if(rvTagCmp(sTag,fTag)<0){bt='서버 표기 '+sTag+' · 화면 '+fTag;bk='warn';bh='서버 표기가 앞 차수입니다. 서버 배포 여부를 확인해 주세요.'}
+  else{bt='다름 : 화면 '+fTag+' · 서버 '+sTag;bk='bad';bh='화면이 옛 판일 수 있습니다. 새로 고침해 주세요.'}
+  const bd=rvTx('div','rv-it');const b=rvTx('span','rv-badge'+(bk?' '+bk:''),bt);b.setAttribute('role','status');bd.append(rvTx('span','rv-lb','정합'),b);if(bh)bd.append(rvTx('small','',bh));box.append(bd);
+  if(RV.srvOff&&!RV.srvErr)box.append(rvTx('div','note rv-wide','이 서버는 아직 리비전 메모를 지원하지 않습니다 (서버 R03 배포 전). 차수 기록만 보이고, 메모는 이 브라우저에 임시 보관됩니다.'));
+  else if(RV.srvErr)box.append(rvTx('div','note rv-wide rv-err',RV.srvErr+' 차수 기록만 보이고, 메모는 이 브라우저에 임시 보관됩니다.'));
+}
+function rvDraw(){const c=RV.c;if(!c)return;const list=c.body.querySelector('.rv-list');if(!list)return;list.replaceChildren();RV.cards={};
+  if(!RV.rel){list.append(rvTx('div','dbox rv-err',(RV.relErr||'revisions.json 을 받지 못했습니다.')+' 차수 기록을 볼 수 없습니다.'));}
+  const L=RV.rel?RV.rel.list.slice():[];
+  Object.keys(RV.notes).forEach(t=>{if(!L.some(r=>r.tag===t))L.push({tag:t,status:'',deployedAt:'',server:'',front:'',cache:'',title:'',changes:[],redeploys:[],extra:true})});   // revisions.json 에 없는 차수의 서버 메모도 보인다
+  const dr=rvDrafts();Object.keys(dr).forEach(t=>{if(RV_TAG_RE.test(t)&&!L.some(r=>r.tag===t))L.push({tag:t,status:'',deployedAt:'',server:'',front:'',cache:'',title:'',changes:[],redeploys:[],extra:true})});
+  L.sort((a,b)=>rvTagCmp(b.tag,a.tag));
+  if(RV.rel&&RV.rel.bad)list.append(rvTx('div','note','형식이 맞지 않아 뺀 기록 '+RV.rel.bad+'건이 있습니다 (revisions.json 확인 필요).'));
+  L.forEach(r=>list.append(rvCard(r,dr[r.tag])));
+  rvApply();
+}
+function rvCard(r,draft){
+  const card=rvTx('section','dbox rv-card'+(r.status==='planned'?' planned':''));card.dataset.tag=r.tag;
+  const hd=rvTx('div','rv-hd');const h=rvTx('h3','',r.tag);hd.append(h);
+  hd.append(rvTx('span','rv-st '+(r.status||'none'),r.status==='deployed'?'배포됨':r.status==='planned'?'예정':'기록 없음'));
+  const meta=[];if(r.deployedAt)meta.push(rvFmtAt(r.deployedAt));if(r.server)meta.push('서버 v'+r.server);if(r.front)meta.push('화면 '+r.front);if(r.cache)meta.push('?v='+r.cache);
+  if(meta.length)hd.append(rvTx('span','rv-meta',meta.join(' · ')));
+  card.append(hd);
+  if(r.title)card.append(rvTx('div','rv-title',r.title));
+  if(r.redeploys.length)card.append(rvTx('div','note','재배포 '+r.redeploys.length+'회 : '+r.redeploys.map(x=>[rvFmtAt(x.deployedAt),x.server?'v'+x.server:'',x.front,x.cache?'?v='+x.cache:''].filter(Boolean).join(' ')).join(', ')));
+  const ul=rvTx('ul','rv-ch'),items=[];
+  r.changes.forEach(x=>{const li=rvTx('li','');li.dataset.type=x.type;li.append(rvTx('span','rv-type t-'+x.type,RV_TYPES[x.type]),rvTx('span','rv-text',x.text));if(x.ref)li.append(rvTx('span','rv-ref',x.ref));ul.append(li);items.push({li:li,type:x.type,s:(x.text+' '+x.ref).toLowerCase()})});
+  if(r.changes.length)card.append(ul);else if(r.extra)card.append(rvTx('div','note','revisions.json 에 없는 차수입니다 (메모만 있음).'));
+  const k={card:card,r:r,items:items,ta:null,clean:'',base:0,busy:false,tok:0,head:(r.tag+' '+r.title).toLowerCase()};RV.cards[r.tag]=k;
+  card.append(rvMemo(k,draft));
+  return card;
+}
+/** 차수 카드의 운영 메모 칸 */
+function rvMemo(k,draft){
+  const tag=k.r.tag,box=rvTx('div','rv-memo'),n=RV.notes[tag]||null,srvOk=!!RV.srv&&!RV.srvOff&&!RV.srvErr;
+  const id='rvnote-'+tag.replace(/\./g,'_');const lb=rvTx('label','rv-lb','운영 메모');lb.htmlFor=id;
+  const info=rvTx('span','rv-ninfo');const st=rvTx('div','rv-nst');st.setAttribute('role','status');st.setAttribute('aria-live','polite');
+  const ta=rvTx('textarea','rv-ta');ta.id=id;ta.maxLength=RV_MAX;ta.rows=2;ta.placeholder=srvOk?'이 차수의 운영 메모 (배포 확인 · 문제 · 되돌림 등)':'서버 메모를 불러오지 못했습니다. 쓴 글은 이 브라우저에 임시 보관됩니다.';
+  const len=rvTx('small','rv-len');const conf=rvTx('div','rv-conf');conf.hidden=true;const hist=rvTx('div','rv-hist');hist.hidden=true;
+  k.ta=ta;k.base=n?n.rev:0;k.clean=n?n.note:'';ta.value=k.clean;
+  const setInfo=()=>{const x=RV.notes[tag];info.textContent=!srvOk?'서버 메모 없음 (불러오지 못함)':x&&x.note?'마지막 저장 '+rvFmtAt(x.updatedAt)+' · '+(x.updatedBy||'')+' · 판 '+x.rev:x?'메모 없음 (지움, 판 '+x.rev+')':'메모 없음'};
+  const upLen=()=>{len.textContent=ta.value.length+' / '+RV_MAX+'자'};
+  setInfo();
+  if(draft&&typeof draft.note==='string'&&rvNorm(draft.note)!==rvNorm(k.clean)){ta.value=draft.note;k.base=Number(draft.base)||0;k.clean=draft.note;
+    st.textContent='이 브라우저에 임시 보관한 글을 불러왔습니다 ('+rvFmtHcm(draft.at)+'). '+(srvOk?'[메모 저장] 을 누르면 서버에 올라갑니다.':'서버가 응답하면 [메모 저장] 으로 올려 주세요.');st.className='rv-nst warn';
+    const drop=uiBtn('임시 글 버리기','',()=>{rvDraftSet(tag,null);const x=RV.notes[tag];ta.value=x?x.note:'';k.clean=ta.value;k.base=x?x.rev:0;st.textContent='임시 글을 버렸습니다.';st.className='rv-nst';drop.remove();upLen()});st.append(' ',drop)}
+  else if(draft)rvDraftSet(tag,null);   // 서버 글과 같아진 임시 글은 지운다
+  upLen();ta.oninput=upLen;
+  const sv=uiBtn(srvOk?'메모 저장':'임시 보관','primary rv-save');let hb=null;
+  const pub=o=>({note:String(o.note==null?'':o.note),updatedAt:String(o.updatedAt||''),updatedBy:String(o.updatedBy||''),rev:Number(o.rev)||0});
+  /* T017 fix1 : 저장 순서
+     V1R1-04 보내기 전에 이 브라우저에 임시 보관 (응답이 없어도 글이 남음), 성공 · 서버 거절 때 지움 (거절 때 글은 칸에 그대로), 연결 실패 때 남김
+     V1R1-02 저장 중에는 창을 닫지 않음 (rvBusy = uiWin lock). RV.saveWait 이 지나도 답이 없으면 잠금을 풀고 안내 (다시 저장하면 판 검사로 덮어쓰기 막힘)
+     V1R1-01 응답 때 칸이 보낸 글과 같을 때만 서버 글로 바꿈. 저장 중에 이어 쓴 글은 그대로 두고 고친 것으로 남김
+     V1R1-07 저장하면 펼친 이력을 접음 (다시 펼치면 새로 받음, 요청 추가 없음) */
+  const save=async(baseOverride)=>{
+    const text=ta.value,norm=rvNorm(text),gen=RV.gen;
+    if(norm.length>RV_MAX){st.textContent='메모는 '+RV_MAX+'자까지 쓸 수 있습니다.';st.className='rv-nst bad';ta.focus();return}
+    if(!srvOk){const ok=rvDraftSet(tag,{note:text,base:k.base,at:new Date().toISOString()});k.clean=text;
+      st.textContent=ok?'서버에 올리지 못해 이 브라우저에 임시 보관했습니다. 서버가 응답하면 다시 저장해 주세요.':'이 브라우저에 보관하지 못했습니다. 글을 따로 복사해 두세요.';st.className='rv-nst '+(ok?'warn':'bad');return}
+    if(k.busy)return;
+    const base=baseOverride!=null?baseOverride:k.base,tok=++k.tok,prevClean=k.clean;
+    const kept=rvDraftSet(tag,{note:text,base:base,at:new Date().toISOString()});
+    rvBusy(k,true);sv.disabled=true;st.textContent='저장 중...';st.className='rv-nst';
+    let late=false;
+    const to=setTimeout(()=>{if(tok!==k.tok||!k.busy||gen!==RV.gen)return;late=true;rvBusy(k,false);sv.disabled=false;
+      if(kept&&ta.value===text)k.clean=text;   // 임시 보관한 글은 닫아도 다시 열면 돌아온다
+      st.textContent='서버 응답이 없습니다. '+(kept?'쓴 글은 이 브라우저에 임시 보관했습니다. 잠시 뒤 다시 저장해 주세요.':'글을 따로 복사해 두세요.');st.className='rv-nst bad'},RV.saveWait);
+    try{const res=await api('rev_note_save',{tag:tag,note:text,rev:base},{flow:'리비전 메모 저장'});
+      if(gen!==RV.gen||!RV.c)return;
+      const x=res&&res.note?pub(res.note):null;
+      if(tok!==k.tok){if(x&&(!RV.notes[tag]||x.rev>RV.notes[tag].rev)){RV.notes[tag]=x;setInfo()}return}   // 늦게 온 앞 저장 응답 : 판 표시만 (뒤 저장이 판 검사를 받음)
+      conf.hidden=true;conf.replaceChildren();
+      const d=rvDrafts()[tag];if(!d||d.note===text)rvDraftSet(tag,null);
+      const same=ta.value===text;
+      if(x){RV.notes[tag]=x;k.base=x.rev;k.clean=x.note;if(same)ta.value=x.note}else if(same)k.clean=text;
+      if(hb&&!hist.hidden){hist.hidden=true;hist.replaceChildren();hb.setAttribute('aria-expanded','false')}
+      setInfo();upLen();st.textContent=(res&&res.unchanged?'바뀐 내용이 없어 저장하지 않았습니다.':x&&!x.note?'메모를 지웠습니다.':'저장했습니다.')+(same?'':' 저장 중에 고친 글은 아직 저장하지 않았습니다.');st.className='rv-nst '+(same?'ok':'warn')}
+    catch(e){if(gen!==RV.gen||!RV.c||tok!==k.tok)return;   // T017 fix2 (V1R2-01): 창이 닫힌 뒤 온 응답은 임시 글을 건드리지 않음. 저장 중에는 띠가 숨고 ✕ · Esc · 뒤로가 잠겨 사용자가 버리고 닫을 길이 없으므로, 이때 닫힘은 강제 (세션 정리 등) 이고 칸의 글은 임시 글에만 남음
+      if(e&&e.resp){const d=rvDrafts()[tag];if(d&&d.note===text)rvDraftSet(tag,null);if(late&&k.clean===text)k.clean=prevClean}   // 서버가 답한 거절 : 보내기 전 임시 보관을 지우고 글은 칸에 그대로 (고친 것 = 닫을 때 띠)
+      if(typeof isStale==='function'&&isStale(e)){const cur=e.resp&&e.resp.cur&&typeof e.resp.cur==='object'?e.resp.cur:null;rvConflict(k,conf,cur,e,save,setInfo,st);st.textContent='';st.className='rv-nst';}
+      else if(e&&e.code==='REV_FORBIDDEN'){st.textContent=e.message;st.className='rv-nst bad'}
+      else if(e&&e.resp){st.textContent=e.message;st.className='rv-nst bad';if(/메모|차수/.test(e.message))ta.focus()}   // 서버가 답한 거절 (길이 · 형식 · 잠금) : 글은 그대로
+      else{const ok=rvDraftSet(tag,{note:text,base:base,at:new Date().toISOString()});if(ok&&ta.value===text)k.clean=text;   // 임시 보관한 글은 닫아도 다시 열면 돌아온다
+        st.textContent='서버에 저장하지 못했습니다 ('+(e&&e.message||'응답 없음')+'). '+(ok?'쓴 글은 이 브라우저에 임시 보관했습니다. 잠시 뒤 다시 저장해 주세요.':'글을 따로 복사해 두세요.');st.className='rv-nst bad'}}
+    finally{clearTimeout(to);if(tok===k.tok){if(k.busy)rvBusy(k,false);sv.disabled=false}}};
+  sv.onclick=()=>save();
+  box.setAttribute('data-own-save','1');box._ownSave=()=>{if(!k.busy)save()};   // T017 fix1 (V1R1-11): 메모 칸 Ctrl+S · Ctrl+Enter = 이 카드 저장 (T004 data-own-save 규칙)
+  const acts=rvTx('div','rv-nacts');acts.append(sv);
+  if(srvOk){hb=uiBtn('이력','',async()=>{if(!hist.hidden){hist.hidden=true;hb.setAttribute('aria-expanded','false');return}
+      hist.hidden=false;hb.setAttribute('aria-expanded','true');hist.replaceChildren(rvTx('div','note','불러오는 중입니다.'));const gen=RV.gen;
+      try{const r=await api('rev_list',{hist:tag},{flow:'리비전 메모 이력'});if(gen!==RV.gen||!RV.c)return;hist.replaceChildren();const H=Array.isArray(r.hist)?r.hist:[];
+        if(!H.length){hist.append(rvTx('div','note','바꾼 기록이 없습니다.'));return}
+        const ol=rvTx('ol','rv-hl');H.forEach(x=>{const li=rvTx('li','');li.append(rvTx('b','',rvFmtAt(x.at)+' · '+String(x.by||'')+' · '+String(x.action||'')+' (판 '+String(x.fromRev==null?'':x.fromRev)+' → '+String(x.toRev==null?'':x.toRev)+')'));
+          li.append(rvTx('div','rv-pre',String(x.after==null?'':x.after)||'(빈 메모)'));ol.append(li)});hist.append(ol)}
+      catch(e){if(gen===RV.gen)hist.replaceChildren(rvTx('div','note rv-err','이력을 불러오지 못했습니다 : '+(e&&e.message||'')))}});
+    hb.setAttribute('aria-expanded','false');hb.title='이 차수 메모를 바꾼 기록 (최근 50줄)';acts.append(hb)}
+  const top=rvTx('div','rv-nhd');top.append(lb,info);
+  const foot=rvTx('div','rv-nft');foot.append(len,acts);
+  box.append(top,ta,foot,st,conf,hist);
+  return box;
+}
+/** 판 충돌 (STALE · REV_REQUIRED) : 서버 메모를 보여 주고 사용자가 고른다. 쓴 글은 지우지 않는다 */
+function rvConflict(k,conf,cur,e,save,setInfo,st){
+  conf.replaceChildren();conf.hidden=false;
+  conf.append(rvTx('b','',(e&&e.message)||'다른 사람이 먼저 고쳤습니다. 새로 고침 뒤 다시 저장해 주세요.'));
+  if(cur){conf.append(rvTx('div','note','서버의 지금 메모 ('+rvFmtAt(cur.updatedAt)+' · '+String(cur.updatedBy||'')+' · 판 '+String(cur.rev)+') :'),rvTx('div','rv-pre',String(cur.note==null?'':cur.note)||'(빈 메모)'))}
+  else conf.append(rvTx('div','note','서버에 이 차수 메모가 없습니다.'));
+  const nr=cur?Number(cur.rev)||0:0;
+  const take=uiBtn('서버 메모로 바꾸기','',()=>{const x=cur?{note:String(cur.note==null?'':cur.note),updatedAt:String(cur.updatedAt||''),updatedBy:String(cur.updatedBy||''),rev:nr}:null;
+    if(x)RV.notes[k.r.tag]=x;else delete RV.notes[k.r.tag];k.base=nr;k.ta.value=x?x.note:'';k.clean=k.ta.value;rvDraftSet(k.r.tag,null);conf.hidden=true;conf.replaceChildren();setInfo();k.ta.dispatchEvent(new Event('input'));st.textContent='서버 메모를 불러왔습니다.';st.className='rv-nst'});
+  const mine=uiBtn('내 글로 다시 저장','primary',()=>{const x=cur?{note:String(cur.note==null?'':cur.note),updatedAt:String(cur.updatedAt||''),updatedBy:String(cur.updatedBy||''),rev:nr}:null;if(x)RV.notes[k.r.tag]=x;setInfo();k.base=nr;save(nr)});
+  const row=rvTx('div','rv-nacts');row.append(take,mine);conf.append(row);
+}
+/** 구분 필터 · 검색 : 카드와 항목을 숨기기만 한다 (쓰던 메모 칸 유지) */
+function rvApply(){const c=RV.c;if(!c)return;
+  c.body.querySelectorAll('.rv-f').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.f===RV.f)));
+  const terms=String(RV.q||'').toLowerCase().split(/\s+/).filter(Boolean);let nc=0,ni=0;
+  Object.keys(RV.cards).forEach(t=>{const k=RV.cards[t],memo=k.ta?k.ta.value.toLowerCase():'';
+    const tg=k.r.tag.toLowerCase(),cardHit=w=>k.head.indexOf(w)>=0||memo.indexOf(w)>=0;let shown=0;
+    const typ=k.items.filter(x=>RV.f==='all'||x.type===RV.f),hit=typ.filter(x=>terms.every(w=>x.s.indexOf(w)>=0||tg.indexOf(w)>=0));   // 항목 글 · 참조 · 차수 표기로 찾는다
+    const wide=!hit.length&&terms.length&&RV.f==='all'&&terms.every(cardHit);   // 항목에 없고 차수 제목 · 메모에만 있으면 (전체 구분일 때) 차수 전체를 보인다
+    const pick=new Set(wide?typ:hit);
+    k.items.forEach(x=>{const ok=pick.has(x);x.li.hidden=!ok;if(ok)shown++});
+    const vis=shown>0||(RV.f==='all'&&(!terms.length||wide));
+    k.card.hidden=!vis;if(vis){nc++;ni+=shown}});
+  const cnt=c.body.querySelector('.rv-cnt');if(cnt)cnt.textContent=nc+'개 차수 · '+ni+'개 항목';
+  let em=c.body.querySelector('.rv-empty');const list=c.body.querySelector('.rv-list');
+  if(!nc&&Object.keys(RV.cards).length){if(!em&&list){em=rvTx('div','note rv-empty','조건에 맞는 항목이 없습니다.');list.prepend(em)}}else if(em)em.remove();
+}
+/* 브라우저 [뒤로] = 리비전 로그 창 닫기 (다른 화면 기록보다 먼저 받는다). 저장 안 한 메모가 있으면 닫지 않고 띠, 기록은 되돌려 둔다 */
+window.addEventListener('popstate',ev=>{
+  if(RV.skip>0){RV.skip--;ev.stopImmediatePropagation();return}
+  const c=RV.c;
+  if(c&&c.dlg.open&&RV.hist){RV.hist=false;ev.stopImmediatePropagation();
+    if(!c.close(false)){try{history.pushState(Object.assign({},history.state||{},{rv:1}),'');RV.hist=true}catch(e){}}
+    return}
+  if(ev.state&&ev.state.rv&&KEY)ev.stopImmediatePropagation();   // [앞으로] 로 창 기록에 다시 와도 창은 다시 열지 않는다 (화면 그대로)
+},true);
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
 const D_ROLES_IN=['관리자','설계파트','사내 담당','견적팀'],D_ROLES_EX=['외부 설계사','외부 협력사'];
@@ -3232,8 +4133,9 @@ function dKeyForm(k,ext){
       if(!await uiAsk(k.name+'님의 열쇠를 새로 만듭니다.\n지금 주소는 바로 막히고, 새 주소를 다시 보내야 합니다.'+(me?'\n\n지금 쓰고 있는 열쇠라 교체 후 새 주소로 다시 열립니다.':'')+'\n계속할까요?',{ok:'열쇠 교체',danger:true}))return;   // T004: confirm 대신 창
       if(!live()||renewing||ctl._saving)return;   // 답하는 동안 창이 닫혔거나 다른 일이 시작됐으면 하지 않는다
       kb.disabled=true;renewing=true;ctl.refresh();ctl.hideBand();
-      try{const r=await api('d_key_renew',{row:k.row,key:k.key});DS.keysAt=0;DS.keysP=null;   // T001-U03 · T001-V1R3-02: 바뀐 열쇠는 다시 받는다
-        if(r.me){renewing=false;if(r.url){await uiNote('새 주소로 다시 엽니다. 즐겨찾기를 이 주소로 바꾸세요.');location.href=r.url}else{await uiNote('새 열쇠: '+r.key+'\n화면 주소 뒤에 ?k='+r.key+' 를 붙여 다시 여세요.')}return}   // T004: alert 대신 창, 확인 뒤 주소 이동
+      try{const tKr=performance.now();const r=await api('d_key_renew',{row:k.row,key:k.key},{flow:'응답 대기 작업 (열쇠 교체)'});DS.keysAt=0;DS.keysP=null;   // T001-U03 · T001-V1R3-02: 바뀐 열쇠는 다시 받는다
+        if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tKr);perfFlow('응답 대기 작업 (열쇠 교체)',1,ms,ms,k.name,ms)}
+        if(r.me){renewing=false;if(typeof brdCacheDropKey==='function')brdCacheDropKey();if(r.url){await uiNote('새 주소로 다시 엽니다. 즐겨찾기를 이 주소로 바꾸세요.');location.href=r.url}else{await uiNote('새 열쇠: '+r.key+'\n화면 주소 뒤에 ?k='+r.key+' 를 붙여 다시 여세요.')}return}   // T004 · T010: 본인 열쇠 교체 시 이전 열쇠 보관본 삭제
         k.key=r.key;k.url=r.url;if(live())showUrl(k,r.url,'새 주소를 만들었습니다. 아래 문구를 '+k.name+'님께 보내세요.');setSave(k.name+'님 열쇠를 교체했습니다.');DS.formRender=true}
       catch(e){DS.keysAt=0;DS.keysP=null;if(live())ctl.showBand(e.message,'bad')}   // T001-V1-02 · T001-V1R3-02: 실패해도 다음에 열 때 서버에서 다시 받는다
       finally{renewing=false;kb.disabled=false;if(ctl._gen===gen)ctl.refresh()}});ar.append(kb);   // T002-V1D-04: 교체 요청 중에는 단추를 잠가 같은 요청을 두 번 보내지 않는다
@@ -3297,7 +4199,8 @@ function dKeyForm(k,ext){
     if(!item.name)return {ok:false,error:'이름을 입력하세요.',field:nm};
     if(ext&&!sites.length)return {ok:false,error:'볼 수 있는 현장을 하나 이상 고르세요.',field:sb.querySelector('input')};
     if(ext&&!item.expiry)return {ok:false,error:'만료일을 정하세요.',field:ex};
-    try{const r=await api('d_key_save',{item:item});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
+    try{const tKs=performance.now();const r=await api('d_key_save',{item:item},{flow:'응답 대기 작업 (열쇠 저장)'});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
+      if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tKs);perfFlow('응답 대기 작업 (열쇠 저장)',1,ms,ms,item.name,ms)}
       DS.formRender=true;
       if(r.created){issued=true;if(live()){
         if(f){f.querySelectorAll('input,select,textarea,button').forEach(x=>{if(x.tagName==='INPUT'&&(x.type==='text'||x.type==='date'||x.type==='url'))x.readOnly=true;x.disabled=true});f.classList.add('dkey-locked');f0=uiSnap(f)}
@@ -3426,6 +4329,7 @@ function dFit(ta){if(!ta.isConnected)return;const sc=ta.closest('.uiw-body'),top
   ta.style.height='auto';ta.style.height=(ta.scrollHeight+ta.offsetHeight-ta.clientHeight)+'px';if(sc)sc.scrollTop=top}
 function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커스 칸}. fix1 (V1R1-06): 기존 기록은 늘 읽기 보기 먼저 (edit 열기 없앰), 읽기 보기에서는 그 칸을 펼쳐 보이고 [고치기] 뒤 포커스
   if(dWinBusy())return;fo=fo||{};
+  if(rec&&rec._optTemp){setSave('방금 추가한 항목을 저장 중입니다. 완료된 뒤 열어 주세요.');return}
   const gen=++D_WIN.gen;
   const can=dCan(kind,rec),P=dP(),data=Object.assign({},rec?rec.data:{},rec?{}:preset||{});
   if(!rec&&kind==='permit'){data.status=data.status||'계획';data.applicability=data.applicability||'적용 여부 확인';data.category=data.category||D_PERMIT_CAT[0];data.drawingIds=data.drawingIds||[]}   // T006: 미리 채운 값 (DOC 검사 넣기) 은 그대로
@@ -3447,12 +4351,31 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
   let mode=((!rec||fo.refill)&&editable)?'edit':'read',inputs={},fileIn=null,attIn=null,base='',busy=0,upDone=null,ro2=null,lockBtns=[],foldOpen=!!fo.focus&&D_NEW_KEYS.indexOf(fo.focus)>=0;
   if(fo.refill&&Object.keys(fo.refill).some(k=>D_NEW_KEYS.indexOf(k)>=0))foldOpen=true;   // T007: 다시 채울 칸이 접힌 구역에 있으면 펼친다
   let stale=null;   // T007: 판 검사 거절 {e, mine, copy}. 새로 고치기 전에는 같은 판으로 다시 보내지 않는다
-  const draws=dBy(site,'drawing'),permits=dBy(site,'permit').filter(r=>!rec||r.id!==rec.id);
+  const draws=dBy(site,'drawing').filter(r=>!r._optTemp),permits=dBy(site,'permit').filter(r=>!r._optTemp&&(!rec||r.id!==rec.id));
   const snap=()=>JSON.stringify(Object.keys(inputs).filter(k=>inputs[k].edit).map(k=>inputs[k].raw()).concat(fileIn&&fileIn.files&&fileIn.files.length?[fileIn.files[0].name+':'+fileIn.files[0].size]:[]));
   const ctl=uiWin({id:'dform',title:title,status:status,ro:mode!=='edit',saveText:rec?'저장':'등록',onSave:editable?()=>save():null,
     isDirty:()=>mode==='edit'&&snap()!==base,roDirty:()=>!!(attIn&&attIn.isConnected&&attIn.files&&attIn.files.length),lock:()=>busy>0||!!DS.deleting||!!DS.overriding,
-    onRefresh:lk=>{lockBtns.forEach(b=>{if(b&&b.isConnected)b.disabled=lk})},onClose:dWinClosed});
+    onRefresh:lk=>{
+      lockBtns.forEach(b=>{if(b&&b.isConnected)b.disabled=lk||(b.dataset.optlock==='1'&&!!rec&&dIsOptSaving(rec.id))});
+      const df=$('dform'),fb=df&&df.querySelector('.dfinbox');
+      if(fb&&rec){const ii=dDrawInfo(rec);const sv=dIsOptSaving(rec.id)||!!(ii&&ii.g&&ii.g.list.some(x=>dIsOptSaving(x.id)));const ex=fb.querySelector('.opt-saving');if(sv&&!ex)fb.append(el('span','opt-saving','저장 중'));else if(!sv&&ex)ex.remove()}
+    },onClose:dWinClosed});
   ctl._gen=gen;
+  ctl.dlg._optRecId=rec?rec.id:'';
+  ctl._onOwnOptCommit=saved=>{
+    if(!live()||!rec||!saved||saved.id!==rec.id)return;
+    rec=saved;
+    if(mode==='read'){
+      Object.keys(data).forEach(k=>{delete data[k]});
+      Object.assign(data,saved.data||{});
+      const stEl=ctl.body&&ctl.body.querySelector('.dstamp');
+      if(stEl&&rec.created)stEl.textContent='등록 '+dTime(rec.created)+(!P.external&&rec.data.createdBy?' · '+rec.data.createdBy:'')+(rec.updated&&rec.updated!==rec.created?' / 최종 수정 '+dTime(rec.updated)+(!P.external&&rec.data.updatedBy?' · '+rec.data.updatedBy:''):'');
+    }else{
+      const sd=saved.data||{};
+      Object.keys(sd).forEach(k=>{if(!inputs[k]||!inputs[k].edit)data[k]=sd[k]});
+      Object.keys(data).forEach(k=>{if((!inputs[k]||!inputs[k].edit)&&!Object.prototype.hasOwnProperty.call(sd,k))delete data[k]});
+    }
+  };
   const live=()=>ctl._gen===gen&&ctl.dlg.open;
   const run=async fn=>{busy++;ctl.refresh();try{return await fn()}finally{busy--;if(ctl._gen===gen)ctl.refresh()}};   // 창 안 서버 동작 중에는 닫기 잠금
   const bad=m=>{if(live())ctl.showBand(m,'bad')};
@@ -3595,7 +4518,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       const ar=el('div','dacts');const hist=el('div','dhist');
       ar.append(dBtn('변경 이력 불러오기','',async ev=>{const b=ev.currentTarget;if(b.disabled)return;b.disabled=true;   // T001-U05: 받는 동안 잠가 두 번 요청하지 않는다
         hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}finally{b.disabled=false}}));
-      if(dStaff()&&kind!=='project'){const db=dBtn('삭제','danger',()=>{if(db.disabled||busy>0||DS.deleting||DS.overriding)return;dDeleteMany([rec.id],()=>{if(live())ctl.close(true);renderDesign()})});lockBtns.push(db);ar.append(db)}
+      if(dStaff()&&kind!=='project'){const db=dBtn('삭제','danger',()=>{if(db.disabled||busy>0||DS.deleting||DS.overriding||(rec&&dIsOptSaving(rec.id)))return;dDeleteMany([rec.id],()=>{if(live())ctl.close(true);renderDesign()})});db.dataset.optlock='1';if(dIsOptSaving(rec.id))db.disabled=true;lockBtns.push(db);ar.append(db)}
       hs.append(ar,hist);wrap.append(hs)}
     const eb=mode==='read'&&editable?dBtn('고치기','',async()=>{
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 고치기 보기로 바꿀까요?',{title:'고치기',ok:'버리고 고치기',danger:true}))return;
@@ -3675,16 +4598,29 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       if(stale){staleShow();return}
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 파일은 연결되지 않고 버려집니다. 접수 확인을 진행할까요?',{title:'접수 확인',ok:'버리고 확인',danger:true}))return;
       if(!live()||go.disabled||ctl._saving||busy>0||DS.deleting||DS.overriding)return;
-      go.disabled=true;ctl.hideBand();
-      await run(async()=>{const nd=Object.assign({},rec.data,{intake:D_INTAKE_OK,docClass:dc.value});if(dc.value===D_DC_SPECIAL&&sp.value)nd.specialType=sp.value;else delete nd.specialType;
-        try{const r=await dApiSave('d_save',{record:dRecBody(rec,rec.id,site,'drawing',nd)});const k=DS.recs.findIndex(x=>x.id===rec.id);if(k>=0)DS.recs[k]=r.record;else DS.recs.push(r.record);dFinalReset();
-          if(live())ctl.close(true);setSave('접수를 확인했습니다: '+(rec.data.title||rec.id)+' · 최종본 판정에 들어갑니다.');renderDesign();const nr=dRec(rec.id);if(nr)setTimeout(()=>dForm('drawing',nr,site),0)}
-        catch(e){go.disabled=false;
-          if(isStale(e)&&live()){const ip0={dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''};
-            const curIp=()=>dc.isConnected?{dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''}:ip0;
-            const ipTxt=()=>{const p=curIp();return '접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(p.dc||'미지정')+(p.sp?' · 특화 구분 '+p.sp:'')};
-            dStaleWin(ctl,e,roRefresh(ipTxt,()=>({intakePre:curIp(),focus:'intake'})),ipTxt)}
-          else bad(e.message)}})});
+      const t0=performance.now(),ip0={dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''};
+      const ipTxt='접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(ip0.dc||'미지정')+(ip0.sp?' · 특화 구분 '+ip0.sp:'');
+      const nd=Object.assign({},rec.data,{intake:D_INTAKE_OK,docClass:ip0.dc});if(ip0.dc===D_DC_SPECIAL&&ip0.sp)nd.specialType=ip0.sp;else delete nd.specialType;
+      const onFail=e=>{
+        if(isStale(e)){
+          dStaleTop(e,ipTxt,async()=>{if(!await dReload())return false;renderDesign();const nr=dRec(rec.id);if(!nr){const dm='다른 사람이 이 도면을 지웠습니다. [내 입력 복사] 로 내용을 옮겨 두세요.';topBand(dm,[{text:'내 입력 복사',onClick:()=>copyText(ipTxt,'내 입력을 복사했습니다.')}],[ipTxt],'design');setSave(dm,true);return true}dForm('drawing',nr,site,null,{intakePre:ip0,focus:'intake'});return true});
+          return;
+        }
+        const em='접수 확인을 저장하지 못했습니다: '+dErrMsg(e);
+        topBand(em,[{text:'다시 열기',cls:'primary',onClick:()=>{topBandHide();const nr=dRec(rec.id);if(nr)dForm('drawing',nr,site,null,{intakePre:ip0,focus:'intake'})}},{text:'내 입력 복사',onClick:()=>copyText(ipTxt,'내 입력을 복사했습니다.')}],[ipTxt],'design');
+        setSave(em,true);
+      };
+      const okQ=dOptEnqueue({
+        id:rec.id,isNew:false,site:site,kind:'drawing',record:dRecBody(rec,rec.id,site,'drawing',nd),prevRec:rec,copyText:ipTxt,
+        onStaleBlocked:e=>{const curIp=()=>live()&&dc.isConnected?{dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''}:ip0;const curTxt=()=>{const x=curIp();return '접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(x.dc||'미지정')+(x.sp?' · 특화 구분 '+x.sp:'')};if(live())dStaleWin(ctl,e,roRefresh(curTxt,()=>({intakePre:curIp(),focus:'intake'})),curTxt);else onFail(e)},
+        onCommit:()=>'접수를 확인했습니다: '+(rec.data.title||rec.id)+' · 최종본 판정에 들어갑니다.',
+        onRollback:onFail
+      });
+      if(!okQ)return;
+      if(live())ctl.close(true);
+      renderDesign();
+      const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===rec.id);if(qi)qi.uiMs=uiMs;
+      setSave('접수 확인 저장 중: '+(rec.data.title||rec.id))});
     lockBtns.push(go);row.append(dc,sp,go);b.append(row);return b}
   /** T013(K02 · K08): 종결된 검토의견 재개 단추 ([재검토] · [재발]). 관리자 · 설계파트 (dStaff) 만 */
   function reopenBox(){
@@ -3697,25 +4633,31 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
         if(!await uiAsk('종결된 '+D_KIND_NAME[kind]+'의 조치 상태를 "'+nextSt+'"(으)로 다시 열까요?',{title:'종결 재개',ok:nextSt}))return;
         if(!live()||busy>0||DS.deleting||DS.overriding)return;
-        const cur=dRec(rec.id)||rec;setDis(true);ctl.hideBand();
-        await run(async()=>{
-          const nd=Object.assign({},cur.data,{status:nextSt});
-          try{const r=await dApiSave('d_save',{record:dRecBody(cur,cur.id,site,kind,nd)});
-            const idx=DS.recs.findIndex(x=>x.id===cur.id);if(idx>=0)DS.recs[idx]=r.record;else DS.recs.push(r.record);
-            const wasLive=live();
-            if(wasLive)ctl.close(true);setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'" 상태를 "'+nextSt+'"(으)로 다시 열었습니다.');renderDesign();
-            const nr=dRec(cur.id);if(wasLive&&view==='design'&&nr)setTimeout(()=>{if(view==='design'&&!dWinBusy())dForm(kind,nr,site)},0)}
-          catch(e){setDis(false);
-            if(isStale(e)&&live()){const cp='종결 재개 : '+cur.id+' ('+dRecName(kind,cur.data)+') -> '+nextSt;
-              dStaleWin(ctl,e,async()=>{if(!await dReload())return false;renderDesign();if(!live())return false;const nr=dRec(cur.id);
-                if(!nr){const dm='다른 사람이 이 기록을 지웠습니다.';ctl.showBand(dm,'bad',[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}]);setSave(dm,true);return false}
-                setSave('새 내용을 불러왔습니다.');dForm(kind,nr,site);return true},cp)}
-            else bad(dErrMsg(e))}})});
+        const t0=performance.now(),cur=dRec(rec.id)||rec,nd=Object.assign({},cur.data,{status:nextSt});
+        const cp='종결 재개 : '+cur.id+' ('+dRecName(kind,cur.data)+') -> '+nextSt;
+        const onFail=e=>{
+          if(isStale(e)){dStaleTop(e,cp);return}
+          const em='종결 재개를 저장하지 못했습니다: '+dErrMsg(e);
+          topBand(em,[{text:'다시 열기',cls:'primary',onClick:()=>{topBandHide();const nr=dRec(cur.id);if(nr)dForm(kind,nr,site)}},{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');
+          setSave(em,true);
+        };
+        const okQ=dOptEnqueue({
+          id:cur.id,isNew:false,site:site,kind:kind,record:dRecBody(cur,cur.id,site,kind,nd),prevRec:cur,copyText:cp,
+          onStaleBlocked:e=>{if(live())dStaleWin(ctl,e,async()=>{if(!await dReload())return false;renderDesign();if(!live())return false;const nr=dRec(cur.id);if(nr)dForm(kind,nr,site);return true},cp);else onFail(e)},
+          onCommit:()=>D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'" 상태를 "'+nextSt+'"(으)로 다시 열었습니다.',
+          onRollback:onFail
+        });
+        if(!okQ)return;
+        if(live())ctl.close(true);
+        renderDesign();
+        const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===cur.id);if(qi)qi.uiMs=uiMs;
+        setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'" 상태를 "'+nextSt+'"(으)로 저장 중')});
       lockBtns.push(rbt);b.append(rbt)});
     return b}
   /** T005 · T013(K01 나): 등록된 도면의 최종 여부 줄 (표시 조각 + 직접 바꿈 기록). 관리자 · 설계파트 (dStaff) 만 [최종본 직접 바꾸기] · [직접 바꾸기 풀기] (asOf 보기 숨김, 사유 필수) */
   function finBox(){const b=el('div','dfinbox');const i=dDrawInfo(rec);const asOfView=!!(DS.page==='site'&&DS.site===site&&DS.sub==='drawing'&&DS.drwAsOf);
     b.append(el('span','dfl','최종 여부'),dDrawTag(rec));
+    if(dIsOptSaving(rec.id)||(i&&i.g&&i.g.list.some(x=>dIsOptSaving(x.id))))b.append(el('span','opt-saving','저장 중'));
     if(i&&i.g.override)b.append(el('small','note',esc((i.g.override===rec?'':'이 도면번호의 최종본은 '+dFinalBrief(i.g.override)+' · ')+dFoText(i.g.override.data.finalOverride))));
     else if(i&&i.g.expiredOverride){
       const exTxt=i.g.lastDeleted?'가장 늦은 차수가 삭제됨으로 등록되어 최종 세트에서 빠졌습니다. 이전 '+dFoText(i.g.expiredOverride.data.finalOverride)+' 은 적용되지 않습니다.'
@@ -3723,13 +4665,23 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       b.append(el('small','note',esc(exTxt)))}
     else if(i&&i.g.lastDeleted)b.append(el('small','note','가장 늦은 차수가 삭제됨이어서 최종본으로 직접 바꿀 수 없습니다.'));
     if(i&&i.total>1)b.append(el('small','note',esc('같은 도면번호 '+i.total+'개 차수 중 '+i.seq+'차'+(rec.data.supersedes&&dRec(rec.data.supersedes)?' · 직전 차수 '+dDrawOpt(dRec(rec.data.supersedes)):''))));
-    const onFoStale=(e,cp)=>{if(live())dStaleWin(ctl,e,async()=>{if(await roRefresh(cp)()){const w=dWin();if(w&&w.dlg.open)w.showBand('새 내용을 불러왔습니다. 필요하면 사유를 복사해 다시 진행해 주세요.','warn',[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}])}},cp);else dStaleTop(e,cp)};
+    const onFoStale=(e,cp)=>{const w=dWin();if(w&&w.dlg&&w.dlg.open&&w.dlg._optRecId===rec.id){
+      const canReopen=!w.isDirty()&&w.dlg.querySelector('.dfread');
+      if(canReopen){const nr0=dRec(rec.id);if(nr0)dForm('drawing',nr0,site)}
+      const w2=dWin();
+      if(w2&&w2.dlg&&w2.dlg.open)dStaleWin(w2,e,async()=>{if(!await dReload())return false;renderDesign();const nr=dRec(rec.id);if(!nr){const dm='다른 사람이 이 도면을 지웠습니다. [내 입력 복사] 로 내용을 옮겨 두세요.';const w3=dWin();if(w3&&w3.dlg.open)w3.showBand(dm,'bad',[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}]);setSave(dm,true);return false}setSave('새 내용을 불러왔습니다.');dForm('drawing',nr,site);const w3=dWin();if(w3&&w3.dlg.open)w3.showBand('새 내용을 불러왔습니다. 필요하면 사유를 복사해 다시 진행해 주세요.','warn',[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}]);return true},cp);else dStaleTop(e,cp)}else dStaleTop(e,cp)};
+    const onFoErr=(em,cp)=>{const cpBtn=cp?[{text:'사유 복사',onClick:()=>copyText(cp,'사유를 복사했습니다.')}]:[];
+      const w=dWin();if(w&&w.dlg&&w.dlg.open&&w.dlg._optRecId===rec.id){
+        const canReopen=!w.isDirty()&&w.dlg.querySelector('.dfread');
+        if(canReopen){const nr0=dRec(rec.id);if(nr0)dForm('drawing',nr0,site)}
+        const w2=dWin();if(w2&&w2.dlg&&w2.dlg.open){w2.showBand(em,'bad',cpBtn);return}}
+      topBand(em,cpBtn,cp?String(cp).split('\n'):[],'design')};
     if(dStaff()&&!asOfView&&i&&i.g.override){const ub=dBtn('직접 바꾸기 풀기','',async ev=>{const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
       if(ctl.isDirty()){if(mode==='edit'){bad('고친 칸을 먼저 저장하거나 버린 뒤 직접 바꾸기를 풀어 주세요.');return}
         if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 직접 바꾸기를 풀까요?',{title:'직접 바꾸기 풀기',ok:'버리고 풀기',danger:true}))return;
         if(!live()||bt.disabled||busy>0||DS.deleting||DS.overriding)return}
       bt.disabled=true;ctl.hideBand();
-      let ok=false;await run(async()=>{ok=await dFinalUnoverride(rec,site,onFoStale,bad)});if(!live())return;
+      let ok=false;await run(async()=>{ok=await dFinalUnoverride(rec,site,onFoStale,onFoErr)});if(!live())return;
       if(!ok){const nr=dRec(rec.id);if(nr&&nr!==rec){rec=nr;Object.keys(data).forEach(k=>{delete data[k]});Object.assign(data,nr.data);
         const pb=[...ctl.band.childNodes],pc=ctl.band.className,ph=ctl.band.hidden;draw();
         if(!ph&&pb.length){ctl.band.replaceChildren(...pb);ctl.band.className=pc;ctl.band.hidden=false}return}
@@ -3740,7 +4692,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 최종본을 바꿀까요?',{title:'최종본 직접 바꾸기',ok:'버리고 바꾸기',danger:true}))return;
         if(!live()||bt.disabled||busy>0||DS.deleting||DS.overriding)return}
       bt.disabled=true;ctl.hideBand();
-      let ok=false;await run(async()=>{ok=await dFinalOverride(rec,site,onFoStale,bad)});if(!live())return;if(!ok){bt.disabled=false;return}
+      let ok=false;await run(async()=>{ok=await dFinalOverride(rec,site,onFoStale,onFoErr)});if(!live())return;if(!ok){bt.disabled=false;return}
       ctl.close(true);renderDesign();const nr=dRec(rec.id);if(nr)dForm('drawing',nr,site)},'설계파트만 · 철회 · 잘못 접수일 때 사유를 적고 바꿉니다');lockBtns.push(ob);b.append(ob)}
     return b}
   /** 등록된 도면: 기록 동작 (예전 아래 줄 단추) 을 구역 안 동작 줄로. 권한 조건 그대로 (K31: 외부 내려받기는 도면만, C-09: 새 Revision 등록 전 고른 파일 확인) */
@@ -3753,10 +4705,32 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(dStaff()&&pj&&pj.data.baselineDrawing!==rec.id){const bb=dBtn('기준본으로 지정','',async ev=>{const b=ev.currentTarget;if(b.disabled||ctl._saving||busy>0||DS.deleting||DS.overriding)return;
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 기준본으로 지정할까요?',{title:'기준본으로 지정',ok:'버리고 지정',danger:true}))return;
       if(!live()||b.disabled||ctl._saving||busy>0||DS.deleting||DS.overriding)return;
-      b.disabled=true;ctl.hideBand();   // T001-U05 · T013(C-09)
-      await run(async()=>{try{const nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});const r=await dApiSave('d_save',{record:dRecBody(pj,site,site,'project',nd)});
-        DS.recs[DS.recs.indexOf(pj)]=r.record;if(live())ctl.close(true);setSave('"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.');renderDesign()}
-        catch(e){if(isStale(e)&&live()){const cp='기준본으로 지정 : '+site+' · '+rec.data.title+' ('+rec.id+')';dStaleWin(ctl,e,roRefresh(cp),cp)}else bad(e.message);b.disabled=false}})});lockBtns.push(bb);A['기본 정보'].push(bb)}   // T007 fix4 (V1R4-08)
+      // T010 (V1R4B-02): 현장 기록은 누를 때 다시 읽는다. 앞선 현장 저장이 진행 중이면 먼저 배출해 확정판을 기준으로 삼는다
+      let pj=dRec(site);
+      if(pj&&dIsOptSaving(site)){
+        const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;b.disabled=true;
+        try{if(live())ctl.setStatus('앞선 저장 완료 대기 중');await dOptFlushNow()}finally{if(b.isConnected)b.disabled=false}
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+        if(!live())return;
+        if(dIsOptSaving(site)){bad('앞선 저장이 아직 진행 중입니다. 완료된 뒤 다시 지정해 주세요.');return}
+        pj=dRec(site);
+      }
+      if(!pj){bad('현장 기록을 찾을 수 없습니다. 새로 고침 뒤 다시 지정해 주세요.');return}
+      const t0=performance.now(),nd=Object.assign({},pj.data,{baselineDrawing:rec.id,baselineStage:rec.data.stage,baselineDate:rec.data.date});
+      const cp='기준본으로 지정 : '+site+' · '+rec.data.title+' ('+rec.id+')';
+      const okQ=dOptEnqueue({
+        id:site,isNew:false,site:site,kind:'project',record:dRecBody(pj,site,site,'project',nd),prevRec:pj,copyText:cp,
+        onStaleBlocked:e=>{if(live())dStaleWin(ctl,e,roRefresh(cp),cp);else dStaleTop(e,cp)},
+        onCommit:()=>'"'+rec.data.title+'"을(를) 기준본으로 지정했습니다.',
+        onRollback:e=>{if(isStale(e)){dStaleTop(e,cp,async()=>{if(!await dReload())return false;renderDesign();const nr=dRec(rec.id);if(!nr){const dm='다른 사람이 이 도면을 지웠습니다. [내 입력 복사] 로 내용을 옮겨 두세요.';topBand(dm,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');setSave(dm,true);return true}return true});return}
+          const em='기준본으로 지정하지 못했습니다: '+dErrMsg(e);
+          topBand(em,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');setSave(em,true)}
+      });
+      if(!okQ)return;
+      if(live())ctl.close(true);
+      renderDesign();
+      const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===site);if(qi)qi.uiMs=uiMs;
+      setSave('"'+rec.data.title+'" 기준본 지정 저장 중')});lockBtns.push(bb);A['기본 정보'].push(bb)}   // T007 fix4 (V1R4-08) · T010 먼저 보여 주기
     if(dCan('drawing'))A['기본 정보'].push(dBtn('새 Revision 등록','',async()=>{
       if(busy>0||DS.deleting||DS.overriding)return;
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일(또는 고친 내용)이 있습니다. 버리고 새 Revision 등록 창을 열까요?',{title:'새 Revision 등록',ok:'버리고 열기',danger:true}))return;
@@ -3765,12 +4739,47 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(dStaff()&&!dHasFile(rec)&&!dIsBundle(rec)){const fin=el('input');fin.type='file';fin.accept=D_EXT.map(x=>'.'+x).join(',');fin.setAttribute('aria-label','연결할 원본 파일');attIn=fin;   // T004 fix1 (V1R1-11): 파일을 골라 두고 닫으면 띠로 묻는다 (읽기 전용 창이라 [계속 고치기] [버리고 닫기])
       const go=dBtn('원본 파일 연결','primary',async()=>{const file=fin.files&&fin.files[0];if(!file){bad('연결할 파일을 고르세요.');fin.focus();return}
         go.disabled=true;ctl.hideBand();
-        await run(async()=>{try{const sk=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(sk&&D_STALE[sk])throw dStaleErr(D_STALE[sk]);   // T007 fix2 (V1R2-07): 거절된 판이면 파일을 올리기 전에 막는다 (요청 0)
+        await run(async()=>{const tAtt=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;try{const sk=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(sk&&D_STALE[sk])throw dStaleErr(D_STALE[sk]);   // T007 fix2 (V1R2-07): 거절된 판이면 파일을 올리기 전에 막는다 (요청 0)
+          // T010 V1R3-03: 같은 도면에 진행 중인 낙관 저장(좁은 수정·최종본 지정 등)이 있으면 업로드 전 먼저 배출·동기화해 고아 파일 업로드 차단
+          if(dIsOptSaving(rec.id)){
+            const preUpd=String(rec.updated||''),preDataStr=JSON.stringify(rec.data||{});
+            if(live())ctl.setStatus('앞선 수정 저장 완료 대기 중');
+            await dOptFlushNow();
+            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+            if(dIsOptSaving(rec.id))throw new Error('앞선 수정 저장이 아직 진행 중입니다. 완료된 뒤 다시 시도해 주세요.');
+            const sk2=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(sk2&&D_STALE[sk2])throw dStaleErr(D_STALE[sk2]);
+            const curAfter=dRec(rec.id);
+            if(!curAfter){
+              const se=new Error('다른 사람이 이 도면을 먼저 고쳤거나 지웠습니다. 새로 고침 뒤 다시 연결해 주세요.');se.code='STALE';se.resp={code:'STALE',by:'',at:''};
+              if(sk2)D_STALE[sk2]={message:se.message,code:se.code,resp:se.resp};throw se;
+            }
+            if(String(curAfter.updated||'')===preUpd&&JSON.stringify(curAfter.data||{})!==preDataStr){
+              rec=curAfter;Object.keys(data).forEach(k=>{delete data[k]});Object.assign(data,curAfter.data||{});
+              throw new Error('앞선 수정 저장이 완료되지 않아 원본 파일 연결을 중단했습니다. 확인 뒤 다시 시도해 주세요.');
+            }
+            rec=curAfter;Object.keys(data).forEach(k=>{delete data[k]});Object.assign(data,curAfter.data||{});
+          }
+          if(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale){
+            if(live())ctl.setStatus('최신 판을 확인하는 중');
+            if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
+            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+            if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
+          }
+          // T010 V1R2-11: dsStale 여부와 무관하게 파일 올리기 전 DS.recs 최신 판과 상시 대조 (고아 파일 업로드 차단)
+          const latest=dRec(rec.id);
+          if(!latest||String(latest.updated||'')!==String(rec.updated||'')){
+            const se=new Error('다른 사람이 이 도면을 먼저 고쳤거나 지웠습니다. 새로 고침 뒤 다시 연결해 주세요.');se.code='STALE';se.resp={code:'STALE',by:(latest&&latest.data&&latest.data.updatedBy)||'',at:(latest&&latest.updated)||''};
+            const skCur=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(skCur)D_STALE[skCur]={message:se.message,code:se.code,resp:se.resp};throw se;
+          }
           const up=await dUpload(site,file,p=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%')});
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
           const nd=Object.assign({},rec.data,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});
-          const r=await dApiSave('d_save',{record:dRecBody(rec,rec.id,site,'drawing',nd)});DS.recs[DS.recs.findIndex(x=>x.id===rec.id)]=r.record;dFinalReset();
+          const r=await dApiSave('d_save',{record:dRecBody(rec,rec.id,site,'drawing',nd)},{flow:'응답 대기 작업 (파일 연결)'});
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+          const rIdx=DS.recs.findIndex(x=>x.id===rec.id);if(rIdx>=0)DS.recs[rIdx]=r.record;else DS.recs.push(r.record);dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+          if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tAtt);perfFlow('응답 대기 작업 (파일 연결)',1,ms,ms,rec.id,ms)}
           if(live())ctl.close(true);setSave('"'+rec.data.title+'"에 원본 파일을 연결했습니다.');renderDesign()}
-        catch(e){if(live())ctl.setStatus(status);
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||e._aborted))return;if(live())ctl.setStatus(status);
           if(isStale(e)&&live()){const cp=()=>{const f=(fin.isConnected&&fin.files&&fin.files[0])||file;return '원본 파일 연결 : '+rec.data.title+' ('+rec.id+') · 고른 파일 '+f.name+' (새로 고친 뒤 다시 골라 주세요)'};dStaleWin(ctl,e,roRefresh(cp),cp)}   // T007 fix4 (V1R4-08)
           else bad(e.message);go.disabled=false}})});
       const box2=el('div','rowx dattach');box2.append(fin,go);F.push(box2)}
@@ -3829,20 +4838,111 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     const file=fileIn&&fileIn.files&&fileIn.files[0];
     if(kind==='drawing'&&!file&&!nd.sourceUrl)return {ok:false,error:'원본 파일 또는 원본 자료 링크가 필요합니다.',field:fileIn||(inputs.sourceUrl&&inputs.sourceUrl.el)};
     if(kind==='drawing'&&!rec){D_STAFF_KEYS.forEach(k=>{if(nd[k]===''||!dStaff())delete nd[k]});   // T005: 새 칸은 고른 때만 저장 (옛 기록과 같은 모양). fix1 (V1R1-01): 설계파트 (dStaff) 가 아니면 싣지 않음
-      const nx={id:'~new',project:site,kind:'drawing',data:nd,created:'~'},x=dFinalCalc(dBy(site,'drawing').map(r=>dWaiting(r.data)?Object.assign({},r,{data:Object.assign({},r.data,{intake:''})}):r).concat([nx]),'').info['~new'];   // T007 fix3 (V1R3-03): 직전 차수는 접수일 순서상 바로 앞 차수 (확인 대기 포함, 과제 전과 같음). 최종본 판정은 그대로
+      if(typeof nd.supersedes==='string'&&nd.supersedes.indexOf('~opt_')===0){const mp=D_OPT_ID_MAP[nd.supersedes];if(mp&&dRec(mp))nd.supersedes=mp;else delete nd.supersedes}
+      const commDraws=dBy(site,'drawing').filter(r=>!r._optTemp);
+      const nx={id:'~new',project:site,kind:'drawing',data:nd,created:'~'},x=dFinalCalc(commDraws.map(r=>dWaiting(r.data)?Object.assign({},r,{data:Object.assign({},r.data,{intake:''})}):r).concat([nx]),'').info['~new'];   // T007 fix3 (V1R3-03): 직전 차수는 접수일 순서상 바로 앞 차수 (확인 대기 포함, 과제 전과 같음). T010 V1R3-01: 미확정 임시 도면(_optTemp) 제외
       if(x&&x.seq>1&&!nd.supersedes)nd.supersedes=x.g.list[x.seq-2].id;   // T005 DM-07-A: 직전 차수 ID 자동 (새로 저장하는 기록에만)
     }
     if(kind==='drawing'&&!rec){const dup=dDupFind(site,nd,'');if(dup)return {ok:false,error:D_DUP_MSG+' ('+dup.id+').',field:inputs.number&&inputs.number.el}}   // T007 (Q1): 서버와 같은 규칙 · 문구 (공종 · 번호 · Rev · 접수일, 단계 무시, 번호 빈 값 · Rev '미확인' 제외)
+    // T010: 파일 업로드 없는 저장은 먼저 보여 주기 + 0.8초 모으기 (d_save / d_save_many). 파일 첨부 동반 시 업로드 대기 유지
+    if(!file){
+      const t0=performance.now(),srvBase=rec&&dIsOptSaving(rec.id)?dOptServerBase(rec.id):null;
+      const myMine=srvBase?(()=>{const o={},bd=srvBase.data||{};Object.keys(inputs).forEach(k=>{const x=inputs[k];if(!x.edit||!x.get)return;const v=x.get();let bv=bd[k];if(P.external&&D_EXT_PERSON.indexOf(k)>=0)bv=dExtMaskName(bv);if(P.external&&k==='commentKo')bv=dExtMaskKo(bv);if(P.external&&kind==='overview'&&k==='notes')bv=dExtMaskOvrNote(bv);if(normF(k,v)!==normF(k,bv))o[k]=v});return o})():mine();
+      const myCopy=mineText(myMine),isNew=!rec&&kind!=='project';
+      const optId=rec?rec.id:(kind==='project'?site:'~opt_'+(++D_OPT_SEQ));
+      const retryBase={updated:rec?String(rec.updated||''):'',record:rec?dRecBody(rec,rec.id,site,kind,nd):{id:kind==='project'?site:'',project:site,kind:kind,data:nd}};
+      let prevOv=null;
+      if(kind==='drawing'&&!rec){const pk=dDrawKey(site,nd);if(pk){const pg=dFinalSet(site,'').groups.find(g=>g.key===pk);if(pg&&pg.override)prevOv=pg.override}}
+      const buildOkMsg=saved=>{
+        const sup=kind==='drawing'&&!rec&&nd.supersedes&&dRec(nd.supersedes);
+        const ni=kind==='drawing'&&!rec?dDrawInfo(saved):null,delNew=!!(ni&&ni.st==='deleted'),reverted=!!(ni&&ni.st==='final'&&prevOv&&!ni.g.override),kept=ni&&ni.st==='past'&&ni.g.override&&ni.g.override!==saved,late=ni&&ni.st==='past'&&!kept;
+        const wt=kind==='drawing'&&!rec&&dWaiting(saved.data);
+        const prevFin=sup&&dWaiting(sup.data)&&ni&&ni.seq>1?ni.g.list[ni.seq-2]:null;
+        const supTxt=sup?(dWaiting(sup.data)?' 직전 차수 ('+dDrawText(sup)+') 는 아직 접수 확인 대기 상태입니다.'+(prevFin&&(dDrawInfo(prevFin)||{}).st==='past'?' 직전 확정 차수 ('+dDrawText(prevFin)+') 는 이제 지난 도면입니다.':''):' 직전 차수 ('+dDrawText(sup)+') 는 이제 지난 도면입니다.'):'';
+        return D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'"을(를) 저장했습니다.'+(wt?' 접수 확인 대기로 등록했습니다. 설계파트가 확인하면 최종본 판정에 들어갑니다.':delNew?(prevOv?' 이 차수가 삭제됨으로 등록되어 이전 직접 지정 ('+dDrawText(prevOv)+') 이 무효화되었고, 이 도면번호는 최종 세트에서 빠졌습니다.':' 이 차수가 삭제됨으로 등록되어 이 도면번호는 최종 세트에서 빠졌습니다.'):reverted?' 이전 직접 지정 ('+dDrawText(prevOv)+') 은 자동 판정으로 돌아갔고, 이 차수가 최종본입니다.':kept?' 직접 바꾼 최종본이 유지됩니다. 새 차수를 최종본으로 하려면 [최종본 직접 바꾸기] 를 쓰세요.':late?((prevOv&&!ni.g.override?' 이전 직접 지정 ('+dDrawText(prevOv)+') 은 자동 판정으로 돌아갔고,':'')+(ni.g.deleted?' 이 도면번호는 '+ni.g.seq+'차에서 삭제됨으로 등록되어 최종 세트에서 빠졌습니다. 이 차수는 지난 도면입니다.':' 접수일이 더 늦은 최종본 ('+ni.g.seq+'차) 이 있어 이 차수는 지난 도면입니다.')):supTxt);
+      };
+      const onBaseAdvance=(newUpd,newRec)=>{retryBase.updated=String(newUpd||'');if(newRec)retryBase.record=newRec};
+      const doRetry=()=>{
+        topBandHide();
+        const cur2=rec?dRec(rec.id):null;
+        if(rec&&(!cur2||String(cur2.updated||'')!==retryBase.updated)){
+          const se=new Error('그사이 다른 사람이 이 기록을 고쳤거나 지웠습니다. 새로 고침 뒤 다시 저장해 주세요.');
+          se.code='STALE';se.resp={code:'STALE',by:(cur2&&cur2.data&&cur2.data.updatedBy)||'',at:(cur2&&cur2.updated)||''};
+          const sk=dStaleKey(retryBase.record);if(sk&&retryBase.updated)D_STALE[sk]={message:se.message,code:se.code,resp:se.resp};
+          onFail(se);return;
+        }
+        if(isNew&&kind==='drawing'&&retryBase.record&&retryBase.record.data&&typeof retryBase.record.data.supersedes==='string'&&retryBase.record.data.supersedes.indexOf('~opt_')===0){
+          const mp=D_OPT_ID_MAP[retryBase.record.data.supersedes];
+          if(mp&&dRec(mp))retryBase.record.data.supersedes=mp;else delete retryBase.record.data.supersedes;
+        }
+        if(dOptEnqueue({id:optId,isNew:isNew,site:site,kind:kind,record:retryBase.record,prevRec:cur2||rec,copyText:myCopy,onBaseAdvance:onBaseAdvance,onCommit:buildOkMsg,onRollback:onFail})){renderDesign();setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'" 다시 저장 중')}
+      };
+      const onFail=e=>{
+        if(isStale(e)){
+          const sm=staleMsg(e),oldRec=rec;
+          topBand(sm,[
+            {text:'새로 고침 후 내 입력 채우기',cls:'primary',onClick:async()=>{
+              if(!await dReload())return;topBandHide();renderDesign();
+              const nr=oldRec?dRec(oldRec.id):(kind==='project'?dRec(site):null);
+              if(oldRec&&!nr){const dm='다른 사람이 이 기록을 지웠습니다. [내 입력 복사] 로 내 입력을 옮겨 두세요.';topBand(dm,[{text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}],[myCopy],'design');setSave(dm,true);return}
+              if(!nr){dForm(kind,null,site,nd);return}
+              const skip=['createdBy','updatedBy','intakeBy','intakeAt'],od=oldRec?oldRec.data:{};
+              const theirs=Object.keys(Object.assign({},od,nr.data)).filter(k=>skip.indexOf(k)<0&&JSON.stringify(od[k])!==JSON.stringify(nr.data[k]));
+              dForm(kind,nr,site,null,{refill:myMine,theirs:theirs,copy:myCopy});
+            }},
+            {text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}
+          ],myCopy.split('\n'),'design');
+          setSave(sm,true);
+          return;
+        }
+        const em=D_KIND_NAME[kind]+' 저장에 실패해 되돌렸습니다: '+dErrMsg(e);
+        topBand(em,[
+          {text:'내 입력 다시 열기',cls:'primary',onClick:()=>{topBandHide();const nr=rec?dRec(rec.id):null;if(isNew){const rd=Object.assign({},nd);if(typeof rd.supersedes==='string'&&rd.supersedes.indexOf('~opt_')===0)delete rd.supersedes;dForm(kind,null,site,rd)}else dForm(kind,nr||rec,site,null,{refill:myMine,copy:myCopy})}},
+          {text:'다시 시도',onClick:doRetry},
+          {text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}
+        ],myCopy.split('\n'),'design');
+        setSave(em,true);
+      };
+      const okQ=dOptEnqueue({
+        id:optId,isNew:isNew,site:site,kind:kind,record:retryBase.record,prevRec:rec,copyText:myCopy,onBaseAdvance:onBaseAdvance,
+        onStaleBlocked:e=>{stale={e:e,mine:myMine};staleShow()},
+        onCommit:buildOkMsg,
+        onRollback:onFail
+      });
+      if(!okQ)return {ok:false,error:''};
+      if(live())ctl.close(true);
+      renderDesign();
+      const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===optId);if(qi)qi.uiMs=uiMs;
+      setSave(D_KIND_NAME[kind]+' "'+dRecName(kind,nd)+'" 저장 중');
+      return true;
+    }
+    const tUp=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
     try{
       if(file){dCheckFile(file);
-        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':''))});upDone={f:file,up:up};
+        if(rec&&typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale){
+          if(live())ctl.setStatus('최신 판을 확인하는 중');
+          if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};
+          if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
+          const latest=dRec(rec.id);
+          if(!latest||String(latest.updated||'')!==String(rec.updated||'')){
+            const se=new Error('보관된 지난 화면이 낡았습니다. 다른 사람이 먼저 고쳤습니다. 새로 고침 뒤 다시 저장해 주세요.');se.code='STALE';se.resp={code:'STALE',by:(latest&&latest.data&&latest.data.updatedBy)||'',at:(latest&&latest.updated)||''};
+            stale={e:se,mine:mine()};staleShow();return {ok:false,error:''};
+          }
+        }
+        const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':''))});
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};
+        upDone={f:file,up:up};
         Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType})}
       if(file&&live())ctl.setStatus('저장 중...');   // T009 (C-02): 파일 올리기가 끝나면 기록 저장을 기다리는 동안 "올리는 중 100%" 대신 "저장 중"
-      let r;try{r=await dApiSave('d_save',{record:rec?dRecBody(rec,rec.id,site,kind,nd):{id:kind==='project'?site:'',project:site,kind:kind,data:nd}})}   // T007: 기존 기록은 열 때의 updated 를 baseUpdated 로
-      catch(e){if(!isStale(e))throw e;stale={e:e,mine:mine()};staleShow();return {ok:false,error:''}}
+      let r;try{r=await dApiSave('d_save',{record:rec?dRecBody(rec,rec.id,site,kind,nd):{id:kind==='project'?site:'',project:site,kind:kind,data:nd}},{flow:'응답 대기 작업 (파일 등록)'})}   // T007: 기존 기록은 열 때의 updated 를 baseUpdated 로
+      catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||e._aborted))return {ok:false,error:''};if(!isStale(e))throw e;stale={e:e,mine:mine()};staleShow();return {ok:false,error:''}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return {ok:false,error:''};
       let prevOv=null;
       if(kind==='drawing'&&!rec){const pk=dDrawKey(site,r.record.data);if(pk){const pg=dFinalSet(site,'').groups.find(g=>g.key===pk);if(pg&&pg.override)prevOv=pg.override}}
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);
+      if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
+      if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tUp);perfFlow('응답 대기 작업 (파일 등록)',1,ms,ms,r.record.id,ms)}
       if(live())ctl.close(true);   // 이 창이 아직 같은 창일 때만 닫는다 (F02)
       dFinalReset();const sup=kind==='drawing'&&!rec&&nd.supersedes&&dRec(nd.supersedes);
       // T005 fix1 (V1R1-02): 안내는 새 기록의 실제 최종 여부 (dFinalSet) 로. 직접 바꾼 최종본이 있으면 새 차수는 최종이 아니므로 그 사실을 알린다
@@ -3865,13 +4965,45 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(ch.indexOf('number')>=0){const no=String(nd.number||'').trim();
       if(no.length>200)return {ok:false,error:'도면번호는 200자까지 입력할 수 있습니다.',field:inputs.number.el};
       const dup=dDupFind(site,nd,rec.id);if(dup)return {ok:false,error:D_DUP_MSG+' ('+dup.id+').',field:inputs.number.el}}
-    let r;try{r=await dApiSave('d_save',{record:dRecBody(rec,rec.id,site,'drawing',nd)})}
-    catch(e){if(!isStale(e))throw e;stale={e:e,mine:mine()};staleShow();return {ok:false,error:''}}
-    const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);dFinalReset();
+    const t0=performance.now(),srvBase=rec&&dIsOptSaving(rec.id)?dOptServerBase(rec.id):null;
+    const myMine=srvBase?(()=>{const o={},bd=srvBase.data||{};Object.keys(inputs).forEach(k=>{const x=inputs[k];if(!x.edit||!x.get)return;const v=x.get();if(normF(k,v)!==normF(k,bd[k]))o[k]=v});return o})():mine();
+    const myCopy=mineText(myMine),oldRec=srvBase||rec;
+    const onFail=e=>{
+      if(isStale(e)){
+        const sm=staleMsg(e);
+        topBand(sm,[
+          {text:'새로 고침 후 내 입력 채우기',cls:'primary',onClick:async()=>{
+            if(!await dReload())return;topBandHide();renderDesign();
+            const nr=dRec(oldRec.id);
+            if(!nr){const dm='다른 사람이 이 도면을 지웠습니다. [내 입력 복사] 로 내 입력을 옮겨 두세요.';topBand(dm,[{text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}],[myCopy],'design');setSave(dm,true);return}
+            const skip=['createdBy','updatedBy','intakeBy','intakeAt'],od=oldRec.data||{};
+            const theirs=Object.keys(Object.assign({},od,nr.data)).filter(k=>skip.indexOf(k)<0&&JSON.stringify(od[k])!==JSON.stringify(nr.data[k]));
+            dForm('drawing',nr,site,null,{refill:myMine,theirs:theirs,copy:myCopy});
+          }},
+          {text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}
+        ],myCopy.split('\n'),'design');
+        setSave(sm,true);return;
+      }
+      const em='도면 수정을 저장하지 못해 되돌렸습니다: '+dErrMsg(e);
+      topBand(em,[
+        {text:'내 입력 다시 열기',cls:'primary',onClick:()=>{topBandHide();dForm('drawing',dRec(oldRec.id)||oldRec,site,null,{refill:myMine,copy:myCopy})}},
+        {text:'내 입력 복사',onClick:()=>copyText(myCopy,'내 입력을 복사했습니다.')}
+      ],myCopy.split('\n'),'design');
+      setSave(em,true);
+    };
+    const okQ=dOptEnqueue({
+      id:rec.id,isNew:false,site:site,kind:'drawing',record:dRecBody(rec,rec.id,site,'drawing',nd),prevRec:rec,copyText:myCopy,
+      onStaleBlocked:e=>{stale={e:e,mine:myMine};staleShow()},
+      onCommit:()=>{if(ch.indexOf('number')>=0){delete D_NUM_PEND[rec.id];const sb=$('staleband');if(sb&&!sb.hidden&&(sb.dataset.numpend===rec.id||sb.dataset.numfilled===rec.id))topBandHide()}
+        return '도면 "'+(rec.data.title||rec.id)+'" 의 '+ch.map(lb).join(', ')+' 을(를) 고쳤습니다. 바뀐 칸은 이력에 남습니다.'},
+      onRollback:onFail
+    });
+    if(!okQ)return {ok:false,error:''};
     if(ch.indexOf('number')>=0){delete D_NUM_PEND[rec.id];const sb=$('staleband');if(sb&&!sb.hidden&&(sb.dataset.numpend===rec.id||sb.dataset.numfilled===rec.id))topBandHide()}
     if(live())ctl.close(true);
-    setSave('도면 "'+(rec.data.title||rec.id)+'" 의 '+ch.map(lb).join(', ')+' 을(를) 고쳤습니다. 바뀐 칸은 이력에 남습니다.');renderDesign();
-    const nr=dRec(rec.id);if(nr)setTimeout(()=>dForm('drawing',nr,site),0);return true}
+    renderDesign();
+    const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===rec.id);if(qi)qi.uiMs=uiMs;
+    setSave('도면 "'+(rec.data.title||rec.id)+'" 수정 저장 중');return true}
   draw();
 }
 /** T006 DM-05: 업체 고르기 목록 = 현장의 분야별 설계사 (DM-03) + 기존 설계사 칸 */
@@ -3911,5 +5043,12 @@ function dHist(box,ev){
 }
 
 /* ---------- 탭 ---------- */
-$('tabPM').onclick=()=>{if(EXTERNAL)return;if(view==='design')showHome()};
+/* T016 : [프로젝트] 탭 · 제목 (h1) = 전체 현황. 일정표에서는 위치 바 [전체 현황] (#homebtn) 과 같은 showHome (같은 뒤로 가기 기록 · 미저장 규칙), 외부 · 열쇠 없음 · 사업 없음 · 이미 전체 현황이면 아무 일 없음 */
+function homeGoOk(){if(EXTERNAL||document.body.classList.contains('ext'))return false;if(view==='design'||view==='lessons')return true;return view==='board'&&!!KEY&&!!project}
+function goHomeTab(){if(!homeGoOk())return;const fromBoard=view==='board';showHome();if(!fromBoard&&typeof syncBoardSince==='function')syncBoardSince('탭 이동')}
+function updHomeGo(){const ok=homeGoOk(),t=$('tabPM'),h=document.querySelector('.bar1 h1'),g=h&&(h.querySelector('.h1go')||h);
+  if(t){t.classList.toggle('homego',ok);if(ok)t.title='전체 현황으로 이동';else t.removeAttribute('title')}
+  if(h){h.classList.toggle('homego',ok);if(ok){g.title='전체 현황으로 이동';g.tabIndex=0;if(g!==h)g.setAttribute('role','button')}else{g.removeAttribute('title');g.removeAttribute('tabindex');g.removeAttribute('role')}}}   // T016 r2 (V1R2-05): h1 은 제목 (1단계) 그대로, 안쪽 글자 (.h1go) 만 누를 수 있을 때 단추 역할 · 초점 · 안내 (title)
+$('tabPM').onclick=goHomeTab;
+(()=>{const h=document.querySelector('.bar1 h1');if(!h)return;h.addEventListener('click',goHomeTab);h.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&homeGoOk()){e.preventDefault();goHomeTab()}});updHomeGo()})();
 $('tabDS').onclick=()=>{if(view!=='design'||D_ADMIN[DS.page])showDesign()};   // T001-U13: 관리자 화면에서도 설계도서 탭이 동작

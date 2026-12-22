@@ -1,0 +1,173 @@
+{
+  "schema": "brd-revisions/1",
+  "generatedAt": "2026-12-22T15:49:17+07:00",
+  "releases": [
+    {
+      "tag": "R00",
+      "status": "deployed",
+      "deployedAt": "2026-12-03",
+      "server": 44,
+      "front": "b3f3c43",
+      "cache": null,
+      "title": "기준선 구축",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "상단 구조 통일"
+        },
+        {
+          "type": "feat",
+          "text": "창 버튼 규칙"
+        },
+        {
+          "type": "feat",
+          "text": "AI 업무 마법사"
+        }
+      ],
+      "source": "seed"
+    },
+    {
+      "tag": "R01",
+      "status": "deployed",
+      "deployedAt": "2026-12-07T15:00:00+07:00",
+      "server": 45,
+      "front": "7931941",
+      "cache": null,
+      "title": "사용성 · 속도 개선, 버그 수정, 입력 창 재구성",
+      "changes": [
+        {
+          "type": "perf",
+          "text": "사용성 · 속도 개선",
+          "ref": "T001 · T152"
+        },
+        {
+          "type": "fix",
+          "text": "화면 30 · 서버 27건 버그 수정",
+          "ref": "T002 · T153"
+        },
+        {
+          "type": "feat",
+          "text": "입력 창 uiWin 재구성",
+          "ref": "T004"
+        },
+        {
+          "type": "feat",
+          "text": "마법사 업무 원칙",
+          "ref": "T154"
+        },
+        {
+          "type": "feat",
+          "text": "서버 신규 기록 종류 4종",
+          "ref": "T156"
+        }
+      ],
+      "source": "seed"
+    },
+    {
+      "tag": "R01.1",
+      "status": "deployed",
+      "deployedAt": "2026-12-07T17:06:00+07:00",
+      "server": 46,
+      "front": "f5fe0a3",
+      "cache": null,
+      "title": "확인 창 경합 C-01 수정",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "확인 창 경합 C-01 수정 (서버 파일은 R01 과 같음)",
+          "ref": "T009 · C-01"
+        }
+      ],
+      "source": "seed"
+    },
+    {
+      "tag": "R02",
+      "status": "deployed",
+      "deployedAt": "2026-12-10T15:58:00+07:00",
+      "server": 47,
+      "front": "4812a10",
+      "cache": "12101558",
+      "title": "요청서 v8 1차 : 최종도면 자동 판정, 속도, 마법사",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "최종도면 자동 판정 · 직접 지정",
+          "ref": "DM-00 · K01"
+        },
+        {
+          "type": "feat",
+          "text": "번호 입력 필요 분리"
+        },
+        {
+          "type": "feat",
+          "text": "외부 접수 확인"
+        },
+        {
+          "type": "fix",
+          "text": "STALE 충돌 때 입력 복원"
+        },
+        {
+          "type": "perf",
+          "text": "AI 검토 즉시 방식 · 5분 배치 수거"
+        },
+        {
+          "type": "feat",
+          "text": "마법사 업무명 분리 · 지연 완료 표시"
+        },
+        {
+          "type": "feat",
+          "text": "채택안 K01 ~ K31 반영",
+          "ref": "K01 ~ K31"
+        }
+      ],
+      "source": "seed"
+    },
+    {
+      "tag": "R03",
+      "status": "deployed",
+      "deployedAt": "2026-12-22T15:49:17+07:00",
+      "server": 48,
+      "front": null,
+      "cache": "12221548",
+      "title": "레슨스런드 · 리비전 로그 · 스크롤 분리 · 프로젝트 박스 이동 · AI Opus 고정",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "레슨스런드 (Lessons Learned) 대분류 탭 신설 : 사례 조회 · 필터 · #case-## 딥링크 · 등록 · 드라이브 첨부 · 보드 양방향 연결",
+          "ref": "T167 · T014 · T015"
+        },
+        {
+          "type": "feat",
+          "text": "관리자 메뉴 리비전 로그 신설 : 배포 파이프라인 revisions.json 자동 기록 · 차수별 운영 메모 · 서버 버전 R03 정합",
+          "ref": "T168 · T017 · T169"
+        },
+        {
+          "type": "perf",
+          "text": "화면 스크롤 영역 분리 : 막힌 업무 패널 · 일정표 본문 독립 스크롤로 스크롤 때 아래 페이지가 넘어가지 않음",
+          "ref": "T016"
+        },
+        {
+          "type": "feat",
+          "text": "프로젝트 상세 화면에서 상단 'DECV 프로젝트 관리' 옆 [프로젝트] 박스를 누르면 전체 현황으로 바로 이동",
+          "ref": "T016"
+        },
+        {
+          "type": "fix",
+          "text": "마법사 제목 · 설명 최소 글자수 서버 검증 보정 (구분자 제외, 짧은 입력 차단)",
+          "ref": "NEW-01 · T169"
+        },
+        {
+          "type": "feat",
+          "text": "AI 모델 Opus 단일 고정 및 월 기본 한도 $300 적용 (화면 · 서버 정합)",
+          "ref": "T169 · T018"
+        },
+        {
+          "type": "sec",
+          "text": "레슨스런드 사례 설계도서 연결 항목 열람자 현장 접근 권한 기준으로 제한",
+          "ref": "2-A · T169 · T018"
+        }
+      ],
+      "source": "deploy"
+    }
+  ]
+}

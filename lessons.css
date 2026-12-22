@@ -1,0 +1,183 @@
+/* lessons.css : 레슨스런드 화면 (R03-LL, A 창 T014 · T015). 모든 선택자는 #ll-root 아래, 변수도 #ll-root 에만 둔다 (보드 index.html · design.css 와 충돌 0).
+   T015 : 사례 · 현장 창은 body 에 붙는 uiWin 이라 .ll-win 아래 .ll- 클래스로만 한정한다
+   화면 전환 (body.lessons 일 때 #ll-root 보이기 · 다른 영역 숨기기) 은 index.html 의 보드 규칙 쪽에 둔다 */
+#ll-root{--ll-bg:#f6f8f9;--ll-card:#fff;--ll-ink:#14232b;--ll-mut:#5b6b73;--ll-line:#dbe4e8;--ll-teal:#1d4e63;--ll-pane:#eaf2f5;--ll-bad:#c2412d;--ll-good:#1f7a4d;--ll-hl:#ffe58a;
+  background:var(--ll-bg);color:var(--ll-ink);font-size:15px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;overflow-x:hidden}
+#ll-root *{box-sizing:border-box;min-width:0}
+#ll-root button,#ll-root input{font:inherit;color:inherit}
+#ll-root :focus-visible{outline:3px solid #4fb3d9;outline-offset:2px}
+#ll-root .ll-wrap{max-width:1240px;margin:0 auto;padding:0 max(3vw,16px) 60px}
+#ll-root .ll-mark{background:var(--ll-hl);color:inherit;border-radius:2px;padding:0 1px}
+#ll-root .ll-state{margin:24px 0;padding:14px 16px;border:1px solid var(--ll-line);border-radius:8px;background:var(--ll-card);color:var(--ll-mut)}
+#ll-root .ll-state.ll-err{border-color:var(--ll-bad);color:var(--ll-bad)}
+#ll-root .ll-band{margin:12px 0 0}
+#ll-root .ll-btn{min-height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--ll-line);background:var(--ll-card);cursor:pointer;font-size:14px}
+#ll-root .ll-note{color:var(--ll-mut);font-size:13px}
+
+/* 머리 (제목 · 검색 · 필터) */
+#ll-root .ll-head{background:var(--ll-teal);color:#fff;margin:0 calc(-1 * max(3vw,16px));padding:22px max(3vw,16px) 18px}
+#ll-root .ll-head h1{font-size:clamp(24px,3vw,34px);line-height:1.15;margin:0 0 4px;font-weight:800}
+#ll-root .ll-head p{margin:0;color:#cfe3ea}
+#ll-root .ll-stats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;color:#cfe3ea;font-size:14px}
+#ll-root .ll-stats b{color:#fff;font-size:19px;margin-right:4px}
+#ll-root .ll-sbox{position:relative;margin-top:16px}
+#ll-root .ll-sbox input{width:100%;height:50px;border-radius:10px;border:0;padding:0 50px 0 16px;font-size:17px;background:#fff;color:#14232b}
+#ll-root .ll-clr{position:absolute;right:5px;top:5px;width:40px;height:40px;border:0;background:none;color:#5b6b73;font-size:22px;cursor:pointer;border-radius:8px}
+#ll-root .ll-bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}
+#ll-root .ll-fl .ll-bar{margin-top:8px}
+#ll-root .ll-fh{font-size:13px;color:#cfe3ea;min-width:34px}
+#ll-root .ll-chip{min-height:34px;padding:0 12px;border-radius:17px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;cursor:pointer;font-size:13.5px}
+#ll-root .ll-chip[aria-pressed=true]{background:#fff;color:var(--ll-teal);border-color:#fff;font-weight:700}
+#ll-root .ll-chip.ll-zero{opacity:.55}
+#ll-root .ll-chip .ll-n{font-size:12px;opacity:.8;margin-left:2px}
+#ll-root .ll-head .ll-btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+#ll-root .ll-sug{font-size:13px;color:#cfe3ea;margin-right:2px}
+#ll-root .ll-kw{min-height:32px;padding:0 11px;border-radius:16px;border:0;background:rgba(255,255,255,.12);color:#fff;cursor:pointer;font-size:13.5px}
+#ll-root .ll-kw:hover{background:rgba(255,255,255,.22)}
+#ll-root .ll-home{min-height:36px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;cursor:pointer;font-size:14px;margin-bottom:12px}
+#ll-root .ll-dlbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:12px}
+#ll-root .ll-dlb{min-height:38px;padding:0 14px;border-radius:8px;border:0;background:#fff;color:var(--ll-teal);font-weight:700;cursor:pointer;font-size:14px;white-space:nowrap}
+#ll-root .ll-dlb:disabled,#ll-root .ll-btn:disabled{opacity:.7;cursor:progress}
+#ll-root .ll-dls{font-size:13px;color:#cfe3ea}
+
+/* 본문 : 현장 카드 · 사례 목록 */
+#ll-root .ll-main{padding:18px 0 0}
+#ll-root .ll-count{color:var(--ll-mut);font-size:14px;margin:0 0 12px}
+#ll-root .ll-sites{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px}
+#ll-root .ll-site{background:var(--ll-card);border:1px solid var(--ll-line);border-radius:12px;overflow:hidden}
+#ll-root .ll-site:hover{border-color:#4f8ea6}
+#ll-root .ll-open{display:block;width:100%;text-align:left;background:none;border:0;padding:0;cursor:pointer}
+#ll-root .ll-cover{width:100%;aspect-ratio:1600/1108;object-fit:cover;display:block;background:var(--ll-pane);border-bottom:1px solid var(--ll-line)}
+#ll-root .ll-in{padding:12px 16px}
+#ll-root .ll-ctx{font-size:13px;color:var(--ll-mut)}
+#ll-root .ll-site h3{margin:2px 0 6px;font-size:19px;line-height:1.3}
+#ll-root .ll-nums{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;color:var(--ll-mut)}
+#ll-root .ll-nums b{color:var(--ll-ink)}
+#ll-root .ll-ft{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:0 16px 14px}
+#ll-root .ll-ft .ll-dlb{background:var(--ll-teal);color:#fff}
+#ll-root .ll-ft .ll-dls{color:var(--ll-mut)}
+#ll-root .ll-soon{border-style:dashed;display:grid;place-items:center;min-height:200px;color:var(--ll-mut);text-align:center;padding:20px}
+#ll-root .ll-list{display:grid;gap:12px}
+#ll-root .ll-card{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;background:var(--ll-card);border:1px solid var(--ll-line);border-radius:10px;padding:12px;cursor:pointer;text-align:left;width:100%}
+#ll-root .ll-card,#ll-root .ll-open,#ll-root .ll-zoom{white-space:normal}   /* 보드 button 의 nowrap 을 풀어 좁은 화면에서 제목이 잘리지 않게 */
+#ll-root .ll-card:hover{border-color:#4f8ea6}
+#ll-root .ll-thumb,#ll-root .ll-card .ll-noimg{width:100%;aspect-ratio:1600/1108;object-fit:cover;border-radius:6px;background:var(--ll-pane);border:1px solid var(--ll-line);display:block}
+#ll-root .ll-noimg{display:grid;place-items:center;color:var(--ll-mut);font-size:12px;background:var(--ll-pane)}
+#ll-root .ll-img-err{background:var(--ll-pane)}
+#ll-root .ll-top{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:13px;color:var(--ll-mut)}
+#ll-root .ll-no{font-weight:800;color:var(--ll-teal)}
+#ll-root .ll-sitetag{font-weight:700;color:var(--ll-ink)}
+#ll-root .ll-b{font-weight:700;font-size:12px;padding:1px 8px;border-radius:4px;border:1px solid currentColor;white-space:nowrap}
+#ll-root .ll-bad{color:var(--ll-bad)}#ll-root .ll-good{color:var(--ll-good)}#ll-root .ll-draft{color:var(--ll-mut)}
+#ll-root .ll-tag{font-size:12px;background:var(--ll-pane);border-radius:4px;padding:0 6px;color:var(--ll-ink)}
+#ll-root .ll-ct{font-size:18px;line-height:1.35;margin:4px 0 6px}
+#ll-root .ll-snip{font-size:14px;color:var(--ll-mut);margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#ll-root .ll-empty{padding:40px 0;text-align:center;color:var(--ll-mut)}
+
+/* 사례 상세 */
+#ll-root .ll-detail{padding-top:18px}
+#ll-root .ll-back{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--ll-line);background:var(--ll-card);cursor:pointer;font-size:14.5px}
+#ll-root .ll-dtop{margin-top:16px}
+#ll-root .ll-dh{margin:14px 0 6px;font-size:clamp(22px,2.8vw,30px);line-height:1.25}
+#ll-root .ll-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+#ll-root .ll-sec{background:var(--ll-card);border:1px solid var(--ll-line);border-radius:10px;overflow:hidden}
+#ll-root .ll-sec.ll-wide{grid-column:1/-1}
+#ll-root .ll-sec h4{margin:0;background:var(--ll-pane);padding:9px 14px;font-size:15.5px;display:flex;gap:10px;align-items:center}
+#ll-root .ll-sec h4 i{font-style:normal;background:var(--ll-teal);color:#fff;width:24px;height:24px;border-radius:4px;display:grid;place-items:center;font-size:13px;flex:none}
+#ll-root .ll-bd{padding:10px 16px}
+#ll-root .ll-bd p{margin:0 0 6px}
+#ll-root .ll-tw{overflow-x:auto}
+#ll-root .ll-table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0}
+#ll-root .ll-table th{background:var(--ll-teal);color:#fff;font-weight:600;padding:6px 10px;text-align:left}
+#ll-root .ll-table td{border-bottom:1px solid var(--ll-line);padding:6px 10px;vertical-align:top}
+#ll-root .ll-table td:first-child{font-weight:600}
+#ll-root .ll-caps{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+#ll-root .ll-caps span{font-size:13px;background:var(--ll-pane);border-radius:4px;padding:3px 8px}
+#ll-root .ll-caps b{color:var(--ll-mut);font-weight:600;margin-right:4px}
+#ll-root .ll-h3{font-size:16px;margin:22px 0 10px}
+#ll-root .ll-atts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+#ll-root .ll-att{margin:0;background:var(--ll-card);border:1px solid var(--ll-line);border-radius:8px;padding:6px}
+#ll-root .ll-att figcaption{font-size:12.5px;color:var(--ll-mut);padding:4px 2px 0}
+#ll-root .ll-att figcaption b{color:var(--ll-ink);font-weight:600}
+#ll-root .ll-zoom{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+#ll-root .ll-athumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;background:var(--ll-pane);display:block}
+#ll-root .ll-att .ll-noimg{aspect-ratio:4/3}
+#ll-root .ll-docs{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:12px}
+#ll-root .ll-doc .ll-dls{color:var(--ll-mut);margin-left:6px;font-size:13px}
+#ll-root .ll-slides{display:grid;gap:16px}
+#ll-root .ll-slides figure{margin:0;background:var(--ll-card);border:1px solid var(--ll-line);border-radius:10px;padding:8px}
+#ll-root .ll-slide{width:100%;height:auto;aspect-ratio:1600/1108;display:block;border-radius:4px;background:var(--ll-pane)}
+#ll-root .ll-slides .ll-noimg{aspect-ratio:1600/1108}
+#ll-root .ll-slides figcaption{font-size:13px;color:var(--ll-mut);padding:6px 4px 0}
+#ll-root .ll-nav{display:flex;justify-content:space-between;gap:10px;margin-top:22px;flex-wrap:wrap}
+
+/* 크게 보기 */
+#ll-root .ll-lb{position:fixed;inset:0;z-index:900;background:rgba(8,14,17,.94);display:flex}
+#ll-root .ll-lb[hidden]{display:none}
+#ll-root .ll-lbsc{flex:1;overflow:auto;display:grid;place-items:center;padding:56px 60px}
+#ll-root .ll-lb img{max-width:100%;max-height:calc(100vh - 112px);display:block;border-radius:4px;background:#fff;cursor:zoom-in}
+#ll-root .ll-lb img[hidden]{display:none}
+#ll-root .ll-lbwait{color:#cfe3ea;font-size:15px}
+#ll-root .ll-lb.ll-z .ll-lbsc{display:block}
+#ll-root .ll-lb.ll-z img{max-width:none;max-height:none;width:max(160%,1600px);cursor:zoom-out;margin:0 auto}
+#ll-root .ll-lb>button{position:absolute;border:0;background:rgba(255,255,255,.14);color:#fff;cursor:pointer;border-radius:50%;width:46px;height:46px;font-size:26px;line-height:1;display:grid;place-items:center}
+#ll-root .ll-lb>button:hover{background:rgba(255,255,255,.28)}
+#ll-root .ll-lb>button[hidden]{display:none}
+#ll-root .ll-lbx{top:10px;right:12px}
+#ll-root .ll-lbp{left:8px;top:50%;transform:translateY(-50%)}
+#ll-root .ll-lbn{right:8px;top:50%;transform:translateY(-50%)}
+#ll-root .ll-lbc{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#cfe3ea;font-size:13.5px;pointer-events:none}
+
+/* T015 : 상세 단추 · 연결 칩 · 연결 거르기 (#ll-root 안) */
+#ll-root .ll-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#ll-root .ll-links{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 0}
+#ll-root .ll-lh{font-size:13px;color:var(--ll-mut);margin-right:2px}
+#ll-root .ll-xgo{min-height:30px;padding:0 12px;border-radius:15px;border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;cursor:pointer;font-size:13px;font-weight:600;white-space:normal;text-align:left}
+#ll-root .ll-xfbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;color:var(--ll-mut);font-size:14px}
+#ll-root .ll-head .ll-btn[aria-pressed=true]{background:#fff;color:var(--ll-teal)}
+#ll-root .ll-ft .ll-btn{min-height:32px;font-size:13px}
+
+/* T015 : 사례 · 현장 창 (보드 공통 uiWin, body 에 붙으므로 .ll-win 안 .ll- 클래스로 한정. 창 폭 · 머리줄은 uiwin 규칙 그대로) */
+.ll-win .ll-ed{display:grid;gap:8px;font-size:14px}
+.ll-win .ll-erow{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.ll-win .ll-elab{min-width:84px;font-weight:600;color:#334155}
+.ll-win .ll-eml{min-width:0;margin-left:12px}
+.ll-win .ll-ewide{flex:1 1 320px;min-width:0}
+.ll-win .ll-cks{display:flex;flex-wrap:wrap;gap:4px 12px;flex:1 1 400px}
+.ll-win .ll-ck{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
+.ll-win .ll-eh{font-size:15px;margin:10px 0 0;padding-top:8px;border-top:1px solid #e2e8f0}
+.ll-win .ll-esec{border:1px solid #e2e8f0;border-radius:8px;padding:8px;display:grid;gap:6px;margin-bottom:6px}
+.ll-win .ll-eno{min-width:22px;text-align:center}
+.ll-win .ll-esec textarea{width:100%;box-sizing:border-box;font:inherit;resize:vertical}
+.ll-win .ll-etbl{border-left:3px solid #cbd5e1;padding-left:8px;display:grid;gap:4px}
+.ll-win .ll-etw{overflow-x:auto}
+.ll-win .ll-etable{border-collapse:collapse}
+.ll-win .ll-etable td{padding:2px;vertical-align:middle}
+.ll-win .ll-etable input{width:150px;box-sizing:border-box}
+.ll-win .ll-emini{font-size:12px;padding:2px 8px;min-height:0}
+.ll-win .ll-note{color:#64748b;font-size:12.5px}
+.ll-win .ll-edrop{border:2px dashed #cbd5e1;border-radius:8px;padding:12px;text-align:center}
+.ll-win .ll-edrop.ll-eon{border-color:#1d4e63;background:#eaf2f5}
+.ll-win .ll-eups,.ll-win .ll-ealist{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.ll-win .ll-eup,.ll-win .ll-eatt{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px}
+.ll-win .ll-eup-fail{border-color:#c2412d}
+.ll-win .ll-eup-fail .ll-eupmsg{color:#c2412d}
+.ll-win .ll-ename{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.ll-win .ll-ecap{flex:2 1 240px;min-width:0}
+.ll-win .ll-b{font-size:11px;padding:0 6px;border:1px solid currentColor;border-radius:4px}
+.ll-win .ll-good{color:#1f7a4d}
+.ll-win .ll-tag{font-size:12px;background:#eaf2f5;border-radius:4px;padding:0 6px}
+.ll-win .ll-xcs{gap:6px}
+.ll-win .ll-xc{display:inline-flex;align-items:center;gap:2px}
+.ll-win .ll-xgo{border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:14px;padding:2px 10px;font-size:13px;cursor:pointer}
+
+@media(max-width:700px){
+  #ll-root .ll-grid{grid-template-columns:minmax(0,1fr)}
+  #ll-root .ll-card{grid-template-columns:96px minmax(0,1fr);gap:12px;padding:10px}
+  #ll-root .ll-ct{font-size:16px}
+  #ll-root .ll-snip{-webkit-line-clamp:2;font-size:13.5px}
+  #ll-root .ll-lbsc{padding:56px 8px}
+  #ll-root .ll-lbp,#ll-root .ll-lbn{top:auto;bottom:6px;transform:none}
+}
+@media (prefers-reduced-motion:reduce){#ll-root *{animation:none!important;transition:none!important}}
+@media print{#ll-root .ll-lb{display:none}}
