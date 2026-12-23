@@ -607,25 +607,43 @@ function llRenderList(root,site,onlyBody){
     +'<div class="ll-list">'+(res.length?res.map(c=>llCard(c,site,r,false)).join(''):'<div class="ll-empty">'+(f.q.trim()?'\''+escA(f.q)+'\' 에 맞는 사례가 없습니다. 다른 낱말이나 짧은 낱말로 찾아 보세요.':'조건에 맞는 사례가 없습니다. 필터를 줄여 보세요.')+'<div class="ll-empty-act"><button type="button" class="ll-btn" data-ll-act="freset">조건 모두 지우기</button></div></div>')+'</div>';
   const discList=uncD||f.disc.indexOf(LL_NONE)>=0?LL_DISC.concat([[LL_NONE,'미분류']]):LL_DISC;
   const phaseList=uncP||f.phase.indexOf(LL_NONE)>=0?LL_PHASE.concat([[LL_NONE,'미분류']]):LL_PHASE;
-  const dpBars='<div class="ll-bar" role="group" aria-label="공종"><span class="ll-fh">공종</span>'+llChips('disc',discList,f.disc,cD)+'</div>'
-    +'<div class="ll-bar" role="group" aria-label="단계"><span class="ll-fh">단계</span>'+llChips('phase',phaseList,f.phase,cP)+'</div>';
+  const splitChips=(list,sel,counts)=>{const pos=[],zero=[];list.forEach(it=>{const k=it[0];if((counts[k]||0)>0||sel.indexOf(k)>=0)pos.push(it);else zero.push(it)});return {pos:pos,zero:zero}};
+  const dSp=splitChips(discList,f.disc,cD),pSp=splitChips(phaseList,f.phase,cP);
+  const posCnt=dSp.pos.length+pSp.pos.length,zeroCnt=dSp.zero.length+pSp.zero.length;
+  const kws=Array.isArray(site.kw)?site.kw:[];
+  const prevFl=onlyBody?document.getElementById('ll-filters'):null;
+  const wasFoldOpen=!!(prevFl&&prevFl.querySelector('.ll-fl-fold')&&prevFl.querySelector('.ll-fl-fold').open);
+  const wasZeroOpen=!!(prevFl&&prevFl.querySelector('.ll-fl-zero')&&prevFl.querySelector('.ll-fl-zero').open);
+  const foldOpen=wasFoldOpen||f.disc.length>0||f.phase.length>0;
   const allUnc=all.length>0&&uncD===all.length&&uncP===all.length&&!f.disc.length&&!f.phase.length;
+  const posBars=(dSp.pos.length?'<div class="ll-bar" role="group" aria-label="공종"><span class="ll-fh">공종</span>'+llChips('disc',dSp.pos,f.disc,cD)+'</div>':'')
+    +(pSp.pos.length?'<div class="ll-bar" role="group" aria-label="단계"><span class="ll-fh">단계</span>'+llChips('phase',pSp.pos,f.phase,cP)+'</div>':'');
+  const zeroBars=zeroCnt?'<details class="ll-fl-zero"'+(wasZeroOpen?' open':'')+'><summary>0건 항목 보기 ('+zeroCnt+'개)</summary>'
+    +(dSp.zero.length?'<div class="ll-bar" role="group" aria-label="공종 0건"><span class="ll-fh">공종</span>'+llChips('disc',dSp.zero,f.disc,cD)+'</div>':'')
+    +(pSp.zero.length?'<div class="ll-bar" role="group" aria-label="단계 0건"><span class="ll-fh">단계</span>'+llChips('phase',pSp.zero,f.phase,cP)+'</div>':'')
+    +'</details>':'';
+  const kwBar=kws.length?'<div class="ll-bar"><span class="ll-sug">자주 찾는 낱말</span>'+kws.map(k=>'<button type="button" class="ll-kw" data-ll-kw="s">'+escA(k)+'</button>').join('')+'</div>':'';
+  const selDP=f.disc.length+f.phase.length;
+  const foldLabel=allUnc?'공종 · 단계 분류 입력 전 ('+all.length+'건) · 필터'+(kws.length?' · 키워드':'')+' 펼치기'
+    :'공종 · 단계'+(kws.length?' · 키워드':'')+' 필터 ('+posCnt+'개'+(zeroCnt?' · 0건 '+zeroCnt+'개 숨김':'')+')'+(selDP?' : 선택 '+selDP:'');
   const filt='<div class="ll-fl" id="ll-filters">'
-    +'<div class="ll-bar" role="group" aria-label="사례 구분"><span class="ll-fh">구분</span><button type="button" class="ll-chip" data-ll-f="type" data-ll-v="" aria-pressed="'+!f.type.length+'">전체</button>'+llChips('type',LL_TYPES,f.type,cT)+'</div>'
-    +(allUnc?'<details class="ll-fl-fold"><summary>공종 · 단계 분류 입력 전 ('+all.length+'건) · 필터 펼치기</summary>'+dpBars+'</details>':dpBars)
-    +(active?'<div class="ll-bar"><button type="button" class="ll-btn" data-ll-act="freset">조건 모두 지우기</button></div>':'')+'</div>';
+    +'<div class="ll-bar" role="group" aria-label="사례 구분"><span class="ll-fh">구분</span><button type="button" class="ll-chip" data-ll-f="type" data-ll-v="" aria-pressed="'+!f.type.length+'">전체</button>'+llChips('type',LL_TYPES,f.type,cT)
+    +(active?'<button type="button" class="ll-btn" data-ll-act="freset">조건 지우기</button>':'')+'</div>'
+    +'<details class="ll-fl-fold"'+(foldOpen?' open':'')+'><summary>'+escA(foldLabel)+'</summary>'+posBars+zeroBars+kwBar+'</details>'
+    +'</div>';
   if(onlyBody){const b=document.getElementById('ll-lres'),fl=document.getElementById('ll-filters');if(b&&fl){fl.outerHTML=filt;b.innerHTML=listHtml;llHydrate(b);return}}
   const st=site.stats||{},px=site.pptx||{};
-  const kws=Array.isArray(site.kw)?site.kw:[];
-  root.innerHTML='<div class="ll-wrap"><header class="ll-head"><button type="button" class="ll-home" data-ll-act="home">← 현장 선택</button>'
-    +'<h1>'+escA(site.name)+'</h1><p>'+escA([site.country,'Lessons Learned',site.date,site.org].filter(Boolean).join(' · '))+'</p>'
-    +'<div class="ll-stats"><span><b>'+(st.total||0)+'</b>건 사례</span><span><b>'+(st.bad||0)+'</b>실패사례</span><span><b>'+(st.good||0)+'</b>우수사례</span>'+(site.pages?'<span><b>'+site.pages+'</b>쪽 원본</span>':'')+'</div>'
-    +(px.file_id?'<div class="ll-dlbar"><button type="button" class="ll-dlb" data-ll-dl="'+escA(site.site_id)+'">PPT 원본 내려받기'+(px.bytes?' · '+mb(px.bytes):'')+'</button><span class="ll-dls" role="status"></span></div>':'')
-    +'<div class="ll-bar">'+(site.status!=='archived'?'<button type="button" class="ll-btn" data-ll-act="new">새 사례 등록</button>':'')   // T015 : 등록은 사내 3종, 보관 사례 보기는 관리자만
+  const metaTxt=[site.country,site.date,site.org].filter(Boolean).join(' · ');
+  root.innerHTML='<div class="ll-wrap"><header class="ll-head ll-head-site">'
+    +'<div class="ll-head-top"><button type="button" class="ll-home" data-ll-act="home">← 현장 선택</button>'
+    +'<h1>'+escA(site.name)+'</h1>'+(metaTxt?'<span class="ll-head-meta">'+escA(metaTxt)+'</span>':'')
+    +'<span class="ll-stats-inline"><b>'+(st.total||0)+'</b>건 (실패 <b>'+(st.bad||0)+'</b> · 우수 <b>'+(st.good||0)+'</b>'+(site.pages?' · '+site.pages+'p':'')+')</span></div>'
+    +'<div class="ll-bar ll-head-acts">'+(site.status!=='archived'?'<button type="button" class="ll-btn" data-ll-act="new">새 사례 등록</button>':'')
+    +'<button type="button" class="ll-btn" data-ll-act="csv">목록 CSV</button>'
+    +(px.file_id?'<button type="button" class="ll-dlb" data-ll-dl="'+escA(site.site_id)+'">PPT 원본 내려받기'+(px.bytes?' · '+mb(px.bytes):'')+'</button><span class="ll-dls" role="status"></span>':'')
     +(llAdmin()?'<button type="button" class="ll-btn" data-ll-act="archtoggle" aria-pressed="'+!!LL.arch+'">보관 사례 '+(LL.arch?'숨기기':'보기')+'</button>':'')+'</div>'
     +'<form class="ll-sbox" role="search" data-ll-form="s"><input id="ll-q" type="search" placeholder="낱말 검색 : 예) 커튼월 충전재, 차음, 수영장 배수" autocomplete="off" aria-label="사례 검색" value="'+escA(f.q)+'"><button type="button" class="ll-clr" data-ll-act="clr" aria-label="검색어 지우기">×</button></form>'
     +filt
-    +(kws.length?'<div class="ll-bar"><span class="ll-sug">자주 찾는 낱말</span>'+kws.map(k=>'<button type="button" class="ll-kw" data-ll-kw="s">'+escA(k)+'</button>').join('')+'</div>':'')
     +'</header><main class="ll-main" id="ll-lres">'+listHtml+'</main></div>';
 }
 function llNavList(site){   // 이전 · 다음 : 지금 필터 결과 안에서 (사례가 결과에 없으면 현장 전체)
@@ -813,13 +831,83 @@ function llSay(t,bad){if(typeof setSave==='function')setSave(t,!!bad)}
 function llIsStale(e){return typeof isStale==='function'?isStale(e):!!(e&&(e.code==='STALE'||e.code==='REV_REQUIRED'))}
 function llStaleMsg(e){return typeof staleMsg==='function'?staleMsg(e):((e&&e.message)||'다른 사람이 먼저 고쳤습니다. 새로 고침 뒤 다시 저장해 주세요.')}
 function llDetailActs(d){
-  const b=[];
+  const b=['<button type="button" class="ll-btn" data-ll-act="copysum">공유용 요약 복사</button>'];
   if(llCanEdit(d))b.push('<button type="button" class="ll-btn" data-ll-act="edit">고치기</button>');
   if(llAdmin()){const can=d.can||{};
     const off=LL.archBusy&&LL.archBusy[d.case_id]?' disabled':'';   // T015 fix1 V1R1-06 : 보관 · 복원 요청 중에는 꺼 둔다
     if(d.status==='archived'){if(can.restore!==false)b.push('<button type="button" class="ll-btn" data-ll-act="restore"'+off+'>복원</button>')}
     else if(can.archive!==false)b.push('<button type="button" class="ll-btn" data-ll-act="archive"'+off+'>보관</button>')}
   return b.length?'<div class="ll-acts">'+b.join('')+'</div>':'';
+}
+function llCopyText(text,okMsg){
+  const s=String(text||'');
+  const fallback=()=>{
+    try{
+      const ta=document.createElement('textarea');ta.value=s;ta.setAttribute('readonly','');
+      ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);
+      ta.select();const ok=document.execCommand('copy');ta.remove();
+      llSay(ok?(okMsg||'복사했습니다.'):'복사하지 못했습니다.',!ok);
+    }catch(e){llSay('복사하지 못했습니다.',true)}
+  };
+  if(typeof navigator!=='undefined'&&navigator.clipboard&&typeof navigator.clipboard.writeText==='function'){
+    navigator.clipboard.writeText(s).then(()=>llSay(okMsg||'복사했습니다.')).catch(fallback);
+  }else fallback();
+}
+function llCopySummary(site,d){
+  if(!d)return;
+  const sName=(site&&site.name)||d.site_id||'';
+  const lines=['['+(d.type||'사례')+'] '+sName+' ('+pad2(d.case_no)+') '+String(d.title||'').trim()];
+  if(d.loc)lines.push('위치 : '+String(d.loc).trim());
+  const meta=[];
+  if(Array.isArray(d.discipline)&&d.discipline.length)meta.push('공종 '+d.discipline.map(x=>lab(LL_DISC,x)).join(', '));
+  if(d.phase)meta.push('단계 '+lab(LL_PHASE,d.phase));
+  if(d.severity)meta.push('심각도 '+lab(LL_SEV,d.severity));
+  if(meta.length)lines.push('분류 : '+meta.join(' / '));
+  const secs=Array.isArray(d.sections)?d.sections:[];
+  const bodyLines=[];
+  for(let i=0;i<secs.length&&bodyLines.length<3;i++){
+    const b=Array.isArray(secs[i]&&secs[i].body)?secs[i].body:[];
+    for(let j=0;j<b.length&&bodyLines.length<3;j++){const t=String(b[j]||'').replace(/\s+/g,' ').trim();if(t)bodyLines.push(t)}
+  }
+  if(bodyLines.length)lines.push('핵심 : '+bodyLines.join(' / ').slice(0,220));
+  lines.push('경로 : #lessons/'+(d.site_id||(site&&site.site_id)||'')+'/case-'+pad2(d.case_no));
+  llCopyText(lines.join('\n'),'공유용 요약을 복사했습니다 (개인 열쇠 제외).');
+}
+function llCsvCell(v){
+  let s=String(v==null?'':v).replace(/\r?\n/g,' ').trim();
+  if(/^[=+\-@\t\r]/.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+}
+function llExportCsv(site){
+  if(!site||!llAllowed())return;
+  const res=llApply(llCasesOf(site.site_id),llFilt(site.site_id));
+  if(!res.length){llSay('내보낼 사례가 없습니다.',true);return}
+  const hdr=['현장','번호','구분','상태','제목','위치','공종','단계','심각도','원인','요약','경로'];
+  const rows=[hdr.map(llCsvCell).join(',')];
+  res.forEach(c=>{
+    const st=c.status==='draft'?'임시 저장':(c.status==='archived'?'보관됨':'게시');
+    rows.push([
+      site.name||site.site_id,
+      pad2(c.case_no),
+      c.type||'',
+      st,
+      c.title||'',
+      c.loc||'',
+      (c.discipline||[]).map(x=>lab(LL_DISC,x)).join(', '),
+      c.phase?lab(LL_PHASE,c.phase):'',
+      c.severity?lab(LL_SEV,c.severity):'',
+      (c.cause||[]).map(x=>lab(LL_CAUSE,x)).join(', '),
+      String(c.snippet||'').replace(/▸\s*/g,''),
+      '#lessons/'+c.site_id+'/case-'+pad2(c.case_no)
+    ].map(llCsvCell).join(','));
+  });
+  const blob=new Blob(['\uFEFF'+rows.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const now=new Date(),ymd=String(now.getFullYear())+pad2(now.getMonth()+1)+pad2(now.getDate());
+  const fn='LL_'+String(site.site_id||'site').replace(/[^a-z0-9_-]/gi,'_')+'_'+ymd+'.csv';
+  const a=document.createElement('a'),u=URL.createObjectURL(blob);
+  a.href=u;a.download=fn;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),4000);
+  llSay('사례 '+res.length+'건을 CSV로 내려받았습니다.');
 }
 
 /* ---------- 연결 칩 : 사례 → 밖 ---------- */
@@ -855,12 +943,17 @@ function llIdxCacheKey(){
   if(typeof brdKeyHash==='function')return 'decv_cache_llidx_'+brdKeyHash(KEY);
   return '';
 }
+function llSlimCase(c){
+  return {site_id:c.site_id,case_id:c.case_id,case_no:Number(c.case_no)||0,type:c.type||'',title:c.title||'',
+    loc:String(c.loc||''),discipline:Array.isArray(c.discipline)?c.discipline.slice():[],phase:String(c.phase||''),
+    links:Array.isArray(c.links)?c.links:[],status:c.status||'published',version:Number(c.version)||1};
+}
 function llIdxCacheRead(){
   if(!llAllowed())return null;
   const k=llIdxCacheKey();if(!k)return null;
   try{
     const o=JSON.parse(localStorage.getItem(k)||'null');
-    if(!o||o.v!==1||!Array.isArray(o.cases))return null;
+    if(!o||o.v!==2||!Array.isArray(o.cases))return null;
     return o;
   }catch(e){return null}
 }
@@ -868,14 +961,112 @@ function llIdxCacheWrite(cases,since){
   if(!llAllowed())return;
   const k=llIdxCacheKey();if(!k)return;
   try{
-    const slim=(cases||[]).map(c=>({site_id:c.site_id,case_id:c.case_id,case_no:Number(c.case_no)||0,type:c.type||'',title:c.title||'',links:Array.isArray(c.links)?c.links:[],status:c.status||'published',version:Number(c.version)||1}));
-    localStorage.setItem(k,JSON.stringify({v:1,since:since||'',cases:slim,at:Date.now()}));
+    const slim=(cases||[]).map(llSlimCase);
+    localStorage.setItem(k,JSON.stringify({v:2,since:since||'',cases:slim,at:Date.now()}));
   }catch(e){}
 }
 function llIdxSaveFromCases(){
   if(!Array.isArray(LL.cases))return;
-  LL.idxCases=LL.cases.map(c=>({site_id:c.site_id,case_id:c.case_id,case_no:Number(c.case_no)||0,type:c.type||'',title:c.title||'',links:Array.isArray(c.links)?c.links:[],status:c.status||'published',version:Number(c.version)||1}));
+  LL.idxCases=LL.cases.map(llSlimCase);
   llIdxCacheWrite(LL.idxCases,LL.idxSince);
+}
+/* ---------- LL-USE-01 : 업무 · 도면 검토 중 자동 관련 사례 추천 (메모리 매칭 · 추가 요청 0) ---------- */
+const LL_SUG_STOP=new Set(['검토','확인','작업','진행','완료','예정','수정','반영','관련','사항','요청','공유','자료','파일','문서','도면','기타','일반','전체','항목','내용','일정','보고','협의','회신','업무','the','and','for','with','rev','dwg','pdf']);
+const LL_DISC_HINT=[
+  ['ARCH',['건축','arch','architecture']],
+  ['STR',['구조','str','structure','structural']],
+  ['CW',['커튼월','외장','창호','cw','facade','curtain']],
+  ['INT',['인테리어','마감','내장','int','interior','finish']],
+  ['MEP_M',['기계','설비','공조','hvac','mech','mechanical','mep']],
+  ['MEP_E',['전기','통신','조명','elec','electrical']],
+  ['MEP_P',['위생','배수','배관','plumbing']],
+  ['FIRE',['소방','방화','방재','fire']],
+  ['LAND',['조경','land','landscape']],
+  ['CIVIL',['토목','civil']],
+  ['TEMP',['가설','temp']],
+  ['MGMT',['운영','현장운영','현장관리','mgmt']]
+];
+function llSugTokens(str){
+  const parts=String(str||'').split(/[\s,.;:/()[\]{}"'<>|·+~!?\\_-]+/);
+  const out=[],seen=new Set();
+  for(let i=0;i<parts.length&&out.length<20;i++){
+    const w=parts[i].trim().toLowerCase();
+    if(w.length<2||/^\d+$/.test(w)||LL_SUG_STOP.has(w)||seen.has(w))continue;
+    seen.add(w);out.push(w);
+  }
+  return out;
+}
+function llSugDiscs(ctx){
+  const set=new Set();
+  const raw=[ctx.discipline,ctx.part].filter(Boolean).map(x=>String(x).trim().toLowerCase());
+  raw.forEach(v=>{
+    LL_DISC.forEach(([k,t])=>{if(v===k.toLowerCase()||v.indexOf(t.toLowerCase())>=0)set.add(k)});
+    LL_DISC_HINT.forEach(([k,hs])=>{if(hs.some(h=>v.indexOf(h)>=0))set.add(k)});
+  });
+  return set;
+}
+function llRecommend(ctx){
+  if(!llAllowed())return [];
+  const src=LL.cases||LL.idxCases||[];
+  if(!src.length||!ctx||typeof ctx!=='object')return [];
+  const tokens=llSugTokens([ctx.text,ctx.part,ctx.discipline].filter(Boolean).join(' '));
+  const discs=llSugDiscs(ctx);
+  const proj=String(ctx.project||'').trim(),site=String(ctx.site||'').trim();
+  if(!tokens.length&&!discs.size&&!proj&&!site)return [];
+  const scored=[];
+  for(let i=0;i<src.length;i++){
+    const c=src[i];if(!c||c.status==='archived')continue;
+    const tNorm=norm(c.title),lNorm=norm(c.loc||''),sNorm=norm(c.snippet||'');
+    const cDisc=Array.isArray(c.discipline)?c.discipline:[];
+    const cLinks=(Array.isArray(c.links)?c.links:[]).filter(llLinkAllowed);
+    let score=0;
+    if(proj&&cLinks.some(l=>l.kind==='project'&&l.ref===proj))score+=5;
+    if(site&&cLinks.some(l=>(l.kind==='design'&&(l.project===site||l.ref===site))||((l.kind==='drawing'||l.kind==='issue')&&l.project===site)))score+=5;
+    for(let j=0;j<tokens.length;j++){
+      const nt=norm(tokens[j]);if(!nt)continue;
+      if(tNorm.indexOf(nt)>=0)score+=3;
+      else if(lNorm&&lNorm.indexOf(nt)>=0)score+=2;
+      else if(sNorm&&sNorm.indexOf(nt)>=0)score+=1;
+    }
+    if(discs.size&&cDisc.some(d=>discs.has(d)))score+=2;
+    if(score<3)continue;
+    if(c.type==='실패사례')score+=0.5;
+    scored.push({c:c,score:score});
+  }
+  scored.sort((a,b)=>b.score-a.score||(a.c.type==='실패사례'?-1:1)-(b.c.type==='실패사례'?-1:1)||a.c.case_no-b.c.case_no);
+  return scored.slice(0,3).map(x=>x.c);
+}
+function llRefString(c){
+  const sObj=llSite(c.site_id),sName=(sObj&&sObj.name)||c.site_id;
+  return '['+(c.type||'사례')+'] '+sName+' ('+pad2(c.case_no)+') '+String(c.title||'').trim()+' (#lessons/'+c.site_id+'/case-'+pad2(c.case_no)+')';
+}
+function llSuggestBox(ctx){
+  if(!llAllowed())return null;
+  const hits=llRecommend(ctx);
+  if(!hits.length)return null;
+  const badN=hits.filter(c=>c.type==='실패사례').length;
+  const box=document.createElement('details');
+  box.className='ll-sugbox';
+  box.innerHTML='<summary>관련 과거 사례 '+hits.length+'건'+(badN?' <span class="ll-sugcnt">(실패 '+badN+')</span>':'')+'</summary>'
+    +'<ul class="ll-suglist">'+hits.map((c,i)=>{
+      const sObj=llSite(c.site_id),sName=(sObj&&sObj.name)||c.site_id;
+      const isBad=c.type==='실패사례';
+      return '<li class="ll-sugitem"><span class="ll-sugb '+(isBad?'ll-sug-bad':'ll-sug-good')+'">'+(isBad?'실패':'우수')+'</span>'
+        +'<span class="ll-sugt"><span class="ll-sugsite">'+escA(sName)+' ('+pad2(c.case_no)+')</span>'+escA(c.title)+'</span>'
+        +'<span class="ll-sugacts"><button type="button" class="ll-sugbtn" data-ll-sug="open" data-i="'+i+'">열기</button>'
+        +'<button type="button" class="ll-sugbtn" data-ll-sug="copy" data-i="'+i+'">참조 복사</button></span></li>';
+    }).join('')+'</ul>';
+  box.addEventListener('click',ev=>{
+    const b=ev.target.closest('[data-ll-sug]');if(!b)return;
+    ev.stopPropagation();
+    const c=hits[+b.dataset.i];if(!c)return;
+    if(b.dataset.llSug==='copy'){llCopyText(llRefString(c),'사례 참조를 복사했습니다.');return}
+    if(b.dataset.llSug==='open'){
+      if(typeof uiTop==='function'){const top=uiTop();if(top&&typeof top.close==='function'&&!top.close(false))return}
+      LL.xf=null;LL.from='site';llGo({s:c.site_id,no:Number(c.case_no)});
+    }
+  });
+  return box;
 }
 function llIdx(){
   const src=LL.cases||LL.idxCases||[];
@@ -1017,11 +1208,11 @@ function llEdit(siteId,d){
   const site=llSite(siteId);
   if(!d&&site&&site.status==='archived'){llSay('보관된 현장에는 사례를 등록할 수 없습니다.',true);return null}
   const M=llModelOf(d);
-  if(!d)M.secs=[{h:'관련내용 및 문제점',k:'PROBLEM',body:'',tables:[]},{h:'조치내용',k:'ACTION',body:'',tables:[]}];
+  if(!d)M.secs=[{h:'관련내용 및 문제점',k:'PROBLEM',body:'',tables:[]}];
   const rawLks=Array.isArray(d&&d.links)?d.links:[];
   const hidLk=Math.max(Number(d&&d.hidden_links_count)||0,rawLks.length-M.links.length);
   const ed={siteId:siteId,caseId:d?d.case_id:'',base:d?Number(d.version)||null:null,M:M,orig:llClone(M),raw:d&&Array.isArray(d.sections)?llClone(d.sections):[],
-    hiddenLinksCount:hidLk,conflicts:[],showConf:false,skipFailOnce:false,localUrls:[],lkQ:'',lkLoading:false,lkLoadErr:'',
+    hiddenLinksCount:hidLk,conflicts:[],showConf:false,skipFailOnce:false,localUrls:[],lkQ:'',lkLoading:false,lkLoadErr:'',moreOpen:!!d,
     stale:null,up:[],upAct:0,gen:LL.gen,closed:false,reord:false,lkKind:'project',lkItems:null,c:null};
   const title=d?'사례 고치기 · ('+pad2(d.case_no)+') '+d.title:'새 사례 등록 · '+(site?site.name:siteId);
   const c=uiWin({id:'llw-case',title:title,cls:'ll-win',status:d?'판 '+ed.base:'',onSave:()=>llEdSave(ed),isDirty:()=>!ed.closed&&llEdDirty(ed),
@@ -1042,23 +1233,42 @@ function llEdConfHtml(ed){
 }
 function llEdDraw(ed){
   const b=ed.c.body,M=ed.M,top=b.scrollTop;
+  if(!M.secs.length&&!ed.moreOpen)M.secs=[{h:'관련내용 및 문제점',k:'PROBLEM',body:'',tables:[]}];
   const opt=(list,v,empty)=>(empty!=null?'<option value="">'+escA(empty)+'</option>':'')+list.map(([k,t])=>'<option value="'+escA(k)+'"'+(k===v?' selected':'')+'>'+escA(t)+'</option>').join('');
   const chk=(name,list,sel)=>list.map(([k,t])=>'<label class="ll-ck"><input type="checkbox" data-ll-m="'+name+'" value="'+escA(k)+'"'+(sel.indexOf(k)>=0?' checked':'')+'> '+escA(t)+'</label>').join('');
   const bad=M.type==='실패사례';
-  b.innerHTML='<div class="ll-ed">'
-    +'<div class="ll-econf">'+llEdConfHtml(ed)+'</div>'
-    +'<div class="ll-erow" role="radiogroup" aria-label="사례 구분"><span class="ll-elab">구분</span>'+LL_TYPES.map(([k,t])=>'<label class="ll-ck"><input type="radio" name="llw-type" data-ll-m="type" value="'+escA(k)+'"'+(M.type===k?' checked':'')+'> '+escA(t)+'</label>').join('')
-    +'<span class="ll-elab ll-eml">상태</span><select data-ll-m="status" aria-label="상태"><option value="published"'+(M.status==='published'?' selected':'')+'>게시</option><option value="draft"'+(M.status==='draft'?' selected':'')+'>임시 저장 (작성자 · 설계파트만 보임)</option></select></div>'
-    +'<label class="ll-erow"><span class="ll-elab">제목</span><input type="text" class="ll-ewide" data-ll-m="title" maxlength="200" value="'+escA(M.title)+'" placeholder="1~200자" aria-required="true"></label>'
-    +'<label class="ll-erow"><span class="ll-elab">위치</span><input type="text" class="ll-ewide" data-ll-m="loc" maxlength="200" value="'+escA(M.loc)+'" placeholder="예) 호텔 12층 외벽"></label>'
-    +'<div class="ll-erow"><span class="ll-elab">공종</span><div class="ll-cks" role="group" aria-label="공종">'+chk('disc',LL_DISC,M.disc)+'</div></div>'
-    +'<label class="ll-erow"><span class="ll-elab">단계</span><select data-ll-m="phase">'+opt(LL_PHASE,M.phase,'고르지 않음')+'</select></label>'
-    +'<div class="ll-ebad"'+(bad?'':' hidden')+'><label class="ll-erow"><span class="ll-elab">심각도</span><select data-ll-m="sev">'+opt(LL_SEV,M.sev,'고르지 않음')+'</select></label>'
-    +'<div class="ll-erow"><span class="ll-elab">원인</span><div class="ll-cks" role="group" aria-label="원인">'+chk('cause',LL_CAUSE,M.cause)+'</div></div></div>'
-    +'<h3 class="ll-eh">본문 섹션</h3><div class="ll-esecs">'+llEdSecsHtml(ed)+'</div>'
-    +'<h3 class="ll-eh">첨부</h3><div class="ll-eatts">'+llEdAttsHtml(ed)+'</div>'
-    +'<h3 class="ll-eh">연결</h3><div class="ll-elinks">'+llEdLinksHtml(ed)+'</div>'
-    +'</div>';
+  const typeRow='<div class="ll-erow" role="radiogroup" aria-label="사례 구분"><span class="ll-elab">구분</span>'+LL_TYPES.map(([k,t])=>'<label class="ll-ck"><input type="radio" name="llw-type" data-ll-m="type" value="'+escA(k)+'"'+(M.type===k?' checked':'')+'> '+escA(t)+'</label>').join('')+'</div>';
+  const titleRow='<label class="ll-erow"><span class="ll-elab">제목</span><input type="text" class="ll-ewide" data-ll-m="title" maxlength="200" value="'+escA(M.title)+'" placeholder="1~200자" aria-required="true"></label>';
+  const attsBlock='<h3 class="ll-eh">사진 · 도면 첨부</h3><div class="ll-eatts">'+llEdAttsHtml(ed)+'</div>';
+  if(!ed.moreOpen){
+    const s0=M.secs[0]||{body:''};
+    const extraNote=M.secs.length>1?'<span class="ll-note">추가 섹션 '+(M.secs.length-1)+'개 및 세부 입력값은 그대로 유지됩니다.</span>':'';
+    b.innerHTML='<div class="ll-ed">'
+      +'<div class="ll-econf">'+llEdConfHtml(ed)+'</div>'
+      +typeRow+titleRow
+      +'<label class="ll-erow"><span class="ll-elab">핵심 내용</span><textarea class="ll-eqbody" data-ll-s="body" data-i="0" rows="4" placeholder="무엇이 문제였고 어떻게 조치했는지 핵심만 적어 주세요" aria-label="핵심 내용">'+escA(s0.body)+'</textarea></label>'
+      +extraNote
+      +attsBlock
+      +'<details class="ll-ed-more"><summary>세부 분류 · 섹션 · 연결 더 입력하기 (상태 · 위치 · 공종 · 단계 · 심각도 · 원인 · 표 · 연결)</summary></details>'
+      +'</div>';
+  }else{
+    const moreBody='<div class="ll-ed-more-body">'
+      +'<label class="ll-erow"><span class="ll-elab">상태</span><select data-ll-m="status" aria-label="상태"><option value="published"'+(M.status==='published'?' selected':'')+'>게시</option><option value="draft"'+(M.status==='draft'?' selected':'')+'>임시 저장 (작성자 · 설계파트만 보임)</option></select></label>'
+      +'<label class="ll-erow"><span class="ll-elab">위치</span><input type="text" class="ll-ewide" data-ll-m="loc" maxlength="200" value="'+escA(M.loc)+'" placeholder="예) 호텔 12층 외벽"></label>'
+      +'<div class="ll-erow"><span class="ll-elab">공종</span><div class="ll-cks" role="group" aria-label="공종">'+chk('disc',LL_DISC,M.disc)+'</div></div>'
+      +'<label class="ll-erow"><span class="ll-elab">단계</span><select data-ll-m="phase">'+opt(LL_PHASE,M.phase,'고르지 않음')+'</select></label>'
+      +'<div class="ll-ebad"'+(bad?'':' hidden')+'><label class="ll-erow"><span class="ll-elab">심각도</span><select data-ll-m="sev">'+opt(LL_SEV,M.sev,'고르지 않음')+'</select></label>'
+      +'<div class="ll-erow"><span class="ll-elab">원인</span><div class="ll-cks" role="group" aria-label="원인">'+chk('cause',LL_CAUSE,M.cause)+'</div></div></div>'
+      +'<h3 class="ll-eh">본문 섹션</h3><div class="ll-esecs">'+llEdSecsHtml(ed)+'</div>'
+      +'<h3 class="ll-eh">연결</h3><div class="ll-elinks">'+llEdLinksHtml(ed)+'</div>'
+      +'</div>';
+    b.innerHTML='<div class="ll-ed">'
+      +'<div class="ll-econf">'+llEdConfHtml(ed)+'</div>'
+      +typeRow+titleRow
+      +'<details class="ll-ed-more" open><summary>세부 분류 · 섹션 · 연결'+(ed.caseId?'':' 접기')+'</summary>'+moreBody+'</details>'
+      +attsBlock
+      +'</div>';
+  }
   llHydrate(b);
   b.scrollTop=top;
 }
@@ -1273,6 +1483,7 @@ function llEdBind(c){
     if(t.dataset.llLk==='kind'){e.lkKind=t.value;e.lkQ='';llEdArea(e,'links');return}
     llEdInput(e,t)});
   b.addEventListener('click',ev=>{const e=cur();if(!e)return;const x=ev.target.closest('[data-ll-ed]');if(!x||x.disabled)return;llEdAct(e,x.dataset.llEd,x)});
+  b.addEventListener('toggle',ev=>{const e=cur();if(!e)return;const det=ev.target;if(det&&det.classList&&det.classList.contains('ll-ed-more')&&det.open!==e.moreOpen){e.moreOpen=det.open;llEdDraw(e)}},true);
   b.addEventListener('dragover',ev=>{if(!cur())return;ev.preventDefault();const z=b.querySelector('.ll-edrop');if(z)z.classList.add('ll-eon')});   // 창 안 어디에 놓아도 올리기 (브라우저가 파일을 열어 버리지 않게)
   b.addEventListener('dragleave',ev=>{if(ev.target===b||ev.target.closest('.ll-edrop')){const z=b.querySelector('.ll-edrop');if(z)z.classList.remove('ll-eon')}});
   b.addEventListener('drop',ev=>{const e=cur();if(!e)return;ev.preventDefault();const z=b.querySelector('.ll-edrop');if(z)z.classList.remove('ll-eon');
@@ -1656,8 +1867,10 @@ function llBind(){
       if(a==='clr'){const f=llFilt(LL.route.s);f.q='';llFiltSave(LL.route.s);const i=document.getElementById('ll-q');if(i)i.value='';llRenderList(root,llSite(LL.route.s),true);if(i)i.focus();return}
       if(a==='freset'){const s=LL.route.s;LL.f[s]={q:'',type:[],disc:[],phase:[]};llFiltSave(s);llRender();return}
       if(a==='incunc'){const s=LL.route.s,f=llFilt(s);if(f.disc.length&&f.disc.indexOf(LL_NONE)<0)f.disc.push(LL_NONE);if(f.phase.length&&f.phase.indexOf(LL_NONE)<0)f.phase.push(LL_NONE);llFiltSave(s);llRenderList(root,llSite(s),true);return}
-      // T015 : 쓰기 단추
+      // T015 · LL-USE-02 : 쓰기 · 복사 · CSV 단추
       const D=root._llDetail;
+      if(a==='copysum'){if(D&&D.d)llCopySummary(D.site,D.d);return}
+      if(a==='csv'){const s=LL.route&&llSite(LL.route.s);if(s)llExportCsv(s);return}
       if(a==='edit'){if(D&&D.d)llEdit(D.d.site_id||LL.route.s,D.d);return}
       if(a==='new'){if(LL.route&&LL.route.s)llEdit(LL.route.s,null);return}
       if(a==='archive'||a==='restore'){if(D&&D.d)llArchive(D.d,a==='restore');return}
@@ -1741,6 +1954,7 @@ function llRenderPickBody(){   // 전체 검색 입력 중에는 머리 (검색 
 
 window.llSyncTab=llSyncTab;window.llSyncPerm=llSyncPerm;window.llSetBoot=llSetBoot;window.llReset=llReset;window.llNavUrl=llNavUrl;window.llRouteKey=llRouteKey;
 window.llFromNav=llFromNav;window.llShow=llShow;window.llGo=llGo;window.llParse=llParse;window.llSrc=llSrc;window.llLbClose=llLbClose;
-window.llXChip=llXChip;window.llXSet=llXSet;window.llXFill=llXFill;window.llXGo=llXGo;window.llEdit=llEdit;window.llLinkGo=llLinkGo;window.llSiteEdit=llSiteEdit;   // T015 : 일정표 · 설계도서 ⇄ 칩, 시험용 창 열기
+window.llXChip=llXChip;window.llXSet=llXSet;window.llXFill=llXFill;window.llXGo=llXGo;window.llEdit=llEdit;window.llLinkGo=llLinkGo;window.llSiteEdit=llSiteEdit;
+window.llRecommend=llRecommend;window.llSuggestBox=llSuggestBox;   // LL-USE-01 : 일정표 · 설계도서 자동 관련 사례 추천
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',llBind);else llBind();
 })();

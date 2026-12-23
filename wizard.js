@@ -3120,14 +3120,18 @@ async function reqDoAnswer(item,kind,extra){
   if(kind==='accept'||kind==='applied'){
     if(saving){
       if(ctl)ctl.showBand('저장이 끝난 뒤 진행해 주세요.','warn');
+      else setSave('저장이 끝난 뒤 진행해 주세요.',true);
       return;
     }
     if(dirty()){
       if(ctl)ctl.showBand('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 수락 · 즉시 적용을 진행할 수 없습니다. 먼저 저장하거나 되돌린 뒤 진행해 주세요.','warn',[{text:'해당 사업으로 이동',cls:'primary',onClick:()=>{ctl.close(true);closeUnbIfOpen();showBoard()}}]);
+      else if(typeof dirtyBlockNotice==='function')dirtyBlockNotice('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 수락 · 즉시 적용을 진행할 수 없습니다. 먼저 저장하거나 되돌린 뒤 진행해 주세요.');
+      else setSave('저장하지 않은 변경이 있어 수락할 수 없습니다.',true);
       return;
     }
     if(PROJECTS.indexOf(item.project)<0){
       if(ctl)ctl.showBand('"'+item.project+'" 사업을 찾을 수 없습니다 (이름이 바뀌었거나 삭제되었습니다). 새로 고침해 주세요.','bad');
+      else setSave('"'+item.project+'" 사업을 찾을 수 없습니다. 새로 고침해 주세요.',true);
       return;
     }
   }
@@ -3143,6 +3147,7 @@ async function reqDoAnswer(item,kind,extra){
     if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
     if(saving||dirty()){
       if(ctl)ctl.showBand('확인 중 보드 상태가 바뀌었습니다. 저장하거나 되돌린 뒤 다시 시도해 주세요.','warn');
+      else setSave('확인 중 보드 상태가 바뀌었습니다. 저장하거나 되돌린 뒤 다시 시도해 주세요.',true);
       return;
     }
   }
@@ -3209,6 +3214,7 @@ async function reqDoAnswer(item,kind,extra){
     if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
     if(savedInline)st.inline=savedInline;
     if(ctl)ctl.showBand((e&&e.message)||'처리에 실패했습니다.','bad');
+    else setSave((e&&e.message)||'처리에 실패했습니다.',true);
   }finally{
     st.busy=false;
     if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
@@ -3218,6 +3224,7 @@ async function reqDoAnswer(item,kind,extra){
       if(!ref&&(view==='home'||view==='board'))render();
     }
     if(ctl)ctl.refresh();
+    else if(st.msg)setSave(st.msg);
     reqInboxRender();
   }
 }
@@ -3549,5 +3556,16 @@ function reqInboxRender(){
   if(focusCard&&!st.scrolledFocus){
     st.scrolledFocus=true;
     try{focusCard.scrollIntoView({block:'nearest'})}catch(e){}
+  }
+}
+function reqRecvPendingList(){
+  if(!REQ_CACHE||!Array.isArray(REQ_CACHE.recv))return [];
+  return REQ_CACHE.recv.filter(it=>it&&it.state==='요청');
+}
+function reqEnsureLoadedForHome(){
+  if(EXTERNAL||!KEY||loading)return;
+  if(REQ_CACHE&&REQ_CACHE.loaded)return;
+  if(REQ_COUNT&&((REQ_COUNT.wait||0)>0||(REQ_COUNT.unread||0)>0)){
+    reqRefreshList(true);
   }
 }

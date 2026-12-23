@@ -388,6 +388,42 @@ table.dtrack tr.ddocrow th,table.dtrack tr.ddocrow td{border-top:2px solid var(-
 .dff.dcanedit{border-left:3px solid var(--accent);padding-left:8px}
 .dfiltinfo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:-4px 0 8px}
 .dcmp-stale{border-left:3px solid var(--push);padding:6px 10px;background:var(--push-soft);color:var(--ink);border-radius:6px;font-size:13.5px}
+/* Phase 2 실사용 전환: 서브탭 더보기 · 공용 드롭다운 · 접이식 배너 · 액션 카드 · 인라인 처리 (CSS 토큰만 사용) */
+.dsubwrap{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 14px}
+.dsubwrap .dsub{margin:0}
+.dmenu{position:relative;display:inline-flex}
+.dmenu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:30;min-width:210px;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.16);padding:5px;display:flex;flex-direction:column;gap:2px}
+.dmenu-pop[hidden]{display:none}
+.dmenu-pop.left{right:auto;left:0}
+.dmenu-pop button{border:0;background:transparent;color:var(--ink);text-align:left;padding:7px 10px;border-radius:5px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:500}
+.dmenu-pop button:hover:not(:disabled),.dmenu-pop button:focus-visible{background:var(--bg)}
+.dmenu-pop button[aria-current="page"]{background:var(--accent-soft);color:var(--ink);font-weight:700}
+.dmenu-pop hr{border:0;border-top:1px solid var(--rule);margin:4px 2px}
+.dban-fold{display:flex;flex-direction:column;gap:4px;border-left:3px solid var(--accent);padding:9px 14px;margin-bottom:10px}
+.dban-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.dban-head b{font-size:14.5px;flex:1 1 220px;min-width:0}
+.dban-det{font-size:13px;color:var(--muted);padding-top:4px;border-top:1px dashed var(--rule)}
+.dban-det[hidden]{display:none}
+.dactq{border-left:3px solid var(--accent)}
+.dact-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.dact-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--bg)}
+.dact-main{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dact-main b{font-size:14px;overflow-wrap:anywhere}
+.dact-ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+.dact-ctrl select,.dact-ctrl input{padding:4px 6px;font-size:13.5px}
+.dact-ctrl .dnum-in{width:128px}
+details.dfold-sec{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:12px 16px;margin-bottom:14px}
+details.dfold-sec>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-weight:700;font-size:15.5px}
+details.dfold-sec>summary::-webkit-details-marker{display:none}
+details.dfold-sec>summary::before{content:"▸";color:var(--muted)}
+details.dfold-sec[open]>summary::before{content:"▾"}
+details.dfold-sec[open]>summary{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--rule)}
+details.dfold-sec>.dbox{border:0;padding:0;margin:0}
+.dinline-st{padding:3px 6px;font-size:13px;max-width:136px}
+.dinline-reply{display:flex;flex-direction:column;gap:8px;padding:8px 4px}
+.dinline-reply textarea{width:100%;box-sizing:border-box;min-height:60px;padding:6px 8px;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:6px;resize:vertical}
+.dinline-reply .rowx{align-items:center;gap:6px 8px}
+.dact-reply{flex-basis:100%;margin-top:6px;padding-top:8px;border-top:1px dashed var(--rule)}
 .dqrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border:1px solid var(--rule);border-radius:6px;padding:6px 10px;background:var(--surface);font-size:13.5px}
 .dqrow .dqname{font-weight:600;min-width:120px}
 .dqrow .dqst{white-space:nowrap}

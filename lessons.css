@@ -15,7 +15,7 @@
 #ll-root .ll-note{color:var(--ll-mut);font-size:13px}
 
 /* 머리 (제목 · 검색 · 필터) */
-#ll-root .ll-head{background:var(--ll-teal);color:#fff;margin:0 calc(-1 * max(3vw,16px));padding:22px max(3vw,16px) 18px}
+#ll-root .ll-head{background:var(--ll-teal);color:#fff;margin:0 calc(-1 * max(3vw,16px));padding:18px max(3vw,16px) 14px}
 #ll-root .ll-head h1{font-size:clamp(24px,3vw,34px);line-height:1.15;margin:0 0 4px;font-weight:800}
 #ll-root .ll-head p{margin:0;color:#cfe3ea}
 #ll-root .ll-stats{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;color:#cfe3ea;font-size:14px}
@@ -39,9 +39,25 @@
 #ll-root .ll-dlb{min-height:38px;padding:0 14px;border-radius:8px;border:0;background:#fff;color:var(--ll-teal);font-weight:700;cursor:pointer;font-size:14px;white-space:nowrap}
 #ll-root .ll-dlb:disabled,#ll-root .ll-btn:disabled{opacity:.7;cursor:progress}
 #ll-root .ll-dls{font-size:13px;color:#cfe3ea}
+#ll-root .ll-head.ll-head-site{padding:10px max(3vw,16px) 10px}
+#ll-root .ll-head-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+#ll-root .ll-head-site .ll-home{min-height:30px;padding:0 10px;margin-bottom:0;font-size:13px}
+#ll-root .ll-head-site h1{font-size:clamp(19px,2.2vw,24px);margin:0;line-height:1.2}
+#ll-root .ll-head-meta{color:#cfe3ea;font-size:13px}
+#ll-root .ll-stats-inline{color:#cfe3ea;font-size:13px;margin-left:auto}
+#ll-root .ll-stats-inline b{color:#fff}
+#ll-root .ll-head-acts{margin-top:6px;gap:6px}
+#ll-root .ll-head-site .ll-dlb{min-height:30px;padding:0 11px;font-size:13px}
+#ll-root .ll-head-site .ll-btn{min-height:30px;padding:0 10px;font-size:13px}
+#ll-root .ll-head-site .ll-sbox{margin-top:8px}
+#ll-root .ll-head-site .ll-sbox input{height:38px;font-size:15px;border-radius:8px;padding:0 40px 0 12px}
+#ll-root .ll-head-site .ll-clr{width:34px;height:34px;top:2px;right:3px;font-size:18px}
+#ll-root .ll-head-site .ll-fl .ll-bar{margin-top:6px}
+#ll-root .ll-head-site .ll-chip{min-height:28px;padding:0 10px;font-size:12.5px}
+#ll-root .ll-head-site .ll-kw{min-height:26px;padding:0 9px;font-size:12.5px}
 
 /* 본문 : 현장 카드 · 사례 목록 */
-#ll-root .ll-main{padding:18px 0 0}
+#ll-root .ll-main{padding:12px 0 0}
 #ll-root .ll-count{color:var(--ll-mut);font-size:14px;margin:0 0 12px}
 #ll-root .ll-sites{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px}
 #ll-root .ll-site{background:var(--ll-card);border:1px solid var(--ll-line);border-radius:12px;overflow:hidden}
@@ -65,8 +81,10 @@
 #ll-root .ll-noimg{display:grid;place-items:center;color:var(--ll-mut);font-size:12px;background:var(--ll-pane)}
 #ll-root .ll-img-err{background:var(--ll-pane);min-height:80px;display:grid;place-items:center;color:var(--ll-mut);font-size:12px}
 #ll-root .ll-img-retry{margin-top:6px;min-height:28px;padding:0 10px;font-size:12.5px}
-#ll-root .ll-fl-fold{margin-top:8px}
-#ll-root .ll-fl-fold summary{cursor:pointer;color:#cfe3ea;font-size:13.5px;padding:4px 0}
+#ll-root .ll-fl-fold{margin-top:6px}
+#ll-root .ll-fl-fold>summary{cursor:pointer;color:#cfe3ea;font-size:13px;padding:2px 0}
+#ll-root .ll-fl-zero{margin-top:6px}
+#ll-root .ll-fl-zero>summary{cursor:pointer;color:#cfe3ea;font-size:12px;padding:2px 0;opacity:.9}
 #ll-root .ll-empty-act{margin-top:12px}
 #ll-root .ll-dlx{margin-left:4px;min-height:28px;padding:0 10px;font-size:12.5px}
 #ll-root .ll-head .ll-dlx{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
@@ -193,8 +211,31 @@
 .ll-win .ll-confcol{border:1px solid var(--rule,#d5dce3);background:var(--surface,#fff);border-radius:6px;padding:6px 8px;font-size:12.5px}
 .ll-win .ll-confcol b{display:block;margin-bottom:4px;color:var(--muted,#5d6b79)}
 .ll-win .ll-confcol pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit;max-height:140px;overflow:auto;color:var(--ink,#18222d)}
+.ll-win .ll-eqbody{width:100%;box-sizing:border-box;font:inherit;resize:vertical;background:var(--surface,#fff);color:var(--ink,#18222d);border:1px solid var(--rule,#d5dce3);border-radius:6px;padding:6px 8px}
+.ll-win .ll-ed-more{border:1px solid var(--rule,#d5dce3);border-radius:8px;padding:8px 10px;background:var(--bg,#f3f5f7)}
+.ll-win .ll-ed-more>summary{cursor:pointer;font-weight:600;color:var(--accent,#1f5f8b);font-size:13.5px}
+.ll-win .ll-ed-more-body{display:grid;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--rule,#d5dce3)}
+
+/* LL-USE-01 : 일정표 패널 · 설계도서 모달 내 자동 관련 사례 추천 박스 (라이트/다크 토큰 대응) */
+.ll-sugbox{margin-top:10px;border:1px solid var(--rule,#d5dce3);border-radius:8px;background:var(--bg,#f3f5f7);color:var(--ink,#18222d);padding:6px 10px;font-size:13px}
+.ll-sugbox>summary{cursor:pointer;font-weight:700;color:var(--ink,#18222d);display:flex;align-items:center;gap:6px;list-style:none}
+.ll-sugbox>summary::-webkit-details-marker{display:none}
+.ll-sugbox>summary::before{content:'▸';font-size:11px;color:var(--accent,#1f5f8b);transition:transform .15s}
+.ll-sugbox[open]>summary::before{transform:rotate(90deg)}
+.ll-sugbox .ll-sugcnt{color:var(--late,#b3261e);font-weight:700;font-size:12px}
+.ll-suglist{list-style:none;margin:6px 0 2px;padding:0;display:grid;gap:5px}
+.ll-sugitem{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--rule,#d5dce3);border-radius:6px;background:var(--surface,#fff)}
+.ll-sugb{font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;border:1px solid currentColor;white-space:nowrap}
+.ll-sug-bad{color:var(--late,#b3261e)}
+.ll-sug-good{color:var(--done,#2e7d5b)}
+.ll-sugt{flex:1 1 160px;min-width:0;color:var(--ink,#18222d);font-weight:600;overflow-wrap:anywhere}
+.ll-sugsite{font-size:11.5px;color:var(--muted,#5d6b79);font-weight:400;margin-right:4px}
+.ll-sugacts{display:inline-flex;gap:4px;margin-left:auto}
+.ll-sugbtn{font-size:12px;padding:2px 8px;border-radius:5px;border:1px solid var(--rule,#d5dce3);background:var(--surface,#fff);color:var(--ink,#18222d);cursor:pointer;white-space:nowrap}
+.ll-sugbtn:hover{border-color:var(--accent,#1f5f8b);background:var(--accent-soft,#d6e6f1)}
 
 @media(max-width:700px){
+  #ll-root .ll-stats-inline{margin-left:0}
   #ll-root .ll-grid{grid-template-columns:minmax(0,1fr)}
   #ll-root .ll-card{grid-template-columns:96px minmax(0,1fr);gap:12px;padding:10px}
   #ll-root .ll-ct{font-size:16px}

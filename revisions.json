@@ -1,6 +1,6 @@
 {
   "schema": "brd-revisions/1",
-  "generatedAt": "2026-12-23T10:17:04+07:00",
+  "generatedAt": "2026-12-23T10:55:04+07:00",
   "releases": [
     {
       "tag": "R00",
@@ -125,10 +125,10 @@
     {
       "tag": "R03",
       "status": "deployed",
-      "deployedAt": "2026-12-23T10:17:04+07:00",
-      "server": 52,
+      "deployedAt": "2026-12-23T10:55:04+07:00",
+      "server": 53,
       "front": null,
-      "cache": "12231017",
+      "cache": "12231055",
       "title": "Lessons Learned · 리비전 로그 · 스크롤 분리 · 프로젝트 박스 이동 · AI Opus 고정 · 사용성 개선",
       "changes": [
         {
@@ -169,6 +169,10 @@
         {
           "type": "feat",
           "text": "전 화면 사용성 · 성능 · 접근성 개선 : 일정표 17열 영속화 · 검색 · 단축키 · 미저장 보호, 마법사/협의 제어 보강, 설계도서 AI 사용량 · 즉시 검토 제어 · 외부 열쇠 UX · 이력 캐시, Lessons Learned 비노출 연결 보존 · 충돌 비교 · 썸네일 선표시 · 경량 색인, 모바일/노트북 반응형 · 다크모드 대비 보강"
+        },
+        {
+          "type": "feat",
+          "text": "실사용 중심 워크플로우 전환 : 홈 오늘 내 할 일 1클릭 완료/메모/수락(task_quick_update), 홈 · 일정표 · 설계도서 · Lessons Learned UI 다이어트(핵심 5탭+더보기 · 요약 1줄 · 30초 퀵 등록), 주간보고/RFI/사례 요약 1클릭 복사 · CSV 내보내기, 업무 · 도면 검토 중 관련 Lessons Learned 자동 추천"
         }
       ],
       "redeploys": [
@@ -183,6 +187,12 @@
           "server": 51,
           "front": "37e4be5",
           "cache": "12230829"
+        },
+        {
+          "deployedAt": "2026-12-23T10:17:04+07:00",
+          "server": 52,
+          "front": "d8bd670",
+          "cache": "12231017"
         }
       ],
       "source": "deploy"

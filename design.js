@@ -898,6 +898,217 @@ function dNextForm(site,pre){   // T007: pre = 새로 고친 뒤 다시 채울 {
     return true}
 }
 
+/* ---------- Phase 2 공용 메뉴 · 접이식 배너 · 1클릭 보고/RFI 출력 · 인라인 처리 ---------- */
+let D_MENU_BOUND=false;
+function dMenuCloseAll(except){
+  document.querySelectorAll('.dmenu-pop:not([hidden])').forEach(p=>{
+    if(except&&p===except)return;
+    p.hidden=true;const b=p.previousElementSibling;if(b)b.setAttribute('aria-expanded','false');
+  });
+}
+function dMenuBtn(label,items,opt){
+  opt=opt||{};
+  if(!D_MENU_BOUND){D_MENU_BOUND=true;
+    document.addEventListener('click',e=>{if(!e.target.closest||!e.target.closest('.dmenu'))dMenuCloseAll()});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')dMenuCloseAll()});
+  }
+  const w=el('div','dmenu');
+  const btn=el('button',opt.cls||'',esc(label));btn.type='button';btn.setAttribute('aria-haspopup','menu');btn.setAttribute('aria-expanded','false');
+  if(opt.title)btn.title=opt.title;
+  const pop=el('div','dmenu-pop'+(opt.left?' left':''));pop.setAttribute('role','menu');pop.hidden=true;
+  const build=()=>{
+    pop.replaceChildren();
+    const list=typeof items==='function'?items():items;
+    (list||[]).forEach(it=>{
+      if(it==='hr'){pop.append(el('hr'));return}
+      const b=el('button','',esc(it.text));b.type='button';b.setAttribute('role','menuitem');
+      if(it.title)b.title=it.title;
+      if(it.disabled)b.disabled=true;
+      if(it.active)b.setAttribute('aria-current','page');
+      if(it.badge){const sp=el('span','dnewbadge');sp.textContent=it.badge;b.append(sp)}
+      b.onclick=ev=>{ev.stopPropagation();dMenuCloseAll();it.fn&&it.fn(ev)};
+      pop.append(b);
+    });
+  };
+  btn.onclick=ev=>{ev.stopPropagation();const open=pop.hidden;dMenuCloseAll(open?pop:null);if(open)build();pop.hidden=!open;btn.setAttribute('aria-expanded',String(open));if(open){const f=pop.querySelector('button:not(:disabled)');if(f)f.focus()}};
+  pop.addEventListener('keydown',e=>{
+    const bs=[...pop.querySelectorAll('button:not(:disabled)')];if(!bs.length)return;
+    const i=bs.indexOf(document.activeElement);
+    if(e.key==='ArrowDown'){e.preventDefault();bs[(i+1)%bs.length].focus()}
+    else if(e.key==='ArrowUp'){e.preventDefault();bs[(i-1+bs.length)%bs.length].focus()}
+    else if(e.key==='Escape'){e.preventDefault();dMenuCloseAll();btn.focus()}
+  });
+  w.append(btn,pop);return w;
+}
+function dFoldBanner(head,detail){
+  const b=el('div','dbox dban-fold');const top=el('div','dban-head');top.append(el('b','',esc(head)));
+  if(detail){
+    const det=el('div','dban-det',esc(detail));det.hidden=true;
+    const q=dBtn('? 안내','icon dban-q',()=>{const on=det.hidden;det.hidden=!on;q.setAttribute('aria-expanded',String(on));q.textContent=on?'안내 접기':'? 안내'});
+    q.setAttribute('aria-expanded','false');top.append(q);b.append(top,det);
+  }else b.append(top);
+  return b;
+}
+function dCopySiteBrief(s,x){
+  const d=s.data,L=[];
+  L.push('[DECV 설계·인허가 주간 브리핑] '+(d.name||s.id)+' ('+s.id+') / '+dToday());
+  L.push('현재 단계 : '+x.cur+' | 지정 기준본 : '+(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' ('+d.baselineDate+')':''):'미설정'));
+  L.push('최종도면 : '+x.finCnt+'장 (최근 갱신 '+(x.finDate||'없음')+(x.waitCnt?' · 접수 대기 '+x.waitCnt+'건':'')+(x.siteWarnCnt?' · 배포 경고 '+x.siteWarnCnt+'건':'')+')');
+  const pLate=x.pm.filter(r=>dLate(r.data)),pSupp=x.pm.filter(r=>['보완 요청','재접수'].indexOf(r.data.status)>=0);
+  L.push('인허가 : 총 '+x.pm.length+'건 (승인 '+x.ok+' · 보완 '+pSupp.length+' · 기한 경과 '+pLate.length+')');
+  pSupp.concat(pLate.filter(r=>pSupp.indexOf(r)<0)).slice(0,4).forEach(r=>{const p=r.data;L.push('  - ['+p.status+'] '+p.title+(p.targetDate||p.targetPeriod?' (목표 '+(p.targetDate||dPeriodLabel(p.targetPeriod))+')':''))});
+  const openIss=x.iss.filter(r=>r.data.status!=='종결').sort((a,b)=>((a.data.priority||'Z')<(b.data.priority||'Z')?-1:1));
+  const pCnt={A:0,B:0,C:0};openIss.forEach(r=>{const p=r.data.priority;if(pCnt[p]!=null)pCnt[p]++});
+  L.push('미해결 오류·검토의견 : '+openIss.length+'건 (A급 '+pCnt.A+' · B급 '+pCnt.B+' · C급 '+pCnt.C+')');
+  openIss.slice(0,5).forEach(r=>{const p=r.data;const loc=[p.tower,p.floor,p.grid&&'Grid '+p.grid].filter(Boolean).join(' ');L.push('  - ['+(p.priority||'-')+'] '+p.title+(loc?' ('+loc+')':'')+' : '+p.status)});
+  L.push('다음 목표 : '+(x.next?(x.next.per?dPeriodLabel(x.next.d.slice(0,7)):x.next.d)+' · '+x.next.label:'설정 필요'));
+  dCopy(L.join('\n'),'주간 브리핑 요약문을 복사했습니다.');
+}
+function dCopyRfiText(s,list,kind,bilingual){
+  const items=(list||[]).slice();
+  if(!items.length){setSave('복사할 항목이 없습니다.',true);return}
+  const title=kind==='issue'?'오류대장':'검토의견';
+  const L=['[DECV 설계 '+title+' (RFI)] '+(s.data.name||s.id)+' ('+s.id+') / '+dToday()+' · 총 '+items.length+'건',''];
+  items.forEach((r,i)=>{
+    const d=r.data,loc=[d.tower,d.floor,d.grid&&'Grid '+d.grid].filter(Boolean).join(' ');
+    L.push((i+1)+'. ['+(d.priority||'-')+'] '+(d.title||r.id)+' ('+r.id+')');
+    L.push('   위치 : '+(loc||'미지정')+' | 상태 : '+(d.status||'-')+(d.certainty?' ('+d.certainty+')':''));
+    const ko=dExtMaskKo(d.commentKo||'').trim();
+    if(ko)L.push('   의견 : '+ko.replace(/\r?\n/g,'\n          '));
+    if(bilingual&&String(d.commentEn||'').trim())L.push('   EN : '+String(d.commentEn).trim().replace(/\r?\n/g,'\n        '));
+    if(String(d.impact||'').trim())L.push('   확인 요청 : '+String(d.impact).trim().replace(/\r?\n/g,'\n               '));
+    if(String(d.response||'').trim()){const rb=dExtMaskName(d.responseBy);L.push('   회신 : '+String(d.response).trim().replace(/\r?\n/g,'\n          ')+(rb?' ('+rb+(d.responseDate?' '+d.responseDate:'')+')':''))}
+  });
+  dCopy(L.join('\n'),title+' 발송문 '+items.length+'건을 복사했습니다.');
+}
+function dCopyDrawingSummary(s,list,asOf,hist,infoFn){
+  const items=(list||[]).slice();
+  if(!items.length){setSave('복사할 도면이 없습니다.',true);return}
+  const L=['[DECV '+(hist?'도면 이력':'최종도면')+' 목록] '+(s.data.name||s.id)+' ('+s.id+') / '+(asOf?asOf+' 기준':dToday())+' · 총 '+items.length+'건'];
+  let cur=null;
+  items.forEach(r=>{
+    const d=r.data,i=infoFn(r)||{},dc=d.discipline||'-';
+    if(dc!==cur){cur=dc;L.push('');L.push('['+dc+']')}
+    L.push('- '+(dDrawNo(d)||'번호없음')+' | '+(d.title||r.id)+' | '+(i.seq?i.seq+'차 ':'')+'('+dRevText(d)+') | '+(dRecvDate(d)||'-')+' | '+(d.docState||'상태 미지정'));
+  });
+  dCopy(L.join('\n'),'도면 목록 요약 '+items.length+'건을 복사했습니다.');
+}
+function dInlineIntake(r0,site,dcSel,numIn,go,stEl){
+  const say=(t,c)=>{if(stEl){stEl.textContent=t;stEl.className='note dnum-st'+(c?' '+c:'')}};
+  if(!dcSel||!dcSel.value){say('도서 구분을 먼저 골라 주세요.','warn');if(dcSel)dcSel.focus();return}
+  const cur=dRec(r0.id);if(!cur){say('기록을 찾을 수 없습니다. 새로 고친 뒤 다시 하세요.','warn');return}
+  if(cur._optTemp){say('저장 완료 후 진행해 주세요.','warn');return}
+  if(!dWaiting(cur.data)){say('이미 접수 확인된 도면입니다.','');renderDesign();return}
+  const numVal=numIn?numIn.value.trim():'';
+  if(numVal.length>200){say('도면번호는 200자까지 입력할 수 있습니다.','warn');if(numIn)numIn.focus();return}
+  if(numVal){const dup=dDupFind(site,Object.assign({},cur.data,{number:numVal}),cur.id);if(dup){say(D_DUP_MSG+' ('+dup.id+').','warn');if(numIn)numIn.focus();return}}
+  if(go&&go.disabled)return;
+  const t0=performance.now(),ip0={dc:dcSel.value,sp:'',num:numVal};
+  const nd=Object.assign({},cur.data,{intake:D_INTAKE_OK,docClass:ip0.dc});
+  if(ip0.dc!==D_DC_SPECIAL)delete nd.specialType;
+  if(ip0.num)nd.number=ip0.num;
+  const hasNo=!!dDrawNo(nd);
+  const ipTxt='접수 확인 : '+(cur.data.title||'')+' ('+cur.id+') · 도서 구분 '+ip0.dc+(ip0.num?' · 도면번호 '+ip0.num:'');
+  const onFail=e=>{
+    if(isStale(e)){dStaleTop(e,ipTxt,async()=>{if(!await dReload())return false;renderDesign();const nr=dRec(cur.id);if(nr)dForm('drawing',nr,site,null,{intakePre:ip0,focus:'intake'});return true});return}
+    const em='접수 확인을 저장하지 못했습니다: '+dErrMsg(e);
+    topBand(em,[{text:'내 입력 복사',onClick:()=>copyText(ipTxt,'내 입력을 복사했습니다.')}],[ipTxt],'design');
+    setSave(em,true);
+  };
+  const okQ=dOptEnqueue({
+    id:cur.id,isNew:false,site:site,kind:'drawing',record:dRecBody(cur,cur.id,site,'drawing',nd),prevRec:cur,copyText:ipTxt,
+    onStaleBlocked:e=>{say(staleMsg(e),'warn');onFail(e)},
+    onCommit:()=>'접수를 확인했습니다: '+(cur.data.title||cur.id)+(hasNo?' · 최종본 판정에 들어갑니다.':' · 도면번호가 비어 있어 "번호 입력 필요" 목록으로 이동합니다.'),
+    onRollback:onFail
+  });
+  if(!okQ)return;
+  renderDesign();
+  const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===cur.id);if(qi)qi.uiMs=uiMs;
+  setSave('접수 확인 저장 중: '+(cur.data.title||cur.id));
+}
+function dIssueInlineStatus(r,site){
+  const d=r.data,P=dP();
+  const can=dCan(r.kind,r)&&!dLocked(r.kind,r,'status')&&!r._optTemp;
+  if(!can)return dTag(d.status,dStCls(d.status));
+  let opts=D_ISSUE_ST;
+  if(P.role==='외부 설계사')opts=d.status==='종결'?['종결']:[...new Set([d.status].concat(D_DESIGNER_ST))];
+  else if(!dStaff()&&!P.external)opts=D_ISSUE_ST.filter(v=>v!=='종결');
+  else if(dStaff()&&d.status==='종결')opts=['종결','재검토','재발'];
+  const sel=el('select','dinline-st');sel.setAttribute('aria-label',(d.title||r.id)+' 조치 상태');
+  opts.forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});
+  sel.value=d.status;
+  sel.onclick=e=>e.stopPropagation();
+  sel.onkeydown=e=>e.stopPropagation();
+  sel.onchange=e=>{
+    e.stopPropagation();
+    const nv=sel.value,cur=dRec(r.id);
+    if(!cur||nv===cur.data.status)return;
+    if(nv==='종결'){
+      sel.value=cur.data.status;
+      dForm(cur.kind,cur,site,null,{closeEdit:true,focus:'evidenceDrawing'});
+      return;
+    }
+    const t0=performance.now(),nd=Object.assign({},cur.data,{status:nv});
+    const cp=D_KIND_NAME[cur.kind]+' '+cur.id+' ('+(cur.data.title||'')+') 조치 상태 : '+cur.data.status+' -> '+nv;
+    const okQ=dOptEnqueue({
+      id:cur.id,isNew:false,site:site,kind:cur.kind,record:dRecBody(cur,cur.id,site,cur.kind,nd),prevRec:cur,copyText:cp,
+      onStaleBlocked:err=>dStaleTop(err,cp),
+      onCommit:()=>'"'+(cur.data.title||cur.id)+'" 상태를 "'+nv+'"(으)로 저장했습니다.',
+      onRollback:err=>{if(isStale(err)){dStaleTop(err,cp);return}const em='상태를 저장하지 못했습니다: '+dErrMsg(err);topBand(em,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');setSave(em,true)}
+    });
+    if(!okQ){sel.value=cur.data.status;return}
+    renderDesign();
+    const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===cur.id);if(qi)qi.uiMs=uiMs;
+    setSave('"'+(cur.data.title||cur.id)+'" 상태 저장 중');
+  };
+  return sel;
+}
+function dBuildQuickReplyBox(r,site,onClose){
+  const cur=dRec(r.id)||r,d=cur.data,P=dP();
+  const box=el('div','dinline-reply');
+  const ta=el('textarea');ta.rows=2;ta.placeholder='설계사 회신 내용을 입력하세요 (Ctrl+Enter 즉시 저장)';ta.value=d.response||'';ta.setAttribute('aria-label',(d.title||cur.id)+' 빠른 회신');
+  const act=el('div','rowx');
+  let stSel=null;
+  if(P.role==='외부 설계사'&&d.status!=='종결'){
+    stSel=el('select','dinline-st');stSel.setAttribute('aria-label','조치 상태');
+    [...new Set([d.status].concat(D_DESIGNER_ST))].forEach(v=>{const o=el('option');o.value=v;o.textContent=v;stSel.append(o)});
+    stSel.value=d.status;act.append(stSel);
+  }
+  const msg=el('small','note');
+  const save=()=>{
+    const liveRec=dRec(cur.id);if(!liveRec){msg.textContent='기록을 찾을 수 없습니다.';return}
+    const resp=ta.value.trim(),newSt=stSel?stSel.value:liveRec.data.status;
+    if(resp===(liveRec.data.response||'').trim()&&newSt===liveRec.data.status){msg.textContent='바뀐 내용이 없습니다.';return}
+    const t0=performance.now(),nd=Object.assign({},liveRec.data,{response:resp,status:newSt});
+    const cp=D_KIND_NAME[liveRec.kind]+' '+liveRec.id+' ('+(liveRec.data.title||'')+') 회신 : '+resp+(newSt!==liveRec.data.status?' / 상태 '+newSt:'');
+    const okQ=dOptEnqueue({
+      id:liveRec.id,isNew:false,site:site,kind:liveRec.kind,record:dRecBody(liveRec,liveRec.id,site,liveRec.kind,nd),prevRec:liveRec,copyText:cp,
+      onStaleBlocked:err=>dStaleTop(err,cp),
+      onCommit:()=>'"'+(liveRec.data.title||liveRec.id)+'" 회신을 저장했습니다.',
+      onRollback:err=>{if(isStale(err)){dStaleTop(err,cp);return}const em='회신을 저장하지 못했습니다: '+dErrMsg(err);topBand(em,[{text:'내 입력 복사',onClick:()=>copyText(cp,'내 입력을 복사했습니다.')}],[cp],'design');setSave(em,true)}
+    });
+    if(!okQ)return;
+    if(onClose)onClose();
+    renderDesign();
+    const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===liveRec.id);if(qi)qi.uiMs=uiMs;
+    setSave('"'+(liveRec.data.title||liveRec.id)+'" 회신 저장 중');
+  };
+  ta.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();e.stopPropagation();save()}else if(e.key==='Escape'){e.stopPropagation();onClose&&onClose()}else if(e.key==='Enter'){e.stopPropagation()}};
+  act.append(dBtn('회신 저장','primary',ev=>{ev.stopPropagation();save()}),dBtn('상세 열기','icon',ev=>{ev.stopPropagation();dForm(cur.kind,dRec(cur.id)||cur,site)}),dBtn('닫기','icon',ev=>{ev.stopPropagation();onClose&&onClose()}),msg);
+  box.onclick=e=>e.stopPropagation();
+  box.append(ta,act);
+  setTimeout(()=>{if(ta.isConnected)ta.focus()},0);
+  return box;
+}
+function dIssueQuickReplyRow(btn,r,site){
+  const tr=btn.closest('tr');if(!tr)return;
+  const nx=tr.nextElementSibling;
+  if(nx&&nx.classList.contains('dreplyrow')){nx.remove();btn.setAttribute('aria-expanded','false');return}
+  const h=el('tr','dxrow dreplyrow'),td=el('td');td.colSpan=tr.children.length;
+  td.append(dBuildQuickReplyBox(r,site,()=>{h.remove();btn.setAttribute('aria-expanded','false')}));
+  h.append(td);tr.after(h);btn.setAttribute('aria-expanded','true');
+}
+
 /* ---------- 현장 ---------- */
 function dSite(box){
   const s=dRec(DS.site),d=s.data,x=dSiteStats(s.id);
@@ -909,16 +1120,39 @@ function dSite(box){
   hd.append(ht,el('span','grow'),bs);box.append(hd);
   if(dP().external&&DS.sub==='req')DS.sub='overview';
   if(DS.sub==='req'&&!dP().external&&dOnSiteReq(s.id))dQuickClearUnseen(s.id);
+  const subWrap=el('div','dsubwrap');
   const tg=el('div','tabs dsub');
   const cnt=k=>dBy(s.id,k).length,ext=!!dP().external,drwAlert=dStaff()?(x.waitCnt+x.siteWarnCnt):0;
-  const subTabs=[['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')'],['drawing','도면·기준본 ('+x.finCnt+(x.draw.length!==x.finCnt?'/'+x.draw.length:'')+')'],['compare','건축·구조 비교'],
-   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')']];
-  if(!ext)subTabs.push(['req','AI 검토 요청']);
-  subTabs.forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.dataset.sub=k;b.dataset.site=s.id;b.setAttribute('aria-pressed',String(DS.sub===k));
+  const qUnseen=!ext&&dQuickGet(s.id)?(dQuickGet(s.id).unseen||0):0;
+  // DS-ACT-01: 핵심 5탭 전면 노출 + 부가 탭은 [더보기 ▾] 수납 (활성 중이거나 AI 새 결과 있으면 전면 자동 승격)
+  const mainTabs=[
+    ['overview','종합현황'],
+    ['drawing','도면·기준본 ('+x.finCnt+(x.draw.length!==x.finCnt?'/'+x.draw.length:'')+')'],
+    ['issue','오류·검토의견 ('+x.open+')'],
+    ['permit','인허가 ('+x.pm.length+')'],
+    ['submission','제출도서 ('+x.sb.length+')']
+  ];
+  const moreAll=[
+    ['compare','건축·구조 비교'],
+    ['change','변경 이력 ('+cnt('change')+')'],
+    ['ovw','설계개요 ('+cnt('overview')+')']
+  ];
+  if(!ext)moreAll.push(['req','AI 검토 요청']);
+  const moreTabs=[];
+  moreAll.forEach(item=>{
+    if(item[0]===DS.sub||(item[0]==='req'&&qUnseen>0))mainTabs.push(item);
+    else moreTabs.push(item);
+  });
+  mainTabs.forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.dataset.sub=k;b.dataset.site=s.id;b.setAttribute('aria-pressed',String(DS.sub===k));
     if(k==='drawing'&&drwAlert){const sp=el('span','dnewbadge');sp.textContent='확인 '+drwAlert;b.append(sp)}
     tg.append(b)});
-  tg.append(dBtn('인쇄','',()=>window.print(),'현장 종합현황 인쇄'));
-  box.append(tg);
+  subWrap.append(tg);
+  if(moreTabs.length){
+    const moreBtn=dMenuBtn('더보기 ▾',moreTabs.map(([k,l])=>({text:l,active:DS.sub===k,fn:()=>dGo('site',s.id,k)})),{left:true,title:'비교 · 변경 이력 · 설계개요'+(ext?'':' · AI 검토')});
+    if(!ext&&moreTabs.some(([k])=>k==='req')){const mb=moreBtn.querySelector('button');if(mb)mb.dataset.moreSite=s.id}
+    subWrap.append(moreBtn);
+  }
+  box.append(subWrap);
   dUpdateQuickBadges();
   if(DS.sub==='permit')return dLedger(box,s,'permit');
   if(DS.sub==='submission')return dLedger(box,s,'submission');
@@ -947,19 +1181,77 @@ function dOverview(box,s,x){
   if(d.source)L.append(el('div','note',esc('기본개요 출처: '+d.source+' · 사업계획 수치이며 승인도면 검증값과 별도 관리')));
   const cur=el('div','dcur');cur.append(el('span','note',x.curSrc==='final'||!x.curSrc?'자료상 최종 완료 단계':'자료상 현재 단계'),el('b','',esc(x.cur)),el('span','note',x.curSrc==='final'||!x.curSrc?'단계 Tracker의 완료일 기재 기준 · 관청 승인 확정과 구분':D_CUR_NOTE[x.curSrc]+' · 최종 완료일 입력 필요'));L.append(cur);   // T006 S-01
   if(d.notes)L.append(el('div','note',esc(d.notes)));
-  // 오른쪽
+  // 오른쪽: DS-ACT-01 "지금 처리할 것" 액션 카드 + DS-ACT-03 [공유/보고 ▾]
   const R=el('div','dright');
-  R.append(el('h3','dsech','설계·인허가 핵심 현황'));
-  if(x.waitCnt||x.siteWarnCnt||(dStaff()&&x.noNumCnt)){
-    const ab=el('div','dbox dalertbar');ab.setAttribute('role','status');
-    ab.append(el('b','','도면 확인 필요'));
-    if(x.waitCnt)ab.append(dBtn('접수 확인 대기 '+x.waitCnt+'건','primary',()=>{DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
-    if(x.siteWarnCnt)ab.append(dBtn('현장 배포 경고 '+x.siteWarnCnt+'건','danger',()=>{(DS.f_drw=DS.f_drw||{q:'',f:'전체'}).f='현장 배포 경고';DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
-    if(dStaff()&&x.noNumCnt)ab.append(dBtn('번호 입력 필요 '+x.noNumCnt+'건','',()=>{DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
-    R.append(ab);
+  const fs=dFinalSet(s.id),stf=dStaff();
+  const actSec=el('section','dbox dactq');
+  const actHd=el('div','dsec');
+  actHd.append(el('h3','','지금 처리할 것'),el('span','note',P.external?'미회신 검토의견 · 보완 요청 도서':'접수 대기 · 미해결 A급 의견 · 보완 인허가'),el('span','grow'));
+  actHd.append(dMenuBtn('공유 / 보고 ▾',[
+    {text:'주간 브리핑 복사',fn:()=>dCopySiteBrief(s,x),title:'카톡 · 슬랙 · 메일용 현장 요약 텍스트 복사'},
+    {text:'현황 인쇄',fn:()=>window.print(),title:'현장 종합현황 인쇄'}
+  ]));
+  actSec.append(actHd);
+  const actItems=[];
+  if(stf){
+    fs.waitList.slice(0,3).forEach(r=>actItems.push({type:'intake',r}));
+    fs.siteWarn.slice(0,2).forEach(r=>actItems.push({type:'warn',r}));
+    x.iss.filter(r=>r.data.status!=='종결'&&(r.data.priority==='A'||!String(r.data.response||'').trim())).sort((a,b)=>((a.data.priority||'Z')<(b.data.priority||'Z')?-1:1)).slice(0,3).forEach(r=>actItems.push({type:'issue',r}));
+    x.pm.filter(r=>['보완 요청','재접수'].indexOf(r.data.status)>=0||dLate(r.data)).slice(0,2).forEach(r=>actItems.push({type:'permit',r}));
+  }else if(P.external){
+    x.iss.filter(r=>r.data.status!=='종결'&&!String(r.data.response||'').trim()).sort((a,b)=>((a.data.priority||'Z')<(b.data.priority||'Z')?-1:1)).slice(0,4).forEach(r=>actItems.push({type:'issue',r}));
+    x.sb.filter(r=>r.data.status==='보완 요청'||dLate(r.data)).slice(0,2).forEach(r=>actItems.push({type:'sub',r}));
+  }else{
+    x.iss.filter(r=>r.data.status!=='종결').sort((a,b)=>((a.data.priority||'Z')<(b.data.priority||'Z')?-1:1)).slice(0,3).forEach(r=>actItems.push({type:'issue',r}));
+    x.pm.filter(r=>['보완 요청','재접수'].indexOf(r.data.status)>=0||dLate(r.data)).slice(0,2).forEach(r=>actItems.push({type:'permit',r}));
   }
-  R.append(dKpis([['확인된 인허가 승인',x.ok+'건','승인서·승인번호 확인',''],['미해결 인허가 보완',x.supp+'건','접수·보완 회신 추적',x.supp?'warn':''],
-    ['도서 검토 대기',x.wait+'건','등록된 제출 관리 단위',''],['미해결 오류·의견',x.open+'건','수정도면 확인 후 종결',x.open?'warn':'',()=>dGo('site',s.id,'issue')]]));
+  const topActs=actItems.slice(0,5);
+  if(!topActs.length){
+    actSec.append(el('div','note','지금 바로 처리할 항목이 없습니다.'));
+  }else{
+    const listEl=el('div','dact-list');
+    topActs.forEach(item=>{
+      const r=item.r,rd=r.data,row=el('div','dact-item'),main=el('div','dact-main'),ctrl=el('div','dact-ctrl');
+      if(item.type==='intake'){
+        main.append(el('div','',dTag('접수 확인 대기','warn').outerHTML+' <b>'+esc(rd.title||r.id)+'</b>'),el('small','note',esc((rd.discipline||'-')+' · '+(rd.stage||'-')+' · '+dRevText(rd)+(dDrawNo(rd)?' · '+dDrawNo(rd):' · 번호 미입력'))));
+        const dcSel=el('select');dcSel.setAttribute('aria-label','도서 구분');[['','구분 선택']].concat(D_DOC_CLASS.map(v=>[v,v])).forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;dcSel.append(o)});dcSel.value=rd.docClass||'';
+        let numIn=null;if(!dDrawNo(rd)){numIn=el('input','dnum-in');numIn.type='text';numIn.maxLength=200;numIn.placeholder='도면번호 (선택)';numIn.setAttribute('aria-label','도면번호 (선택)')}
+        const stEl=el('small','note dnum-st');
+        const go=dBtn('접수 확인','primary',()=>dInlineIntake(r,s.id,dcSel,numIn,go,stEl));
+        ctrl.append(dcSel);if(numIn)ctrl.append(numIn);ctrl.append(go,dBtn('열기','icon',()=>dForm('drawing',dRec(r.id)||r,s.id)),stEl);
+      }else if(item.type==='warn'){
+        main.append(el('div','',dTag('배포 경고','warn').outerHTML+' <b>'+esc(rd.title||r.id)+'</b>'),el('small','note',esc('시공용 아님 ('+(rd.docState||'상태 미지정')+') · 현장 배포됨')));
+        ctrl.append(dBtn('도면 열기','danger',()=>dForm('drawing',dRec(r.id)||r,s.id)));
+      }else if(item.type==='issue'){
+        const loc=[rd.tower,rd.floor,rd.grid&&'Grid '+rd.grid].filter(Boolean).join(' ');
+        main.append(el('div','',dTag(rd.priority?rd.priority+'급':'의견',rd.priority==='A'?'warn':'chk').outerHTML+' <b>'+esc(rd.title||r.id)+'</b>'),el('small','note',esc((loc?loc+' · ':'')+(rd.status||'-')+(rd.response?' · 회신 있음':' · 미회신'))));
+        ctrl.append(dIssueInlineStatus(r,s.id));
+        if(dCan(r.kind,r)&&!dLocked(r.kind,r,'response')&&!r._optTemp){
+          ctrl.append(dBtn('빠른 회신','primary',()=>{
+            const ex=row.querySelector('.dact-reply');if(ex){ex.remove();return}
+            const rw=el('div','dact-reply');rw.append(dBuildQuickReplyBox(r,s.id,()=>rw.remove()));row.append(rw);
+          }));
+        }
+        ctrl.append(dBtn('열기','icon',()=>dForm(r.kind,dRec(r.id)||r,s.id)));
+      }else if(item.type==='permit'){
+        main.append(el('div','',dTag(dLate(rd)?'기한 경과':rd.status,'warn').outerHTML+' <b>'+esc(rd.title||r.id)+'</b>'),el('small','note',esc((rd.category||'-')+' · 목표 '+(rd.targetDate||dPeriodLabel(rd.targetPeriod)))));
+        ctrl.append(dBtn('열기','icon',()=>dForm('permit',dRec(r.id)||r,s.id)));
+      }else if(item.type==='sub'){
+        main.append(el('div','',dTag(dLate(rd)?'기한 경과':rd.status,'warn').outerHTML+' <b>'+esc(rd.title||r.id)+'</b>'),el('small','note',esc((rd.stage||'-')+' · '+(rd.discipline||'-')+' · 목표 '+(rd.targetDate||dPeriodLabel(rd.targetPeriod)))));
+        ctrl.append(dBtn('열기','icon',()=>dForm('submission',dRec(r.id)||r,s.id)));
+      }
+      row.append(main,ctrl);listEl.append(row);
+    });
+    actSec.append(listEl);
+  }
+  if(stf&&x.noNumCnt){
+    const nb=el('div','note');nb.style.marginTop='6px';
+    nb.append(document.createTextNode('번호 입력 필요 도면 '+x.noNumCnt+'건 · '),dBtn('도면 탭에서 바로 넣기','icon',()=>{DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
+    actSec.append(nb);
+  }
+  R.append(actSec);
+  R.append(dKpis([['확인된 인허가 승인',x.ok+'건','승인서·승인번호 확인',''],['미해결 인허가 보완',x.supp+'건','접수·보완 회신 추적',x.supp?'warn':'',()=>dGo('site',s.id,'permit')],
+    ['도서 검토 대기',x.wait+'건','등록된 제출 관리 단위','',()=>dGo('site',s.id,'submission')],['미해결 오류·의견',x.open+'건','수정도면 확인 후 종결',x.open?'warn':'',()=>dGo('site',s.id,'issue')]]));
   // 인허가 마일스톤
   const ms=el('section','dbox');const mh=el('div','dsec');mh.append(el('h3','','인허가 마일스톤'),el('span','note','계획과 실제 승인일 구분'),el('span','grow'),dBtn('전체 '+x.pm.length+'건','icon',()=>dGo('site',s.id,'permit')));ms.append(mh);
   const pl=x.pm.slice().sort((a,b)=>(dLimit(a.data)||'9')<(dLimit(b.data)||'9')?-1:1);
@@ -987,14 +1279,19 @@ function dOverview(box,s,x){
     if(sbSorted.length>6)sb.append(dBtn('나머지 '+(sbSorted.length-6)+'건 보기','icon',()=>dGo('site',s.id,'submission')));
   }
   R.append(sb);
-  if(!P.external)R.append(dClassBox(s));   // T006 DM-01 · DM-05: 구분별 건수 · 계약 연결 안 된 도서 (내부 화면만)
-  // 단계별 일정 대조
-  const sg=el('section','dbox');const gh=el('div','dsec');gh.append(el('h3','','단계별 일정 대조'),el('span','note','출도 완료와 최종 완료·승인은 서로 다른 기록'),el('span','grow'),dBtn('단계 Tracker','icon',()=>dGo('track',null)));sg.append(gh);
+  if(!P.external){
+    const fc=el('details','dfold-sec');if(DS.ovUnl&&DS.ovUnl[s.id])fc.open=true;
+    const fcs=el('summary');fcs.append(el('span','','도서 구분 · 계약 연결'),el('span','note','제출도서 전체 · 도면 최종본 기준'));
+    fc.append(fcs,dClassBox(s));R.append(fc);
+  }
+  // 단계별 일정 대조 (접이식)
+  const fsg=el('details','dfold-sec');const fsgs=el('summary');fsgs.append(el('span','','단계별 일정 대조'),el('span','note','출도 완료와 최종 완료·승인 대조'),el('span','grow'));
+  const sg=el('section','dbox');const gh=el('div','dsec');gh.append(el('span','note','출도 완료와 최종 완료·승인은 서로 다른 기록'),el('span','grow'),dBtn('단계 Tracker','icon',()=>dGo('track',null)));sg.append(gh);
   const st=D_STAGE_LIST.map(z=>x.st.find(r=>r.data.stage===z[0])).filter(Boolean);
   sg.append(dTable(['단계','출도','최종 목표','최종 완료·승인','증빙'],st.map(r=>{const p=r.data;return {rec:r,cells:[
     [dStageName(p.stage),p.scope||''],[p.issueState==='완료'?'출도 완료 '+(p.issuedPeriod?dPeriodLabel(p.issuedPeriod):'(날짜 미기재)'):p.issueState==='예정'?'출도 예정 '+dPeriodLabel(p.issueTargetPeriod):p.issueState],
     [p.finalTargetDate||'-',dStageDiff(p)?el('small','warn','범위 확인 필요'):''],[p.finalCompletedDate||'-',p.completionType&&p.finalCompletedDate?p.completionType:''],[dTag(p.verification,p.verification==='증빙 미확인'?'chk':'ok')]]}}),r=>dForm('stage',r,s.id)));
-  R.append(sg);
+  fsg.append(fsgs,sg);R.append(fsg);
   wrap.append(L,R);box.append(wrap);
 }
 /** T006 DM-01 · DM-05: 현장 종합현황 "도서 구분 · 계약 연결". 제출도서 = 전체, 도면 = 최종본 (도면·기준본 첫 화면과 같은 기준).
@@ -1043,18 +1340,24 @@ function dTable(head,rows,onOpen){
 /* ---------- 인허가 · 제출도서 대장 ---------- */
 function dLedger(box,s,kind){
   const isP=kind==='permit',all=dBy(s.id,kind);
-  const ban=el('div','dbox dban');ban.append(el('b','',isP?'접수·보완·재접수·승인과 선행조건을 하나의 이력으로 관리':'단계별 제출도서와 실제 등록 파일을 연결'),
-    el('div','note',isP?'자료의 완료 표기는 "확인 필요"로 등록했습니다. 승인일·번호·기관·증빙 확인 후 승인 처리합니다.':'출도·접수·검토 완료를 구분합니다. 검토 완료에는 연결 파일과 검토 근거가 필요합니다.'));box.append(ban);
+  box.append(dFoldBanner(isP?'접수·보완·재접수·승인과 선행조건을 하나의 이력으로 관리':'단계별 제출도서와 실제 등록 파일을 연결',
+    isP?'자료의 완료 표기는 "확인 필요"로 등록했습니다. 승인일·번호·기관·증빙 확인 후 승인 처리합니다.':'출도·접수·검토 완료를 구분합니다. 검토 완료에는 연결 파일과 검토 근거가 필요합니다.'));
   const fb=el('div','dfilter');
   const q=el('input');q.type='search';q.placeholder='제목·기관·담당자·보완사항 검색';q.setAttribute('aria-label','관리 항목 검색');q.value=isP?DS.pq:DS.sq;
   const sel=el('select');sel.setAttribute('aria-label','조치 상태 필터');['전체','미완료','기한 경과'].concat(isP?D_PERMIT_ST:D_SUB_ST).forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=isP?DS.pst:DS.sst;
   fb.append(q,sel,el('span','grow'));
   const dc=!isP&&!dP().external;   // T006 DM-01 · DM-05: 구분 칩 · 구분 칸 · CSV 새 열은 내부 화면의 제출도서만
   const NEWH=['도서 구분','특화 구분','계약 번호·이름','계약 단계','예산 항목','업체'],newV=p=>[dDocClass(p),dDocClass(p)===D_DC_SPECIAL?p.specialType||'':'',p.contractRef,p.contractStage,p.budgetItem,p.vendor];
-  fb.append(dBtn('CSV','',()=>dCsv(s.id+'_'+(isP?'인허가':'제출도서')+'_'+dToday()+'.csv',
-    isP?['ID','항목','분야','상태','목표','목표일','기관','담당','접수일','승인일','승인번호','보완 요청','선행조건','회신','메모']:['ID','도서명','단계','공종','Revision','상태','목표','목표일','검토자','접수일','관련 인허가','검토 범위','메모'].concat(dc?NEWH:[]),
-    filt().map(r=>{const p=r.data;return isP?[r.id,p.title,p.category,p.status,p.targetPeriod,p.targetDate,p.authority,dExtMaskName(p.owner),p.submittedDate,p.approvedDate,p.approvalNumber,p.supplement,p.preconditions,p.response,p.notes]
-      :[r.id,p.title,p.stage,p.discipline,p.revision,p.status,p.targetPeriod,p.targetDate,dExtMaskName(p.reviewer),p.submittedDate,(dRec(p.permitId)||{data:{}}).data.title||'',p.scope,p.notes].concat(dc?newV(p):[])}))));
+  fb.append(dMenuBtn('내보내기 / 복사 ▾',[
+    {text:'현황 요약 텍스트 복사',fn:()=>{const L=filt();if(!L.length){setSave('복사할 항목이 없습니다.',true);return}
+      const lines=['[DECV '+(isP?'인허가':'제출도서')+' 현황] '+(s.data.name||s.id)+' ('+s.id+') / '+dToday()+' · 총 '+L.length+'건'];
+      L.forEach((r,i)=>{const p=r.data;lines.push((i+1)+'. ['+p.status+'] '+p.title+(isP?' ('+(p.category||'-')+')':' ('+(p.stage||'-')+' · '+(p.discipline||'-')+' · '+(p.revision||'-')+')')+' | 목표 '+(p.targetDate||dPeriodLabel(p.targetPeriod))+(dLate(p)?' [기한 경과]':''))});
+      dCopy(lines.join('\n'),(isP?'인허가':'제출도서')+' 현황 '+L.length+'건을 복사했습니다.')}},
+    {text:'엑셀(CSV) 내려받기',fn:()=>dCsv(s.id+'_'+(isP?'인허가':'제출도서')+'_'+dToday()+'.csv',
+      isP?['ID','항목','분야','상태','목표','목표일','기관','담당','접수일','승인일','승인번호','보완 요청','선행조건','회신','메모']:['ID','도서명','단계','공종','Revision','상태','목표','목표일','검토자','접수일','관련 인허가','검토 범위','메모'].concat(dc?NEWH:[]),
+      filt().map(r=>{const p=r.data;return isP?[r.id,p.title,p.category,p.status,p.targetPeriod,p.targetDate,p.authority,dExtMaskName(p.owner),p.submittedDate,p.approvedDate,p.approvalNumber,p.supplement,p.preconditions,p.response,p.notes]
+        :[r.id,p.title,p.stage,p.discipline,p.revision,p.status,p.targetPeriod,p.targetDate,dExtMaskName(p.reviewer),p.submittedDate,(dRec(p.permitId)||{data:{}}).data.title||'',p.scope,p.notes].concat(dc?newV(p):[])}))}
+  ]));
   // T006 DM-04: 준공·사용승인 표준 항목 "DOC 검사" 는 자동으로 만들지 않고 단추로 넣는다 (이미 있으면 단추 없음). 새 인허가 창에 이름 · 분야를 채워 연다 (선행 항목 · 목표는 창에서)
   if(isP&&dCan('permit')&&!dDocInsp(s.id).length)fb.append(dBtn('DOC 검사 넣기','',()=>dForm('permit',null,s.id,{title:D_DOC_INSP,category:D_CAT_DONE}),'준공·사용승인 표준 항목을 넣습니다. 선행 항목 (소방검사 등) 은 창에서 고릅니다'));
   if(dCan(kind))fb.append(dBtn(isP?'+ 인허가 등록':'+ 제출도서 등록','primary',()=>dForm(kind,null,s.id)));
@@ -1641,25 +1944,32 @@ const dErrMsg=e=>/알 수 없는 설계도서 요청/.test(e.message)&&!/서버 
 
 /* ---------- 공용 목록 화면 ---------- */
 function dListTab(box,s,c){
-  if(c.banner){const b=el('div','dbox dban');b.append(el('b','',esc(c.banner[0])));if(c.banner[1])b.append(el('div','note',esc(c.banner[1])));box.append(b)}
+  if(c.banner)box.append(dFoldBanner(c.banner[0],c.banner[1]));
   const fb=el('div','dfilter');const st=DS['f_'+c.key]||(DS['f_'+c.key]={q:'',f:'전체'});
   const q=el('input');q.type='search';q.placeholder=c.ph;q.value=st.q;q.setAttribute('aria-label',c.ph);fb.append(q);
   let sel=null;if(c.filters){sel=el('select');sel.setAttribute('aria-label','필터');c.filters.forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;fb.append(sel)}
   if(c.sorts){if(st.s==null)st.s=0;const so=el('select');so.setAttribute('aria-label','정렬');c.sorts.forEach(([l],i)=>{const o=el('option');o.value=i;o.textContent='정렬: '+l;so.append(o)});so.value=st.s;so.onchange=()=>{st.s=+so.value;draw()};fb.append(so)}
   fb.append(el('span','grow'));
   if(c.extra)c.extra.forEach(b=>fb.append(b));
-  if(c.csv)fb.append(dBtn(c.csv[3]||'CSV','',()=>dCsv(s.id+'_'+c.csv[0]+'_'+dToday()+'.csv',c.csv[1],list().map(c.csv[2]))));   // T005: 단추 글 (선택)
+  const canDel=dStaff()&&c.kind!=='project',picked=new Set();
+  let selMode=false,selToggle=null,selBar=null,selAll=null,delBtn=null,anchor=-1,clr=null;
+  if(canDel){
+    selToggle=dBtn('선택 삭제','',()=>{selMode=!selMode;if(!selMode)picked.clear();selToggle.setAttribute('aria-pressed',String(selMode));selBar.hidden=!selMode;draw()},'여러 항목을 골라 삭제합니다');
+    selToggle.setAttribute('aria-pressed','false');
+    fb.append(selToggle);
+  }
+  if(c.menu)fb.append(c.menu(()=>list(),()=>picked.size?list().filter(r=>picked.has(r.id)):list()));
+  else if(c.csv)fb.append(dBtn(c.csv[3]||'CSV','',()=>dCsv(s.id+'_'+c.csv[0]+'_'+dToday()+'.csv',c.csv[1],list().map(c.csv[2]))));   // T005: 단추 글 (선택)
   if(c.add&&dCan(c.kind))fb.append(dBtn(c.add,'primary',()=>dForm(c.kind,null,s.id)));
   box.append(fb);
   let chipBar=null;if(c.chips){chipBar=el('div','chips dchipbar');chipBar.setAttribute('role','group');chipBar.setAttribute('aria-label','도서 구분');box.append(chipBar)}   // T006 DM-01: 목록 위 구분 칩 (st.dc)
-  const canDel=dStaff()&&c.kind!=='project',picked=new Set();let selBar=null,selAll=null,delBtn=null;
-  let anchor=-1,clr=null;
-  if(canDel){selBar=el('div','dselbar');const l=el('label','note');selAll=el('input');selAll.type='checkbox';l.append(selAll,document.createTextNode(' 보이는 항목 전체 선택'));
-    delBtn=dBtn('선택 삭제','danger',()=>dDeleteMany([...picked],()=>{picked.clear();renderDesign()}));delBtn.disabled=true;
+  if(canDel){selBar=el('div','dselbar');selBar.hidden=true;const l=el('label','note');selAll=el('input');selAll.type='checkbox';l.append(selAll,document.createTextNode(' 보이는 항목 전체 선택'));
+    delBtn=dBtn('선택 삭제','danger',()=>dDeleteMany([...picked],()=>{picked.clear();selMode=false;renderDesign()}));delBtn.disabled=true;
     clr=dBtn('선택 해제','',()=>{picked.clear();draw()});clr.hidden=true;
-    selBar.append(l,delBtn,clr,el('small','note dselhint','체크 칸을 누른 채 위아래로 끌면 여러 줄 선택 · Shift+클릭은 범위 선택 · 선택 중에는 줄을 눌러도 열리지 않고 선택만 바뀝니다'));box.append(selBar);
+    const endSel=dBtn('닫기','icon',()=>{selMode=false;picked.clear();selToggle.setAttribute('aria-pressed','false');selBar.hidden=true;draw()});
+    selBar.append(l,delBtn,clr,endSel,el('small','note dselhint','체크 칸 드래그 · Shift+클릭 범위 선택'));box.append(selBar);
     selAll.onchange=()=>{list().forEach(r=>selAll.checked?picked.add(r.id):picked.delete(r.id));draw()}}
-  const upd=()=>{if(!canDel)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제';clr.hidden=!picked.size;tw.classList.toggle('dpicking',picked.size>0);
+  const upd=()=>{if(!canDel||!selMode)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제';clr.hidden=!picked.size;tw.classList.toggle('dpicking',picked.size>0);
     const L=list();selAll.checked=L.length>0&&L.every(r=>picked.has(r.id))};
   const fbar=el('div','dfiltinfo');box.append(fbar);
   const tw=el('div');box.append(tw);
@@ -1672,7 +1982,7 @@ function dListTab(box,s,c){
     fbar.replaceChildren();
     if(hasF)fbar.append(el('span','note',esc('전체 '+baseAll.length+'건 중 '+L.length+'건 표시')),dBtn('필터 초기화','icon',resetF));
     if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length){const n=el('div','note','검색 조건에 맞는 항목이 없습니다. ');if(hasF)n.append(dBtn('필터 초기화','icon',resetF));e.append(n)}else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
-    const boxes={},trs={};
+    const boxes={},trs={},showCk=canDel&&selMode;
     const setPick=(id,on)=>{on?picked.add(id):picked.delete(id);if(boxes[id])boxes[id].checked=on;if(trs[id])trs[id].classList.toggle('dpk',on)};
     const range=(a,b,on)=>{for(let i=Math.min(a,b);i<=Math.max(a,b);i++)setPick(L[i].id,on)};
     const ck=(r,i)=>{const lb=el('label','dck');const x=el('input');x.type='checkbox';x.checked=picked.has(r.id);x.setAttribute('aria-label',r.id+' 선택');boxes[r.id]=x;lb.append(x);
@@ -1685,9 +1995,9 @@ function dListTab(box,s,c){
         const up=()=>{document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);document.body.classList.remove('ddrag')};
         document.addEventListener('pointermove',mv);document.addEventListener('pointerup',up)};
       return lb};
-    const open=(rec,e)=>{if(canDel&&picked.size){const i=L.indexOf(rec);if(e&&e.shiftKey&&anchor>=0)range(anchor,i,true);else{setPick(rec.id,!picked.has(rec.id));anchor=i}upd();return}dForm(c.kind,rec,s.id)};
-    tw.append(dTable((canDel?['']:[]).concat(c.cols),L.map((r,i)=>({rec:r,cells:(canDel?[[ck(r,i)]]:[]).concat(c.row(r))})),open));
-    if(canDel){[...tw.querySelectorAll('tbody tr')].forEach((tr,i)=>{tr.dataset.i=i;trs[L[i].id]=tr;tr.classList.toggle('dpk',picked.has(L[i].id));const td=tr.firstChild;if(td)td.classList.add('dckc')});upd()}
+    const open=(rec,e)=>{if(showCk){const i=L.indexOf(rec);if(e&&e.shiftKey&&anchor>=0)range(anchor,i,true);else{setPick(rec.id,!picked.has(rec.id));anchor=i}upd();return}dForm(c.kind,rec,s.id)};
+    tw.append(dTable((showCk?['']:[]).concat(c.cols),L.map((r,i)=>({rec:r,cells:(showCk?[[ck(r,i)]]:[]).concat(c.row(r))})),open));
+    if(showCk){[...tw.querySelectorAll('tbody tr')].forEach((tr,i)=>{tr.dataset.i=i;trs[L[i].id]=tr;tr.classList.toggle('dpk',picked.has(L[i].id));const td=tr.firstChild;if(td)td.classList.add('dckc')});upd()}
     if(c.after)c.after(tw,L);   // T005: 표를 그린 뒤 (선택 줄 번호를 매긴 뒤) 묶음 머리 줄 · 펼친 이력 줄 (.dxrow) 을 넣는다
     if(c.foot)tw.append(el('div','note dfoot',esc(c.foot)))}
   q.oninput=()=>{st.q=q.value;draw()};if(sel)sel.onchange=()=>{st.f=sel.value;draw()};draw();
@@ -1706,11 +2016,10 @@ function dDrawings(box,s){
   if(fs.siteWarn.length){const w=el('div','dbox why dsitewarn');w.setAttribute('role','alert');
     w.append(el('b','',esc('시공용이 아닌 도면이 현장 배포됨 '+fs.siteWarn.length+'건')),document.createTextNode(' '),dBtn('보기','',()=>{(DS.f_drw=DS.f_drw||{q:'',f:'전체'}).f='현장 배포 경고';renderDesign()}));box.append(w)}
   // 위쪽 동작 : 이력 보기 · 이 날짜 기준 · 최종본만 차례로 내려받기
-  const hl=el('label','note dhistsw');const hc=el('input');hc.type='checkbox';hc.checked=hist;hc.onchange=()=>{DS.drwHist=hc.checked;renderDesign()};hl.append(hc,document.createTextNode(' 이력 보기 (지난 도면 포함)'));
-  const al=el('label','note dasof');const ad=el('input');ad.type='date';ad.value=asOf;ad.setAttribute('aria-label','이 날짜 기준 최종본');ad.onchange=()=>{DS.drwAsOf=ad.value;DS._asOfSite=ad.value?s.id:'';renderDesign()};al.append(document.createTextNode('이 날짜 기준 '),ad);
+  const hl=el('label','note dhistsw');const hc=el('input');hc.type='checkbox';hc.checked=hist;hc.onchange=()=>{DS.drwHist=hc.checked;renderDesign()};hl.append(hc,document.createTextNode(' 이력 보기'));
+  const al=el('label','note dasof');const ad=el('input');ad.type='date';ad.value=asOf;ad.setAttribute('aria-label','이 날짜 기준 최종본');ad.onchange=()=>{DS.drwAsOf=ad.value;DS._asOfSite=ad.value?s.id:'';renderDesign()};al.append(document.createTextNode('기준일 '),ad);
   const ex=[hl,al];if(asOf)ex.push(dBtn('오늘 기준','',()=>{DS.drwAsOf='';DS._asOfSite='';renderDesign()}));
-  ex.push(dBtn('최종본만 차례로 내려받기','',()=>dFinalDownloadAll(fs),'최종본 PDF 를 하나씩 내려받습니다'));
-  if(dStaff())ex.push(dBtn('드라이브에서 가져오기','',()=>dDriveImport(s.id)));
+  if(dStaff())ex.push(dBtn('드라이브 가져오기','',()=>dDriveImport(s.id)));
   dOutBox(box,s,fs);   // T007: 최종 판정 밖 목록 (번호 입력 필요 · 접수 확인 대기)
   const dOrd=r=>{const k=D_DISC.indexOf(r.data.discipline);return k<0?D_DISC.length:k};
   const cmp=(a,b)=>{const x=info(a)||{},y=info(b)||{};
@@ -1719,7 +2028,15 @@ function dDrawings(box,s){
   const stName=r=>{const i=info(r);return i?D_ST_KO[i.st]:dOutText(r.data)||'접수 전'};
   const dc=!dP().external;   // T006 DM-01 · DM-05: 구분 칩 · 구분 표시 · CSV 새 열은 내부 화면만
   const NEWH=['도서 구분','특화 구분','계약 번호·이름','계약 단계','예산 항목','업체'];
+  const csvHead=['공종','도면번호','도면명','차수','전체 차수','설계사 Rev','최종 여부','상태','시트 상태','현장 배포','접수일','날짜 구분','수발신 번호','단계','동','층','파일','원본 링크','직전 차수 ID','직접 바꿈','ID'].concat(dc?NEWH:[]);
+  const csvRow=r=>{const d=r.data,i=info(r)||{};return [d.discipline,dDrawNo(d),d.title,i.seq?i.seq+'차':'',i.total||'',d.revision,stName(r),d.docState||'상태 미지정',d.sheetState||'',dSiteIssued(d)?'배포':'',dRecvDate(d),String(d.receivedDate||'').trim()?'접수일':d.dateNote,d.transmittal,d.stage,d.tower,d.floor,d.fileName,d.sourceUrl,d.supersedes,(dFoOk(d)&&!(asOf&&dLocalDay(dFoAt(r))>asOf))?(i.g&&i.g.override===r?dFoText(d.finalOverride):'만료됨 · '+dFoText(d.finalOverride)):'',r.id].concat(dc?[dDocClass(d),dDocClass(d)===D_DC_SPECIAL?d.specialType||'':'',d.contractRef,d.contractStage,d.budgetItem,d.vendor]:[])};
   dListTab(box,s,{key:'drw',kind:'drawing',add:'+ 도면 등록',ph:'도면명·번호·공종·층 검색',extra:ex,chips:dc,
+    menu:getList=>dMenuBtn('내보내기 / 도구 ▾',[
+      {text:'최종도면 목록 요약 복사',fn:()=>dCopyDrawingSummary(s,getList(),asOf,hist,info),title:'공종별 도면번호 · Rev · 접수일 요약 텍스트 복사'},
+      {text:hist?'이력 CSV 내려받기':'최종도면 CSV 내려받기',fn:()=>dCsv(s.id+'_'+(hist?'도면이력목록':'최종도면목록'+(asOf?'_'+asOf+'기준':''))+'_'+dToday()+'.csv',csvHead,getList().map(csvRow))},
+      'hr',
+      {text:'최종본만 차례로 내려받기',fn:()=>dFinalDownloadAll(fs),title:'최종본 PDF 를 하나씩 내려받습니다'}
+    ]),
     base:()=>(hist?all.filter(r=>info(r)||fs.outside[r.id]):fs.finals.slice().concat((DS.f_drw||{}).f==='도면번호 없음'?fs.noNumberList:[])),   // T007 fix1 (V1R1-05): 첫 화면에서 '도면번호 없음' 을 고르면 번호 입력 필요 목록과 같은 도면   // T007: 이력 보기에는 최종 판정 밖 도면도 (배지로 표시)
     banner:[sum,(hist?'이력 보기 : 지난 도면 · 삭제됨도 보입니다 (흐린 글씨). ':'최종본만 보입니다. 지난 도면은 "이력 보기"를 켜거나 줄의 [이력] 을 펼칩니다. ')+
       '새 Revision은 별도로 등록합니다. 이전 도면은 덮어쓰지 않습니다. 파일당 2GB · PDF·이미지는 바로 열람, CAD·ZIP은 보관 및 내려받기'+(legacy?' · 이전 앱에서 옮긴 도면 '+legacy+'건은 원본 파일 이관 필요':'')+(asOf&&fs.later?' · 이 날짜 뒤에 접수된 도면 '+fs.later+'건은 빠짐':'')],
@@ -1727,8 +2044,6 @@ function dDrawings(box,s){
     match:(r,f)=>f==='전체'||(f==='파일 이관 필요'?dLegacy(r):f==='현장 배포 경고'?fs.siteWarn.indexOf(r)>=0:f==='도면번호 없음'?!dDrawNo(r.data):r.data.discipline===f),
     text:r=>[r.data.title,r.data.number,r.data.discipline,r.data.stage,r.data.floor,r.data.tower,r.data.fileName,r.data.docState,r.data.transmittal].concat(dc?[r.data.contractRef,r.data.vendor]:[]),
     sort:cmp,
-    csv:[hist?'도면이력목록':'최종도면목록'+(asOf?'_'+asOf+'기준':''),['공종','도면번호','도면명','차수','전체 차수','설계사 Rev','최종 여부','상태','시트 상태','현장 배포','접수일','날짜 구분','수발신 번호','단계','동','층','파일','원본 링크','직전 차수 ID','직접 바꿈','ID'].concat(dc?NEWH:[]),
-      r=>{const d=r.data,i=info(r)||{};return [d.discipline,dDrawNo(d),d.title,i.seq?i.seq+'차':'',i.total||'',d.revision,stName(r),d.docState||'상태 미지정',d.sheetState||'',dSiteIssued(d)?'배포':'',dRecvDate(d),String(d.receivedDate||'').trim()?'접수일':d.dateNote,d.transmittal,d.stage,d.tower,d.floor,d.fileName,d.sourceUrl,d.supersedes,(dFoOk(d)&&!(asOf&&dLocalDay(dFoAt(r))>asOf))?(i.g&&i.g.override===r?dFoText(d.finalOverride):'만료됨 · '+dFoText(d.finalOverride)):'',r.id].concat(dc?[dDocClass(d),dDocClass(d)===D_DC_SPECIAL?d.specialType||'':'',d.contractRef,d.contractStage,d.budgetItem,d.vendor]:[])},hist?'이력 CSV':'최종도면 CSV'],
     cols:['도면번호 / 공종','도면명 / 파일','차수 / 설계사 Rev','최종 · 상태','접수일','수발신 번호 / 동·층'],
     row:r=>{const d=r.data,i=info(r)||{},base=s.data.baselineDrawing===r.id;const t=el('div','',esc(d.title));if(base)t.append(document.createTextNode(' '),dTag('기준본','chk'));if(dc)t.append(document.createTextNode(' '),dTag(dDcText(d),dDocClass(d)===D_DC_NONE?'na ddc':'ddc'));
       const sq=el('div','',esc((i.seq?i.seq+'차':'-')+(i.total>1?' / 전체 '+i.total+'차':'')));
@@ -1762,8 +2077,17 @@ function dOutBox(box,s,fs){
     const st=el('small','note dnum-st');const go=dBtn('번호 넣기','primary',()=>dSetNumber(r,inp,go,st,s.id));
     if(r._optTemp){inp.disabled=true;go.disabled=true;st.textContent='저장 완료 후 입력'}
     inp.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();go.click()}};td.prepend(inp,go);td.append(st)}:null);
-  mk('dwaitbox','접수 확인 대기 '+fs.waitList.length+'건',stf?'외부 설계사가 등록한 도면입니다. [접수 확인] 에서 구분을 고르고 확인하면 최종본 판정에 들어갑니다.':'설계파트가 접수를 확인하면 최종본 판정에 들어갑니다.',fs.waitList,(r,td)=>{
-    td.prepend(dTag('접수 확인 대기','warn dwait'));if(stf)td.append(dBtn('접수 확인','primary',()=>dForm('drawing',dRec(r.id)||r,s.id,null,{focus:'intake'})))});
+  mk('dwaitbox','접수 확인 대기 '+fs.waitList.length+'건',stf?'외부 설계사가 등록한 도면입니다. 줄에서 구분을 고르고 바로 접수 확인하거나 [열기] 로 도면을 먼저 볼 수 있습니다.':'설계파트가 접수를 확인하면 최종본 판정에 들어갑니다.',fs.waitList,(r,td)=>{
+    if(!stf){td.prepend(dTag('접수 확인 대기','warn dwait'));return}
+    const dcSel=el('select');dcSel.setAttribute('aria-label',(r.data.title||r.id)+' 도서 구분');[['','구분 선택']].concat(D_DOC_CLASS.map(v=>[v,v])).forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;dcSel.append(o)});dcSel.value=r.data.docClass||'';
+    let numIn=null;
+    if(!dDrawNo(r.data)){numIn=el('input','dnum-in');numIn.type='text';numIn.maxLength=200;numIn.placeholder='도면번호 (선택)';numIn.setAttribute('aria-label',(r.data.title||r.id)+' 도면번호 (선택)')}
+    const stEl=el('small','note dnum-st');
+    const go=dBtn('접수 확인','primary',()=>dInlineIntake(r,s.id,dcSel,numIn,go,stEl));
+    if(r._optTemp){dcSel.disabled=true;if(numIn)numIn.disabled=true;go.disabled=true;stEl.textContent='저장 완료 후 확인'}
+    if(numIn)numIn.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();go.click()}};
+    td.prepend(dcSel);if(numIn)dcSel.after(numIn);(numIn||dcSel).after(go);td.append(stEl);
+  });
 }
 /** T007 (Q1): 번호 없는 도면에 도면번호를 처음 넣는다 (서버 좁은 수정 칸 number). 화면에서 길이 · 중복 (서버 규칙) 을 먼저 본다 */
 function dSetNumber(r0,inp,go,st,site){
@@ -2011,20 +2335,34 @@ function dIssues(box,s){
   const k=DS.ik||'issue';
   const tw0=el('div','dikwrap'),tg=el('div','tabs');tw0.append(tg);[['issue','오류대장'],['comment','검토의견']].forEach(([v,l])=>{const n=dBy(s.id,v).length;const b=dBtn(l+' ('+n+')','',()=>{DS.ik=v;renderDesign()});b.setAttribute('aria-pressed',String(k===v));tg.append(b)});box.append(tw0);
   const ext=dP().external;
+  const csvHead=['ID','제목','동','층','Grid','중요도','확인 상태','조치 상태','건축도면','구조도면','건축 내용','구조 내용','검토의견(한)','검토의견(영)','영향·확인 요청','설계사 회신','회신자','회신일','수정 확인 도면','확인 Revision','검증 근거','확인자','확인일','등록 일시'].concat(ext?['최종 수정']:['등록자','최종 수정','수정자']);
+  const csvRow=r=>{const d=r.data;return [r.id,d.title,d.tower,d.floor,d.grid,d.priority,d.certainty,d.status,dDrawLabel(d.archId),dDrawLabel(d.strId),d.archValue,d.strValue,dExtMaskKo(d.commentKo),d.commentEn,d.impact,d.response,dExtMaskName(d.responseBy),d.responseDate,dDrawLabel(d.evidenceDrawing),d.verifiedRevision,d.evidence,dExtMaskName(d.verifiedBy),d.verifiedDate,dTime(r.created)].concat(ext?[dTime(r.updated)]:[d.createdBy||'',dTime(r.updated),d.updatedBy||''])};
   dListTab(box,s,{key:k,kind:k,add:k==='issue'?'+ 오류 등록':'+ 의견 등록',ph:'동, 층, Grid, 검토의견 검색',
     banner:['종결에는 수정도면, 확인 Revision, 반영 근거, 확인자와 확인일이 모두 필요합니다. 재발한 항목은 같은 ID로 이어갑니다.',
-      ext?'외부 사용자는 회신'+(dP().role==='외부 설계사'?'과 조치 상태(설계사 확인 · 수정 예정 · 부분반영)':'')+'만 작성할 수 있습니다. 줄을 눌러 회신을 남기세요.':'설계사 회신만으로 종결하지 않습니다. 수정도면에서 실제 반영을 확인한 뒤 종결합니다.'],
+      ext?'외부 사용자는 줄의 [빠른 회신] 또는 상세 창에서 회신'+(dP().role==='외부 설계사'?'과 조치 상태(설계사 확인 · 수정 예정 · 부분반영)':'')+'을 작성할 수 있습니다.':'목록에서 비종결 상태 변경과 [빠른 회신] 이 가능합니다. 종결은 수정도면 확인 증빙 5칸을 채워 처리합니다.'],
     filters:['전체','미해결'].concat(D_ISSUE_ST,['A급','B급','C급']),
     match:(r,f)=>f==='전체'||(f==='미해결'?r.data.status!=='종결':/급$/.test(f)?r.data.priority===f[0]:r.data.status===f),
     text:r=>{const d=r.data;return [d.title,d.tower,d.floor,d.grid,dExtMaskKo(d.commentKo),d.commentEn,d.response,d.archValue,d.strValue]},
     sorts:[['중요도순',(a,b)=>((a.data.status==='종결')-(b.data.status==='종결'))||((a.data.priority||'Z')<(b.data.priority||'Z')?-1:(a.data.priority||'Z')>(b.data.priority||'Z')?1:0)||(a.id<b.id?-1:1)],
       ['최근 등록순',(a,b)=>a.created<b.created?1:a.created>b.created?-1:0],['오래된 등록순',(a,b)=>a.created<b.created?-1:a.created>b.created?1:0],['최근 수정순',(a,b)=>a.updated<b.updated?1:a.updated>b.updated?-1:0]],
-    csv:[k==='issue'?'오류대장':'검토의견',['ID','제목','동','층','Grid','중요도','확인 상태','조치 상태','건축도면','구조도면','건축 내용','구조 내용','검토의견(한)','검토의견(영)','영향·확인 요청','설계사 회신','회신자','회신일','수정 확인 도면','확인 Revision','검증 근거','확인자','확인일','등록 일시'].concat(ext?['최종 수정']:['등록자','최종 수정','수정자']),   // T007: 외부 화면에는 등록자 · 수정자 열 없음 (서버가 거르는 칸)
-      r=>{const d=r.data;return [r.id,d.title,d.tower,d.floor,d.grid,d.priority,d.certainty,d.status,dDrawLabel(d.archId),dDrawLabel(d.strId),d.archValue,d.strValue,dExtMaskKo(d.commentKo),d.commentEn,d.impact,d.response,dExtMaskName(d.responseBy),d.responseDate,dDrawLabel(d.evidenceDrawing),d.verifiedRevision,d.evidence,dExtMaskName(d.verifiedBy),d.verifiedDate,dTime(r.created)].concat(ext?[dTime(r.updated)]:[d.createdBy||'',dTime(r.updated),d.updatedBy||''])}],
+    menu:(getList,getPicked)=>dMenuBtn('내보내기 / 복사 ▾',[
+      {text:'설계사 RFI 발송문 복사 (한글)',fn:()=>dCopyRfiText(s,getPicked(),k,false),title:'현재 목록(선택 시 선택 항목)을 한글 RFI 텍스트로 복사'},
+      {text:'설계사 RFI 발송문 복사 (한영)',fn:()=>dCopyRfiText(s,getPicked(),k,true),title:'현재 목록(선택 시 선택 항목)을 한영 RFI 텍스트로 복사'},
+      'hr',
+      {text:'엑셀(CSV) 내려받기',fn:()=>dCsv(s.id+'_'+(k==='issue'?'오류대장':'검토의견')+'_'+dToday()+'.csv',csvHead,getList().map(csvRow))}
+    ]),
     cols:['ID / 제목','위치','중요도 · 확인 상태','조치 상태','관련 도면','회신','등록'],
-    row:r=>{const d=r.data,rb=dExtMaskName(d.responseBy);return [[el('small','mono',esc(r.id)),d.title],[[d.tower,d.floor].filter(Boolean).join(' ')||'위치 미지정',d.grid?'Grid '+d.grid:''],[dTag(D_PRI[d.priority]||d.priority||'-',d.priority==='A'?'warn':''),d.certainty],
-      [dTag(d.status,dStCls(d.status)),d.verifiedRevision?'확인 '+d.verifiedRevision:''],[d.archId?dDrawCell(d.archId,''):'ARCH 미연결',d.strId?dDrawCell(d.strId,''):'STR 미연결'],
-      [d.response?(d.response.length>60?d.response.slice(0,60)+'…':d.response):'미회신',rb?rb+(d.responseDate?' · '+d.responseDate:''):''],
+    row:r=>{const d=r.data,rb=dExtMaskName(d.responseBy);
+      const repNodes=[d.response?(d.response.length>60?d.response.slice(0,60)+'…':d.response):'미회신'];
+      if(rb)repNodes.push(rb+(d.responseDate?' · '+d.responseDate:''));
+      if(dCan(k,r)&&!dLocked(k,r,'response')&&!r._optTemp){
+        const qb=dBtn('빠른 회신','icon',ev=>{ev.stopPropagation();dIssueQuickReplyRow(ev.currentTarget,r,s.id)});
+        qb.setAttribute('aria-expanded','false');qb.onkeydown=e=>e.stopPropagation();
+        repNodes.push(qb);
+      }
+      return [[el('small','mono',esc(r.id)),d.title],[[d.tower,d.floor].filter(Boolean).join(' ')||'위치 미지정',d.grid?'Grid '+d.grid:''],[dTag(D_PRI[d.priority]||d.priority||'-',d.priority==='A'?'warn':''),d.certainty],
+      [dIssueInlineStatus(r,s.id),d.verifiedRevision?'확인 '+d.verifiedRevision:''],[d.archId?dDrawCell(d.archId,''):'ARCH 미연결',d.strId?dDrawCell(d.strId,''):'STR 미연결'],
+      repNodes,
       [dTime(r.created)||'-',[ext?'':d.createdBy,r.updated&&r.updated!==r.created?'수정 '+dTime(r.updated).slice(5):''].filter(Boolean).join(' · ')]]},
     empty:[k==='issue'?'아직 등록된 오류가 없습니다':'아직 등록된 검토의견이 없습니다','실제 도면에서 확인한 사항을 등록합니다. 등록 0건은 오류 없음이나 검토 완료를 의미하지 않습니다.']});
 }
@@ -2857,6 +3195,9 @@ function dUpdateQuickBadges(){
   setB($('tabDS'),dQuickUnseenTotal());
   document.querySelectorAll('#design .dsub button[data-sub="req"]').forEach(b=>{
     const q=dQuickGet(b.dataset.site);setB(b,q?q.unseen||0:0);
+  });
+  document.querySelectorAll('#design .dsubwrap button[data-more-site]').forEach(b=>{
+    const q=dQuickGet(b.dataset.moreSite);setB(b,q?q.unseen||0:0);
   });
 }
 const dQuickExpired=sl=>!!sl&&sl.status==='done'&&sl.result!=='empty'&&sl.result!=='refusal'&&sl.text==null;
@@ -4523,7 +4864,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
   const title=(rec?'':'새 ')+D_KIND_NAME[kind]+(rec&&kind!=='project'?' · '+dRecName(kind,data):'');
   const stSp=spec.find(sp=>sp.k==='status'),stText=stSp?dValText(stSp,data.status):null;
   const status=[rec?rec.id:'',stText?(stSp.l+': '+stText):''].filter(Boolean).join(' · ');
-  let mode=((!rec||fo.refill)&&editable)?'edit':'read',inputs={},fileIn=null,attIn=null,base='',busy=0,upDone=null,ro2=null,lockBtns=[],foldOpen=!!fo.focus&&D_NEW_KEYS.indexOf(fo.focus)>=0;
+  let mode=((!rec||fo.refill||fo.closeEdit)&&editable)?'edit':'read',inputs={},fileIn=null,attIn=null,base='',busy=0,upDone=null,ro2=null,lockBtns=[],foldOpen=!!fo.focus&&D_NEW_KEYS.indexOf(fo.focus)>=0;
   if(fo.refill&&Object.keys(fo.refill).some(k=>D_NEW_KEYS.indexOf(k)>=0))foldOpen=true;   // T007: 다시 채울 칸이 접힌 구역에 있으면 펼친다
   let stale=null;   // T007: 판 검사 거절 {e, mine, copy}. 새로 고치기 전에는 같은 판으로 다시 보내지 않는다
   const draws=dBy(site,'drawing').filter(r=>!r._optTemp),permits=dBy(site,'permit').filter(r=>!r._optTemp&&(!rec||r.id!==rec.id));
@@ -4695,6 +5036,11 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}finally{b.disabled=false}}));
       if(dStaff()&&kind!=='project'){const db=dBtn('삭제','danger',()=>{if(db.disabled||busy>0||DS.deleting||DS.overriding||(rec&&dIsOptSaving(rec.id)))return;dDeleteMany([rec.id],()=>{if(live())ctl.close(true);renderDesign()})});db.dataset.optlock='1';if(dIsOptSaving(rec.id))db.disabled=true;lockBtns.push(db);ar.append(db)}
       hs.append(ar,hist);wrap.append(hs)}
+    if(!P.external&&(kind==='drawing'||kind==='issue'||kind==='comment')&&typeof llSuggestBox==='function'){
+      const llTxt=[data.title,data.notes,data.commentKo,data.commentEn,data.issue,data.discipline].filter(Boolean).join(' ');
+      const sug=llSuggestBox({text:llTxt,discipline:data.discipline||'',site:site});
+      if(sug){sug.classList.add('dgrp-full');wrap.append(sug)}
+    }
     const extReply=P.external&&(kind==='issue'||kind==='comment');
     const eb=mode==='read'&&editable?dBtn(extReply?'회신 작성':'고치기','',async()=>{
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 고치기 보기로 바꿀까요?',{title:'고치기',ok:'버리고 고치기',danger:true}))return;
@@ -4709,7 +5055,12 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(spW){const sync=()=>{const c=inputs.docClass&&inputs.docClass.edit?inputs.docClass.el.value:data.docClass;spW.style.display=c===D_DC_SPECIAL?'':'none'};sync();if(inputs.docClass&&inputs.docClass.edit)inputs.docClass.el.addEventListener('change',sync)}
     if(docWarn){const syncDoc=()=>{const tv=inputs.title&&inputs.title.edit?inputs.title.el.value:String(data.title||'');const cv=inputs.category&&inputs.category.edit?inputs.category.el.value:String(data.category||'');docWarn.hidden=cv===D_CAT_DONE&&/DOC\s*검사/i.test(String(tv||''))};syncDoc();if(inputs.title&&inputs.title.edit)inputs.title.el.addEventListener('input',syncDoc);if(inputs.category&&inputs.category.edit)inputs.category.el.addEventListener('change',syncDoc)}
     if(mode==='read')syncReadLayout(wrap);
-    if(mode==='edit'){wrap.querySelectorAll('textarea.dgrow').forEach(dFit);base=snap();
+    if(mode==='edit'){
+      if(fo.closeEdit&&inputs.status&&inputs.status.edit&&inputs.status.el){
+        inputs.status.el.value='종결';fo.closeEdit=false;
+        wrap.prepend(el('div','dbox note dfocusnote','종결 처리를 위해 수정도면 · 확인 Revision · 반영 근거 · 확인자 · 확인일 5칸을 입력한 뒤 [저장]을 눌러 주세요.'));
+      }
+      wrap.querySelectorAll('textarea.dgrow').forEach(dFit);base=snap();
       // T005 fix2 (V1R2-01): 새 기록에 미리 채운 (preset) 도면 칸이 지난 도면이면 그 칸을 확인 대기에 넣고 띠를 보인다 (첫 칸 띠가 보이게 뒤에서부터)
       if(!rec&&preset)Object.keys(inputs).map(k=>inputs[k].el).filter(x=>x&&x.isConnected&&x._askOpen).reverse().forEach(x=>x._askOpen());
       if(ro2)ro2.disconnect();let lw=0;ro2=new ResizeObserver(()=>{const w=wrap.clientWidth;if(w===lw)return;lw=w;wrap.querySelectorAll('textarea.dgrow').forEach(dFit)});ro2.observe(wrap);   // 폭이 바뀌면 (넓게 · 화면 크기) 높이 다시
