@@ -9,10 +9,13 @@
 'use strict';
 const LL_DISC=[['ARCH','건축'],['STR','구조'],['CW','커튼월 · 외장'],['INT','인테리어 · 마감'],['MEP_M','기계'],['MEP_E','전기'],['MEP_P','위생 · 배수'],['FIRE','소방'],['LAND','조경'],['CIVIL','토목'],['TEMP','가설'],['MGMT','현장운영']];
 const LL_PHASE=[['DESIGN','설계'],['PROC','구매 · 발주'],['CONST','시공'],['INSP','검측 · 시운전'],['HANDOVER','인계'],['OPER','운영 · 하자']];
+const LL_SEV=[['S1','안전 · 구조'],['S2','재시공 · 공기 영향'],['S3','부분 보수'],['S4','경미']];
+const LL_CAUSE=[['DWG','도면 오류 · 누락'],['REV','검토 누락'],['COORD','공종 간 협의 부족'],['SPEC','자재 · 사양 부적합'],['WORK','시공 불량'],['INSP','검측 미흡'],['LOCAL','현지 여건'],['CLIENT','발주처 · 운영사 요구']];
 const LL_TYPES=[['실패사례','실패사례'],['우수사례','우수사례']];
 const LL_KIND={BEFORE:'변경 전',AFTER:'변경 후',PHOTO:'현장 사진',DRAWING:'도면',DATA:'자료',TABLE:'표',DOC:'문서'};
+const LL_NONE='__NONE__';
 const LL_SITE_RX=/^[a-z0-9][a-z0-9_-]{1,39}$/;
-const LL_W480_MAX=12,LL_MEDIA_PAR=3,LL_DL_PAR=4;
+const LL_W480_MAX=12,LL_MEDIA_PAR=3,LL_DL_PAR=4,LL_FAIL_TTL=30000;
 const lab=(list,k)=>{const x=list.find(v=>v[0]===k);return x?x[1]:k};
 const pad2=n=>String(n).padStart(2,'0');
 const escA=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -24,14 +27,15 @@ const LL={
   feats:null,summary:null,          // boot 응답 (feats 없음 = 옛 서버 · data 폴백 : 사내면 탭을 보인다)
   sites:null,cases:null,since:'',mediaMode:'proxy',err:'',errCode:'',setupBusy:false,loadP:null,gen:0,
   route:null,                        // {s:site_id|null, no:번호|null}
-  gq:'',f:{},                        // 전체 검색어, 현장별 필터 {q,type[],disc[],phase[]}
+  gq:(()=>{try{return sessionStorage.getItem('ll-gq')||''}catch(e){return ''}})(),f:{},   // 전체 검색어 (세션 복원), 현장별 필터 {q,type[],disc[],phase[]}
+  from:'site',detailQ:'',            // 상세 진입 출처 ('site' | 'global' | 'xf'), 전 현장 검색 하이라이트용 임시 검색어
   detail:{},detailP:{},detailErr:{},detailFor:{}, // case_id -> 상세 (detailFor = 받을 때의 목록 판, T014 1바퀴 V1R1-01)
   scroll:{},                         // 경로 -> 스크롤 위치
   media:{},mediaWait:{},mediaFail:{},queue:{w480:[],w1600:[]},inflight:0,flushT:0,
-  dlBusy:{},lb:null,wantScroll:null,initHash:(typeof location!=='undefined'?location.hash:''),initDone:false,io:null,qT:0,gT:0,
-  // T015 : ed = 열린 사례 창, idxP · idxAt · idxFresh = 역색인용 ll_list (부팅 뒤 1회, 첫 탭 들어오기에 그대로 씀), arch = 관리자 보관 사례 보기,
+  dlBusy:{},dlState:{},lb:null,wantScroll:null,initHash:(typeof location!=='undefined'?location.hash:''),initDone:false,io:null,qT:0,gT:0,
+  // T015 · PA-03 : ed = 열린 사례 창, idxCases · idxSince = 역색인용 경량 목록(mode:'index') 및 캐시 판, arch = 관리자 보관 사례 보기,
   //   xf = 밖 → 사례 연결로 거른 목록 {k,v,label}, dmsg = 상세 위 알림 {id,text,kind,stale}, upSeq = 올리기 줄 번호
-  ed:null,idxP:null,idxAt:0,idxFresh:false,idxTried:false,_ix:null,_ixOf:null,arch:false,xf:null,dmsg:null,upSeq:0,
+  ed:null,idxP:null,idxAt:0,idxFresh:false,idxTried:false,idxCases:null,idxSince:'',_ix:null,_ixOf:null,_ixSites:null,arch:false,xf:null,dmsg:null,upSeq:0,
 };
 window.LL_STATE=LL;   // 시험 · 진단용 (읽기만)
 
@@ -48,8 +52,15 @@ function llSyncTab(){
   const ok=llAllowed();t.hidden=!ok;
   if(!ok){llXFill();if(typeof view!=='undefined'&&view==='lessons'){llLbClose();if(typeof showHome==='function')showHome()}return}   // T015 : 역색인 칩도 숨김
   if(!LL.initDone){LL.initDone=true;const r=llParse(LL.initHash);if(r)setTimeout(()=>{if(llAllowed()&&(typeof view==='undefined'||view!=='lessons'))llGoLegacy(r)},0)}
-  if(!LL.cases&&!LL.idxP&&!LL.idxTried)setTimeout(llIdxLoad,0);   // T015 : 일정표 · 설계도서 ⇄ 레슨스런드 칩용 전 현장 ll_list (첫 화면 뒤, 이미 받는 중이면 건너뜀)
+  if(!LL.cases&&!LL.idxCases&&!LL.idxP&&!LL.idxTried)setTimeout(llIdxLoad,0);   // PA-03 : 역색인용 경량 ll_list(mode:'index') + 캐시
   else llXFill();
+}
+function llSyncPerm(reRender){
+  LL._ix=null;LL._ixOf=null;LL._ixSites=null;
+  if(!llAllowed()){llXFill();if(typeof view!=='undefined'&&view==='lessons'){llLbClose();if(typeof showHome==='function')showHome()}return}
+  llXFill();
+  if(reRender&&typeof view!=='undefined'&&view==='lessons')llRender(true);
+  if(LL.ed&&!LL.ed.closed&&LL.ed.c&&LL.ed.c.dlg&&LL.ed.c.dlg.open)llEdArea(LL.ed,'links');
 }
 /* T014 1바퀴 V1R1-04 : 옛 모양 주소 (#{site_id} · #{site_id}-case-NN) 는 등록된 현장일 때만 레슨스런드로 연다 (계약 6-2). 현장 목록이 아직 없으면 ll_sites 1회로 확인하고,
    등록 안 된 낱말 (#foo 등) 이면 지금 화면 (일정표 등) 을 그대로 둔다. 새 주소 (#lessons...) 는 바로 연다 */
@@ -70,11 +81,13 @@ function llSetBoot(res){LL.feats=res&&Array.isArray(res.feats)?res.feats.slice()
 function llReset(){
   LL.gen++;llLbClose();
   if(LL.ed&&LL.ed.c){const c=LL.ed.c;LL.ed.closed=true;LL.ed=null;try{c.close(true)}catch(e){}}   // T015 : 열쇠가 바뀌면 사례 창도 닫는다
-  LL.idxP=null;LL.idxAt=0;LL.idxFresh=false;LL.idxTried=false;LL._ix=null;LL._ixOf=null;LL._ixSites=null;LL.arch=false;LL.xf=null;LL.dmsg=null;   // T015 · T018
+  Object.keys(LL.dlState||{}).forEach(k=>{if(LL.dlState[k])LL.dlState[k].aborted=true});
+  LL.idxP=null;LL.idxAt=0;LL.idxFresh=false;LL.idxTried=false;LL.idxCases=null;LL.idxSince='';LL._ix=null;LL._ixOf=null;LL._ixSites=null;LL.arch=false;LL.xf=null;LL.dmsg=null;LL.from='site';LL.detailQ='';
   Object.keys(LL.media).forEach(k=>{try{if(String(LL.media[k]).indexOf('blob:')===0)URL.revokeObjectURL(LL.media[k])}catch(e){}});
   LL.feats=null;LL.summary=null;LL.sites=null;LL.cases=null;LL.since='';LL.err='';LL.errCode='';LL.setupBusy=false;LL.loadP=null;LL.route=null;LL.gq='';LL.f={};
-  LL.detail={};LL.detailP={};LL.detailErr={};LL.detailFor={};LL.scroll={};LL.media={};LL.mediaWait={};LL.mediaFail={};LL.queue={w480:[],w1600:[]};LL.inflight=0;LL.dlBusy={};
+  LL.detail={};LL.detailP={};LL.detailErr={};LL.detailFor={};LL.scroll={};LL.media={};LL.mediaWait={};LL.mediaFail={};LL.queue={w480:[],w1600:[]};LL.inflight=0;LL.dlBusy={};LL.dlState={};
   try{sessionStorage.removeItem('ll-gq');Object.keys(sessionStorage).forEach(k=>{if(k.indexOf('ll-f-')===0)sessionStorage.removeItem(k)})}catch(e){}
+  try{const ck=llIdxCacheKey();if(ck)localStorage.removeItem(ck)}catch(e){}
   const t=document.getElementById('tabLL');if(t)t.hidden=true;
   const r=document.getElementById('ll-root');if(r)r.replaceChildren();
   document.body.classList.remove('lessons');
@@ -128,8 +141,10 @@ function llGo(r,opt){
   return true;
 }
 function llFromNav(key){const r=llParse('#'+String(key||'lessons'));if(!llAllowed()){if(typeof showHome==='function')showHome();return}llGo(r||{s:null,no:null},{nav:true})}
-function llShow(){   // 탭 누름 : 마지막에 보던 경로 (없으면 첫 화면)
-  if(typeof view!=='undefined'&&view==='lessons'){if(LL.route&&(LL.route.s||LL.route.no))llGo({s:null,no:null});return}
+function llShow(){   // 탭 누름 : 마지막에 보던 경로 (없으면 첫 화면). 이미 레슨스런드 안이면 첫 화면으로 (연결 거르기도 함께 해제)
+  if(typeof view!=='undefined'&&view==='lessons'){
+    if(LL.xf||(LL.route&&(LL.route.s||LL.route.no))){LL.xf=null;LL.from='site';llGo({s:null,no:null})}
+    return}
   llGo(LL.route||{s:null,no:null},{revalidate:!!LL.cases,restore:true});   // T014 1바퀴 V1R1-06 : 마지막 경로로 돌아오기는 예전처럼 기억한 자리 (restore)
 }
 function llOnHash(){
@@ -147,18 +162,17 @@ async function llLoad(force){
   let hadCases=!!LL.cases;
   LL.loadP=(async()=>{
     try{
-      if(LL.idxP&&!force){try{await LL.idxP}catch(e){}if(gen!==LL.gen)return;hadCases=hadCases||!!LL.cases}   // T015 : 역색인용 ll_list 를 받는 중이면 그것을 기다려 쓴다 (같은 요청 두 번 0)
       const arch=!!(LL.arch&&llAdmin());   // T015 : 관리자 보관 사례 보기
       const pay={};if(LL.since&&LL.cases)pay.since=LL.since;if(force)pay.fresh=true;if(arch)pay.includeArchived=true;
       const sp=force?{fresh:true}:{};if(arch)sp.includeArchived=true;
-      const skipList=!force&&!!LL.cases&&LL.idxFresh&&Date.now()-LL.idxAt<120000;LL.idxFresh=false;   // T015 : 부팅 뒤 받은 역색인 목록을 첫 들어오기에 그대로 쓴다 (2분 안)
+      const skipList=!force&&!!LL.cases&&LL.idxFresh&&Date.now()-LL.idxAt<120000;LL.idxFresh=false;   // 옛 서버 폴백으로 전체 목록을 이미 받은 경우 2분 내 재사용
       const [rs,rl]=await Promise.all([
         api('ll_sites',sp,{flow:'Lessons Learned',bg:hadCases}),
         skipList?Promise.resolve({same:true,since:LL.since}):api('ll_list',pay,{flow:'Lessons Learned',bg:hadCases})]);
       if(gen!==LL.gen)return;
       LL.sites=Array.isArray(rs.sites)?rs.sites:[];
       if(rs.mediaMode)LL.mediaMode=rs.mediaMode==='direct'?'direct':'proxy';
-      if(!rl.same){LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||''}
+      if(!rl.same){LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||'';llIdxSaveFromCases()}
       else if(rl.since)LL.since=rl.since;
       if(rl.mediaMode)LL.mediaMode=rl.mediaMode==='direct'?'direct':'proxy';
       LL.err='';LL.errCode='';llXFill();   // T015 : 목록이 바뀌면 역색인 칩 다시 셈
@@ -224,9 +238,12 @@ async function llRunAutoSetup(){
 }
 function llPrep(c){
   c=Object.assign({},c);
-  c.slides=Array.isArray(c.slides)?c.slides:[];c.discipline=Array.isArray(c.discipline)?c.discipline:[];
+  c.slides=Array.isArray(c.slides)?c.slides:[];c.discipline=Array.isArray(c.discipline)?c.discipline:[];c.cause=Array.isArray(c.cause)?c.cause:[];
   c.case_no=Number(c.case_no)||0;
-  const codes=c.discipline.map(k=>k+' '+lab(LL_DISC,k)).concat(c.phase?[c.phase+' '+lab(LL_PHASE,c.phase)]:[]);
+  const codes=c.discipline.map(k=>k+' '+lab(LL_DISC,k))
+    .concat(c.phase?[c.phase+' '+lab(LL_PHASE,c.phase)]:[])
+    .concat(c.severity?[c.severity+' '+lab(LL_SEV,c.severity)]:[])
+    .concat(c.cause.map(k=>k+' '+lab(LL_CAUSE,k)));
   c._n=norm([c.title,c.loc,c.meta,c.type,c.search_text||c.snippet||''].concat(codes).join(' '));
   return c;
 }
@@ -272,8 +289,14 @@ function llApply(list,f,skip){
   return list.filter(c=>{
     if(!llMatchQ(c,terms))return false;
     if(skip!=='type'&&f.type.length&&f.type.indexOf(c.type)<0)return false;
-    if(skip!=='disc'&&f.disc.length&&!c.discipline.some(d=>f.disc.indexOf(d)>=0))return false;
-    if(skip!=='phase'&&f.phase.length&&f.phase.indexOf(c.phase)<0)return false;
+    if(skip!=='disc'&&f.disc.length){
+      const okNone=f.disc.indexOf(LL_NONE)>=0&&!c.discipline.length;
+      if(!okNone&&!c.discipline.some(d=>f.disc.indexOf(d)>=0))return false;
+    }
+    if(skip!=='phase'&&f.phase.length){
+      const okNone=f.phase.indexOf(LL_NONE)>=0&&!c.phase;
+      if(!okNone&&f.phase.indexOf(c.phase)<0)return false;
+    }
     return true;
   });
 }
@@ -287,10 +310,11 @@ function llSnippet(c,r){
 
 /* ---------- 그림 (드라이브 파일 ID) ---------- */
 /** drive_file_id 의 그림 주소. 이미 받은 것 · 'direct' 모드면 바로 주소, 아니면 '' (llHydrate 가 받아서 채운다) */
+function llFailFresh(k){const t=LL.mediaFail[k];if(!t)return false;if(typeof t==='number'&&Date.now()-t>LL_FAIL_TTL){delete LL.mediaFail[k];return false}return true}
 function llSrc(id,size){
   if(!id)return '';size=size==='w1600'?'w1600':'w480';
   const k=size+':'+id;if(LL.media[k])return LL.media[k];
-  if(LL.mediaMode==='direct'&&!LL.mediaFail[k])return 'https://drive.google.com/thumbnail?id='+encodeURIComponent(id)+'&sz='+size;
+  if(LL.mediaMode==='direct'&&!llFailFresh(k))return 'https://drive.google.com/thumbnail?id='+encodeURIComponent(id)+'&sz='+size;
   return '';
 }
 function llImg(id,size,alt,cls,extra){
@@ -303,21 +327,24 @@ function llIo(){
   return LL.io;
 }
 function llHydrate(box){
-  if(!box)return;const io=llIo();
+  if(!box)return;const inRoot=!!(llRoot()&&llRoot().contains(box)),io=inRoot?llIo():null;
   box.querySelectorAll('img[data-ll-id]').forEach(im=>{
     if(im.dataset.llDone)return;
+    const hi=im.dataset.llHi;
+    if(hi&&LL.media['w1600:'+hi]){im.src=LL.media['w1600:'+hi];im.dataset.llDone='1';return}
     const k=im.dataset.llSz+':'+im.dataset.llId;
-    if(LL.media[k]){im.src=LL.media[k];im.dataset.llDone='1';return}
-    if(LL.mediaFail[k]&&LL.mediaMode!=='direct'){llImgFail(im);return}
+    if(LL.media[k]){im.src=LL.media[k];im.dataset.llDone='1';if(hi&&!llFailFresh('w1600:'+hi))llQueue(hi,'w1600');return}
+    if(llFailFresh(k)&&LL.mediaMode!=='direct'){llImgFail(im);return}
     if(io)io.observe(im);else llWant(im);
   });
 }
 function llWant(im){
-  const id=im.dataset.llId,sz=im.dataset.llSz,k=sz+':'+id;
-  if(LL.media[k]){im.src=LL.media[k];im.dataset.llDone='1';return}
+  const id=im.dataset.llId,sz=im.dataset.llSz,k=sz+':'+id,hi=im.dataset.llHi;
+  if(hi&&LL.media['w1600:'+hi]){im.src=LL.media['w1600:'+hi];im.dataset.llDone='1';return}
+  if(LL.media[k]){im.src=LL.media[k];im.dataset.llDone='1';if(hi&&!llFailFresh('w1600:'+hi))llQueue(hi,'w1600');return}
   const u=llSrc(id,sz);
   if(u){   // direct : 드라이브 주소를 먼저, 실패하면 ll_media 중계
-    im.onerror=()=>{im.onerror=null;LL.mediaFail[k]=1;delete im.dataset.llDone;llQueue(id,sz)};
+    im.onerror=()=>{im.onerror=null;LL.mediaFail[k]=Date.now();delete im.dataset.llDone;llQueue(id,sz)};
     im.src=u;im.dataset.llDone='1';return}
   llQueue(id,sz);
 }
@@ -329,7 +356,8 @@ function llQueue(id,sz){
 function llFlush(){
   LL.flushT=0;
   while(LL.inflight<LL_MEDIA_PAR&&(LL.queue.w480.length||LL.queue.w1600.length)){
-    const sz=LL.queue.w1600.length?'w1600':'w480';
+    // LL-UX-04 : 크게 보기(LL.lb) 가 열려 있을 때만 w1600 최우선, 일반 상세/목록에서는 w480 묶음을 먼저 보내 상단 썸네일이 하단 슬라이드에 막히지 않게 한다
+    const sz=LL.lb?(LL.queue.w1600.length?'w1600':'w480'):(LL.queue.w480.length?'w480':'w1600');
     const ids=LL.queue[sz].splice(0,sz==='w480'?LL_W480_MAX:1);
     llMediaReq(ids,sz);
   }
@@ -353,24 +381,79 @@ async function llMediaReq(ids,sz){
 }
 function llB64Blob(b64,mime){const bin=atob(b64),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:mime})}
 function llPut(k,blob){
-  const u=URL.createObjectURL(blob);LL.media[k]=u;delete LL.mediaWait[k];
+  const u=URL.createObjectURL(blob);LL.media[k]=u;delete LL.mediaWait[k];delete LL.mediaFail[k];
   const [sz,id]=[k.slice(0,k.indexOf(':')),k.slice(k.indexOf(':')+1)];
-  document.querySelectorAll('#ll-root img[data-ll-id]').forEach(im=>{if(im.dataset.llId===id&&im.dataset.llSz===sz){im.src=u;im.dataset.llDone='1';im.classList.remove('ll-img-err')}});
+  document.querySelectorAll('#ll-root img[data-ll-id], .ll-win img[data-ll-id]').forEach(im=>{
+    if(im.dataset.llId===id&&im.dataset.llSz===sz){
+      const hi=im.dataset.llHi;
+      if(!(hi&&LL.media['w1600:'+hi])){im.src=u;im.dataset.llDone='1';im.classList.remove('ll-img-err')}
+      const fig=im.closest('figure');if(fig){const rb=fig.querySelector('.ll-img-retry');if(rb)rb.remove()}
+      if(sz==='w480'&&hi&&!LL.media['w1600:'+hi]&&!llFailFresh('w1600:'+hi))llQueue(hi,'w1600');
+    }else if(sz==='w1600'&&im.dataset.llHi===id){
+      im.src=u;im.dataset.llDone='1';im.classList.remove('ll-img-err');
+      const fig=im.closest('figure');if(fig){const rb=fig.querySelector('.ll-img-retry');if(rb)rb.remove()}
+    }
+  });
   if(LL.lb&&LL.lb.cur&&LL.lb.cur.id===id&&sz==='w1600')llLbShow();
 }
 function llFailK(k){
-  delete LL.mediaWait[k];LL.mediaFail[k]=1;
+  delete LL.mediaWait[k];LL.mediaFail[k]=Date.now();
   const sz=k.slice(0,k.indexOf(':')),id=k.slice(k.indexOf(':')+1);
-  document.querySelectorAll('#ll-root img[data-ll-id]').forEach(im=>{if(im.dataset.llId===id&&im.dataset.llSz===sz)llImgFail(im)});
+  document.querySelectorAll('#ll-root img[data-ll-id], .ll-win img[data-ll-id]').forEach(im=>{if(im.dataset.llId===id&&im.dataset.llSz===sz)llImgFail(im)});
   if(LL.lb&&LL.lb.cur&&LL.lb.cur.id===id)llLbShow();
 }
-function llImgFail(im){im.dataset.llDone='1';im.classList.add('ll-img-err');im.alt='그림을 불러오지 못했습니다';im.removeAttribute('src')}
+function llImgFail(im){
+  im.dataset.llDone='1';im.classList.add('ll-img-err');im.alt='그림을 불러오지 못했습니다';im.removeAttribute('src');
+  const fig=im.closest('figure');
+  if(fig&&!fig.querySelector('.ll-img-retry')){
+    const b=document.createElement('button');b.type='button';b.className='ll-btn ll-img-retry';
+    b.dataset.llMretry=im.dataset.llSz+':'+im.dataset.llId;b.textContent='그림 다시 불러오기';
+    fig.append(b);
+  }
+}
+function llRetryMedia(sz,id){
+  if(!id)return;
+  const k=sz+':'+id;delete LL.mediaFail[k];delete LL.mediaWait[k];
+  document.querySelectorAll('#ll-root img[data-ll-id], .ll-win img[data-ll-id]').forEach(im=>{
+    if(im.dataset.llId===id&&im.dataset.llSz===sz){
+      delete im.dataset.llDone;im.classList.remove('ll-img-err');
+      const fig=im.closest('figure');if(fig){const rb=fig.querySelector('.ll-img-retry');if(rb)rb.remove()}
+    }
+  });
+  llQueue(id,sz);
+  if(LL.lb&&LL.lb.cur&&LL.lb.cur.id===id)llLbShow();
+}
 
-/* ---------- 내려받기 (ll_dl 8MB 조각) ---------- */
-async function llDlBlob(req,onp){
+/* ---------- 내려받기 (ll_dl 8MB 조각, 화면 이동 중 상태 유지 · 취소) ---------- */
+function llDlKey(req){return String(req.target||'')+':'+String(req.site_id||req.att_id||req.drive_file_id||'')}
+function llSyncDlUi(){
+  const root=llRoot();if(!root)return;
+  const syncOne=(btn,key)=>{
+    const st=LL.dlState[key];const p=btn.parentNode;if(!p)return;
+    const msgEl=p.querySelector('.ll-dls');
+    let cx=p.querySelector('.ll-dlx');
+    if(st&&st.busy){
+      btn.disabled=true;if(msgEl)msgEl.textContent=st.msg||'';
+      if(!cx){cx=document.createElement('button');cx.type='button';cx.className='ll-btn ll-dlx';cx.dataset.llDlcancel=key;cx.textContent='취소';p.append(cx)}
+    }else{
+      btn.disabled=false;if(cx)cx.remove();
+      if(st&&st.msg&&msgEl)msgEl.textContent=st.msg;
+    }
+  };
+  root.querySelectorAll('[data-ll-dl]').forEach(b=>syncOne(b,'pptx:'+b.dataset.llDl));
+  root.querySelectorAll('[data-ll-att]').forEach(b=>syncOne(b,'attachment:'+b.dataset.llAtt));
+}
+function llDlCancel(key){
+  const st=LL.dlState[key];if(!st)return;
+  st.aborted=true;st.busy=false;st.msg='내려받기를 취소했습니다.';
+  delete LL.dlBusy[key];llSay('내려받기를 취소했습니다.');llSyncDlUi();
+}
+async function llDlBlob(req,onp,state){
   const gen=LL.gen;
+  const dead=()=>gen!==LL.gen||!!(state&&state.aborted);
+  if(dead())return null;
   const first=await api('ll_dl',Object.assign({},req,{start:0}),{flow:'Lessons Learned 내려받기',bg:true});
-  if(gen!==LL.gen)return null;
+  if(dead())return null;
   const total=Number(first.total)||0,parts=[];
   const dec=s=>{const bin=atob(s||''),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a};
   const p0=dec(first.data);parts.push([0,p0]);let got=p0.length;if(onp)onp(got,total);
@@ -378,12 +461,12 @@ async function llDlBlob(req,onp){
     const step=p0.length;if(!step)throw new Error('파일을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
     const starts=[];for(let s=step;s<total;s+=step)starts.push(s);
     let i=0;
-    const worker=async()=>{while(i<starts.length){const s=starts[i++];
+    const worker=async()=>{while(i<starts.length&&!dead()){const s=starts[i++];
       const r=await api('ll_dl',Object.assign({},req,{start:s}),{flow:'Lessons Learned 내려받기',bg:true});
-      if(gen!==LL.gen)return;const a=dec(r.data);if(Number(r.start)!==s)throw new Error('파일 조각 순서가 맞지 않습니다. 다시 시도해 주세요.');
+      if(dead())return;const a=dec(r.data);if(Number(r.start)!==s)throw new Error('파일 조각 순서가 맞지 않습니다. 다시 시도해 주세요.');
       parts.push([s,a]);got+=a.length;if(onp)onp(got,total)}};
     await Promise.all(Array.from({length:Math.min(LL_DL_PAR,starts.length)},worker));
-    if(gen!==LL.gen)return null;
+    if(dead())return null;
   }
   parts.sort((a,b)=>a[0]-b[0]);
   const size=parts.reduce((n,p)=>n+p[1].length,0);
@@ -391,22 +474,23 @@ async function llDlBlob(req,onp){
   return {data:new Blob(parts.map(p=>p[1])),name:first.name||'',mime:first.mime||'application/octet-stream'};
 }
 async function llDownload(req,name,btn,msgEl){
-  const key=JSON.stringify(req);if(LL.dlBusy[key])return;LL.dlBusy[key]=1;
-  const setMsg=t=>{if(msgEl)msgEl.textContent=t};
-  if(btn)btn.disabled=true;
+  const key=llDlKey(req);if(LL.dlBusy[key])return;LL.dlBusy[key]=1;
+  const st=LL.dlState[key]={key:key,busy:true,aborted:false,pct:0,msg:'파일 준비 중 0%'};
+  const setMsg=t=>{st.msg=t;if(msgEl&&msgEl.isConnected)msgEl.textContent=t;llSyncDlUi()};
+  llSyncDlUi();
   try{
     if(LL.mediaMode==='direct'&&req.fileId){   // direct : 드라이브 내려받기 주소
       const a=document.createElement('a');a.href='https://drive.google.com/uc?export=download&id='+encodeURIComponent(req.fileId);a.target='_blank';a.rel='noopener noreferrer';document.body.append(a);a.click();a.remove();
-      setMsg('새 창에서 내려받기를 시작했습니다.');return}
+      st.busy=false;setMsg('새 창에서 내려받기를 시작했습니다.');llSay('새 창에서 내려받기를 시작했습니다.');return}
     const r=Object.assign({},req);delete r.fileId;
     setMsg('파일 준비 중 0%');
-    const b=await llDlBlob(r,(g,t)=>setMsg('파일 준비 중 '+(t?Math.min(100,Math.round(g/t*100)):0)+'%'));
-    if(!b){setMsg('');return}
+    const b=await llDlBlob(r,(g,t)=>{st.pct=t?Math.min(100,Math.round(g/t*100)):0;setMsg('파일 준비 중 '+st.pct+'%')},st);
+    if(!b||st.aborted){st.busy=false;if(!st.aborted)setMsg('');return}
     const u=URL.createObjectURL(b.data),a=document.createElement('a');a.href=u;a.download=name||b.name||'download';document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(u),60000);
-    setMsg('내려받았습니다.');
-  }catch(e){setMsg((e&&e.message)||'파일을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.')}
-  finally{delete LL.dlBusy[key];if(btn)btn.disabled=false}
+    st.busy=false;setMsg('내려받았습니다.');llSay((name||b.name||'파일')+' 내려받기를 마쳤습니다.');
+  }catch(e){st.busy=false;if(!st.aborted){const m=(e&&e.message)||'파일을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.';setMsg(m);llSay(m,true)}}
+  finally{delete LL.dlBusy[key];st.busy=false;llSyncDlUi()}
 }
 
 /* ---------- 그리기 ---------- */
@@ -443,6 +527,7 @@ function llRenderIn(fromLoad){
   if(LL.err&&LL.cases){const band=document.createElement('div');band.className='ll-state ll-err ll-band';band.setAttribute('role','status');band.innerHTML=escA(LL.err)+llErrBtns();const w=q$('.ll-wrap',root);if(w)w.prepend(band)}
   if(keepFocus){const n=document.getElementById(keepFocus);if(n){n.focus();try{if(caret!=null)n.setSelectionRange(caret,caret)}catch(e){}}}
   llHydrate(root);
+  llSyncDlUi();
   if(LL.wantScroll!=null&&!root._llWait){root.scrollTop=LL.wantScroll;LL.wantScroll=null}   // T014 2바퀴 V1R2-02 : 본문 없는 불러오는 중 화면은 건너뜀. 경로를 바꾼 뒤 첫 내용 그림에서 한 번만 (돌아온 목록은 기억한 자리, 새 화면은 맨 위)
 }
 function llCrumb(){
@@ -459,7 +544,13 @@ function llChips(group,list,sel,counts){
     return '<button type="button" class="ll-chip'+(n||on?'':' ll-zero')+'" data-ll-f="'+group+'" data-ll-v="'+escA(k)+'" aria-pressed="'+on+'">'+escA(t)+' <span class="ll-n">'+n+'</span></button>'}).join('');
 }
 function llCount(list,f,group,get){
-  const o={};llApply(list,f,group).forEach(c=>{[].concat(get(c)).forEach(k=>{if(k)o[k]=(o[k]||0)+1})});return o;
+  const o={};
+  llApply(list,f,group).forEach(c=>{
+    const vals=[].concat(get(c)).filter(Boolean);
+    if(!vals.length&&(group==='disc'||group==='phase'))o[LL_NONE]=(o[LL_NONE]||0)+1;
+    vals.forEach(k=>{o[k]=(o[k]||0)+1});
+  });
+  return o;
 }
 function llCard(c,site,r,tag){
   const pages=c.slides.length?'<span>p.'+c.slides.join(', ')+'</span>':'';
@@ -484,7 +575,7 @@ function llRenderPick(root){
   }else if(on){
     const res=(LL.cases||[]).filter(c=>llMatchQ(c,terms)).sort((a,b)=>a.site_id<b.site_id?-1:a.site_id>b.site_id?1:a.case_no-b.case_no);
     body='<p class="ll-count" role="status">전체 '+LL.sites.length+'개 현장에서 '+res.length+'건</p><div class="ll-list">'
-      +(res.length?res.map(c=>llCard(c,llSite(c.site_id),r,true)).join(''):'<div class="ll-empty">\''+escA(LL.gq)+'\' 에 맞는 사례가 없습니다. 다른 낱말이나 짧은 낱말로 찾아 보세요.</div>')+'</div>';
+      +(res.length?res.map(c=>llCard(c,llSite(c.site_id),r,true)).join(''):'<div class="ll-empty">\''+escA(LL.gq)+'\' 에 맞는 사례가 없습니다. 다른 낱말이나 짧은 낱말로 찾아 보세요.<div class="ll-empty-act"><button type="button" class="ll-btn" data-ll-act="gclr">검색어 지우기</button></div></div>')+'</div>';
   }else{
     body='<p class="ll-count" role="status">등록된 현장 '+LL.sites.length+'곳</p><div class="ll-sites">'+LL.sites.map(s=>{
       const st=s.stats||{},px=s.pptx||{};
@@ -506,15 +597,22 @@ function llRenderList(root,site,onlyBody){
   const f=llFilt(site.site_id),all=llCasesOf(site.site_id),r=llRx(f.q);
   const res=llApply(all,f);
   const cT=llCount(all,f,'type',c=>c.type),cD=llCount(all,f,'disc',c=>c.discipline),cP=llCount(all,f,'phase',c=>c.phase);
-  const unc=all.filter(c=>!c.discipline.length&&!c.phase).length;
+  const uncD=all.filter(c=>!c.discipline.length).length,uncP=all.filter(c=>!c.phase).length;
   const active=f.q.trim()||f.type.length||f.disc.length||f.phase.length;
-  const listHtml='<p class="ll-count" role="status">'+(active?'찾은 사례 '+res.length+'건 / 전체 '+all.length+'건':'전체 '+all.length+'건')
-    +((f.disc.length||f.phase.length)&&unc?' <span class="ll-note">공종 · 단계가 아직 입력되지 않은 사례 '+unc+'건은 공종 · 단계 필터에서 빠집니다.</span>':'')+'</p>'
-    +'<div class="ll-list">'+(res.length?res.map(c=>llCard(c,site,r,false)).join(''):'<div class="ll-empty">'+(f.q.trim()?'\''+escA(f.q)+'\' 에 맞는 사례가 없습니다. 다른 낱말이나 짧은 낱말로 찾아 보세요.':'조건에 맞는 사례가 없습니다. 필터를 줄여 보세요.')+'</div>')+'</div>';
+  const uncBits=[];
+  if(f.disc.length&&f.disc.indexOf(LL_NONE)<0&&uncD)uncBits.push('공종 미분류 '+uncD+'건');
+  if(f.phase.length&&f.phase.indexOf(LL_NONE)<0&&uncP)uncBits.push('단계 미분류 '+uncP+'건');
+  const uncNote=uncBits.length?' <span class="ll-note">'+uncBits.join(' · ')+'은 해당 필터에서 빠집니다. <button type="button" class="ll-btn ll-emini" data-ll-act="incunc">미분류 포함</button></span>':'';
+  const listHtml='<p class="ll-count" role="status">'+(active?'찾은 사례 '+res.length+'건 / 전체 '+all.length+'건':'전체 '+all.length+'건')+uncNote+'</p>'
+    +'<div class="ll-list">'+(res.length?res.map(c=>llCard(c,site,r,false)).join(''):'<div class="ll-empty">'+(f.q.trim()?'\''+escA(f.q)+'\' 에 맞는 사례가 없습니다. 다른 낱말이나 짧은 낱말로 찾아 보세요.':'조건에 맞는 사례가 없습니다. 필터를 줄여 보세요.')+'<div class="ll-empty-act"><button type="button" class="ll-btn" data-ll-act="freset">조건 모두 지우기</button></div></div>')+'</div>';
+  const discList=uncD||f.disc.indexOf(LL_NONE)>=0?LL_DISC.concat([[LL_NONE,'미분류']]):LL_DISC;
+  const phaseList=uncP||f.phase.indexOf(LL_NONE)>=0?LL_PHASE.concat([[LL_NONE,'미분류']]):LL_PHASE;
+  const dpBars='<div class="ll-bar" role="group" aria-label="공종"><span class="ll-fh">공종</span>'+llChips('disc',discList,f.disc,cD)+'</div>'
+    +'<div class="ll-bar" role="group" aria-label="단계"><span class="ll-fh">단계</span>'+llChips('phase',phaseList,f.phase,cP)+'</div>';
+  const allUnc=all.length>0&&uncD===all.length&&uncP===all.length&&!f.disc.length&&!f.phase.length;
   const filt='<div class="ll-fl" id="ll-filters">'
     +'<div class="ll-bar" role="group" aria-label="사례 구분"><span class="ll-fh">구분</span><button type="button" class="ll-chip" data-ll-f="type" data-ll-v="" aria-pressed="'+!f.type.length+'">전체</button>'+llChips('type',LL_TYPES,f.type,cT)+'</div>'
-    +'<div class="ll-bar" role="group" aria-label="공종"><span class="ll-fh">공종</span>'+llChips('disc',LL_DISC,f.disc,cD)+'</div>'
-    +'<div class="ll-bar" role="group" aria-label="단계"><span class="ll-fh">단계</span>'+llChips('phase',LL_PHASE,f.phase,cP)+'</div>'
+    +(allUnc?'<details class="ll-fl-fold"><summary>공종 · 단계 분류 입력 전 ('+all.length+'건) · 필터 펼치기</summary>'+dpBars+'</details>':dpBars)
     +(active?'<div class="ll-bar"><button type="button" class="ll-btn" data-ll-act="freset">조건 모두 지우기</button></div>':'')+'</div>';
   if(onlyBody){const b=document.getElementById('ll-lres'),fl=document.getElementById('ll-filters');if(b&&fl){fl.outerHTML=filt;b.innerHTML=listHtml;llHydrate(b);return}}
   const st=site.stats||{},px=site.pptx||{};
@@ -536,7 +634,9 @@ function llNavList(site){   // 이전 · 다음 : 지금 필터 결과 안에서
 }
 function llRenderDetail(root,site,no){
   const c=llCasesOf(site.site_id).find(x=>x.case_no===no);
-  const head='<div class="ll-wrap ll-detail"><button type="button" class="ll-back" data-ll-act="list">← 목록으로</button>';
+  const backAct=LL.from==='global'||(LL.from==='xf'&&LL.xf)?'backfrom':'list';
+  const backTxt=LL.from==='global'?'← 전체 검색 결과로':(LL.from==='xf'&&LL.xf?'← 연결 사례 목록으로':'← 목록으로');
+  const head='<div class="ll-wrap ll-detail"><button type="button" class="ll-back" data-ll-act="'+backAct+'">'+backTxt+'</button>';
   if(!c){root.innerHTML=head+'<div class="ll-state ll-err" role="status">사례를 찾을 수 없습니다.</div></div>';return}
   const d=LL.detail[c.case_id];
   let dErr='';
@@ -551,7 +651,7 @@ function llRenderDetail(root,site,no){
       return}
     dErr=err||'';
   }
-  const r=llRx(llFilt(site.site_id).q);
+  const r=llRx(LL.from==='global'||LL.from==='xf'?LL.detailQ:llFilt(site.site_id).q);
   const secs=(Array.isArray(d.sections)?d.sections:[]).map((s,k)=>{
     const tables=Array.isArray(s.tables)?s.tables:[],body=Array.isArray(s.body)?s.body:[];
     return '<section class="ll-sec'+(tables.length||k>=4?' ll-wide':'')+'">'+(s.h?'<h4><i>'+(k+1)+'</i>'+llHl(s.h,r)+'</h4>':'')+'<div class="ll-bd">'
@@ -564,40 +664,84 @@ function llRenderDetail(root,site,no){
   const imgs=atts.filter(a=>!a.mime||String(a.mime).indexOf('image/')===0),docs=atts.filter(a=>a.mime&&String(a.mime).indexOf('image/')!==0);
   const slides=(Array.isArray(d.slide_images)&&d.slide_images.length?d.slide_images:(c.slides||[]).map(p=>({page:p})));
   const list=llNavList(site),i=list.findIndex(x=>x.case_no===no),prev=list[i-1],next=list[i+1];
-  const codes=(d.discipline||[]).map(x=>'<span class="ll-tag">'+escA(lab(LL_DISC,x))+'</span>').join('')+(d.phase?'<span class="ll-tag">'+escA(lab(LL_PHASE,d.phase))+'</span>':'');
+  const codes=(d.discipline||[]).map(x=>'<span class="ll-tag">'+escA(lab(LL_DISC,x))+'</span>').join('')
+    +(d.phase?'<span class="ll-tag">'+escA(lab(LL_PHASE,d.phase))+'</span>':'')
+    +(d.severity?'<span class="ll-b ll-bad">심각도 · '+escA(lab(LL_SEV,d.severity))+'</span>':'')
+    +(Array.isArray(d.cause)?d.cause:[]).map(x=>'<span class="ll-tag">원인 · '+escA(lab(LL_CAUSE,x))+'</span>').join('');
+  let locHtml='';
+  if(d.meta){
+    if(d.loc&&String(d.meta).indexOf(String(d.loc))<0){
+      locHtml='<span>'+(d.excel_no?'엑셀 No.'+escA(d.excel_no)+' | ':'')+'위치 : '+llHl(d.loc,r)+'</span>';
+    }else locHtml='<span>'+llHl(d.meta,r)+'</span>';
+  }else if(d.loc)locHtml='<span>'+llHl(d.loc,r)+'</span>';
   const dm=LL.dmsg&&LL.dmsg.id===c.case_id?LL.dmsg:null;   // T015 : 보관 · 복원 결과 · 거절 알림
-  const lk=(Array.isArray(d.links)?d.links:[]).filter(llLinkAllowed);   // T018 (2-A) : 열람자 현장 권한 밖 설계도서 연결 숨김
+  const rawLk=Array.isArray(d.links)?d.links:[];
+  const lk=rawLk.filter(llLinkAllowed);   // T018 (2-A) : 열람자 현장 권한 밖 설계도서 연결 숨김
+  const hidLk=Math.max(Number(d.hidden_links_count)||0,rawLk.length-lk.length);
   root.innerHTML=head
     +llDetailActs(d)   // T015 : [고치기] (item.can.edit) · 관리자 [보관] / [복원]
     +(dm?'<div class="ll-state ll-band'+(dm.kind==='bad'?' ll-err':'')+'" role="status">'+escA(dm.text)+(dm.stale?' <button type="button" class="ll-btn" data-ll-act="dfresh">새로 고침</button>':'')+'</div>':'')
     +(dErr?'<div class="ll-state ll-err ll-band" role="status">'+escA(dErr)+' <button type="button" class="ll-btn" data-ll-act="dretry">다시 시도</button></div>':'')   // T014 2바퀴 V1R2-03 : 새 판을 못 받았으면 예전 본문 위에 알림만
     +'<div class="ll-top ll-dtop"><span class="ll-no">('+pad2(d.case_no)+')</span><span class="ll-b '+(d.type==='실패사례'?'ll-bad':'ll-good')+'">'+escA(d.type)+'</span>'+(d.status==='draft'?'<span class="ll-b ll-draft">임시 저장</span>':'')+(d.status==='archived'?'<span class="ll-b ll-draft">보관됨</span>':'')
-    +(d.meta?'<span>'+llHl(d.meta,r)+'</span>':(d.loc?'<span>'+llHl(d.loc,r)+'</span>':''))+((d.slides||[]).length?'<span>원본 p.'+d.slides.join(', ')+'</span>':'')+codes+'</div>'
+    +locHtml+((d.slides||[]).length?'<span>원본 p.'+d.slides.join(', ')+'</span>':'')+codes+'</div>'
     +'<h2 class="ll-dh">'+llHl(d.title,r)+'</h2>'
-    +(lk.length?'<div class="ll-links"><span class="ll-lh">연결</span>'+lk.map((l,k)=>'<button type="button" class="ll-xgo" data-ll-xi="'+k+'" title="눌러서 열기">'+escA(llLinkText(l))+'</button>').join('')+'</div>':'')   // T015 : 사례 → 밖 연결 칩
+    +(lk.length||hidLk?'<div class="ll-links"><span class="ll-lh">연결</span>'+lk.map((l,k)=>'<button type="button" class="ll-xgo" data-ll-xi="'+k+'" title="눌러서 열기">'+escA(llLinkText(l))+'</button>').join('')+(hidLk?'<span class="ll-note ll-lk-hid">접근 권한 외 연결 '+hidLk+'건 숨김</span>':'')+'</div>':'')   // T015 · LL-UX-01
     +(secs?'<div class="ll-grid">'+secs+'</div>':'<p class="ll-note">본문 없이 사진 설명만 있는 사례입니다.</p>')
     +(caps.length?'<div class="ll-caps">'+caps.map(x=>Array.isArray(x)?'<span><b>'+escA(LL_KIND[x[0]]||x[0]||'')+'</b>'+llHl(x[1],r)+'</span>':'').join('')+'</div>':'')
     +(imgs.length?'<h3 class="ll-h3">사진 · 도면 '+imgs.length+'장</h3><div class="ll-atts">'+imgs.map((a,k)=>'<figure class="ll-att"><button type="button" class="ll-zoom" data-ll-lb="att" data-ll-i="'+k+'" aria-label="크게 보기 : '+escA(a.caption||'')+'">'
       +llImg(a.thumb_file_id||a.drive_file_id,'w480',a.caption||'',' ll-athumb',' loading="lazy"')+'</button><figcaption><b>'+escA(LL_KIND[a.kind]||a.kind||'')+'</b> '+llHl(a.caption||'',r)+'</figcaption></figure>').join('')+'</div>':'')
-    +(docs.length?'<div class="ll-docs">'+docs.map(a=>'<span class="ll-doc"><button type="button" class="ll-btn" data-ll-att="'+escA(a.att_id)+'">'+escA(a.caption||a.file||'첨부')+' 내려받기</button><span class="ll-dls" role="status"></span></span>').join('')+'</div>':'')
+    +(docs.length?'<div class="ll-docs">'+docs.map(a=>{const isPdf=String(a.mime||'').indexOf('pdf')>=0||/\.pdf$/i.test(String(a.file||''));return '<span class="ll-doc"><button type="button" class="ll-btn" data-ll-att="'+escA(a.att_id)+'" data-ll-fid="'+escA(a.drive_file_id||'')+'" data-ll-fnm="'+escA(a.file||'')+'">'+escA(a.caption||a.file||'첨부')+(isPdf?' · PDF':'')+(a.bytes?' · '+mb(a.bytes):'')+' 내려받기</button><span class="ll-dls" role="status"></span></span>'}).join('')+'</div>':'')
     +(slides.length?'<h3 class="ll-h3">원본 슬라이드</h3><div class="ll-slides">'+slides.map((s,k)=>'<figure><button type="button" class="ll-zoom" data-ll-lb="slide" data-ll-i="'+k+'" aria-label="원본 슬라이드 '+escA(s.page)+'쪽 크게 보기">'
-      +llImg(s.slide_file_id,'w1600','원본 슬라이드 '+s.page+'쪽','ll-slide',' loading="lazy"')+'</button><figcaption>원본 슬라이드 '+escA(s.page)+(site.pages?' / '+site.pages:'')+'</figcaption></figure>').join('')+'</div>':'')
+      +llImg(s.thumb_file_id||s.slide_file_id,s.thumb_file_id?'w480':'w1600','원본 슬라이드 '+s.page+'쪽','ll-slide',' loading="lazy"'+(s.thumb_file_id&&s.slide_file_id?' data-ll-hi="'+escA(s.slide_file_id)+'"':''))+'</button><figcaption>원본 슬라이드 '+escA(s.page)+(site.pages?' / '+site.pages:'')+'</figcaption></figure>').join('')+'</div>':'')
     +'<div class="ll-nav">'+(prev?'<button type="button" class="ll-back" data-ll-go="'+prev.case_no+'">← ('+pad2(prev.case_no)+') 이전 사례</button>':'<span></span>')+(next?'<button type="button" class="ll-back" data-ll-go="'+next.case_no+'">('+pad2(next.case_no)+') 다음 사례 →</button>':'')+'</div></div>';
   root._llDetail={imgs:imgs,slides:slides,site:site,d:d,c:c,links:lk};   // T015 · T018 : d · c · links(권한 필터 후) = [고치기] · 보관 · 연결 칩이 쓰는 상세
 }
 
 /* ---------- 크게 보기 (라이트박스) ---------- */
+function llLbToggleZoom(ev,force){
+  const lb=document.getElementById('ll-lb'),im=document.getElementById('ll-lbimg'),zb=document.getElementById('ll-lbz');
+  if(!lb||!im||!im.getAttribute('src')||im.hidden)return;
+  const cur=lb.classList.contains('ll-z'),next=force===undefined?!cur:!!force;
+  if(next===cur)return;
+  lb.classList.toggle('ll-z',next);
+  if(zb){zb.setAttribute('aria-pressed',String(next));zb.textContent=next?'-':'+';zb.setAttribute('aria-label',next?'원래 크기':'확대')}
+  const sc=document.getElementById('ll-lbsc');
+  if(next&&sc){
+    if(ev&&typeof ev.clientX==='number'){
+      const rc=im.getBoundingClientRect(),fx=rc.width?(ev.clientX-rc.left)/rc.width:0.5,fy=rc.height?(ev.clientY-rc.top)/rc.height:0.5;
+      sc.scrollLeft=fx*im.offsetWidth-sc.clientWidth/2+im.offsetLeft;
+      sc.scrollTop=fy*im.offsetHeight-sc.clientHeight/2+im.offsetTop;
+    }else{
+      sc.scrollLeft=Math.max(0,(im.offsetWidth-sc.clientWidth)/2);
+      sc.scrollTop=Math.max(0,(im.offsetHeight-sc.clientHeight)/2);
+    }
+  }else if(sc)sc.scrollTo(0,0);
+}
 function llLbEnsure(){
   let lb=document.getElementById('ll-lb');if(lb)return lb;
   lb=document.createElement('div');lb.id='ll-lb';lb.className='ll-lb';lb.hidden=true;lb.setAttribute('role','dialog');lb.setAttribute('aria-modal','true');lb.setAttribute('aria-label','크게 보기');
-  lb.innerHTML='<div class="ll-lbsc" id="ll-lbsc"><img id="ll-lbimg" alt=""><div class="ll-lbwait" id="ll-lbwait" role="status"></div></div>'
+  lb.innerHTML='<div class="ll-lbsc" id="ll-lbsc"><img id="ll-lbimg" alt=""><div class="ll-lbwait" id="ll-lbwait" role="status"></div><button type="button" class="ll-btn ll-lbretry" id="ll-lbretry" hidden>그림 다시 불러오기</button></div>'
+    +'<button type="button" class="ll-lbz" id="ll-lbz" aria-label="확대" aria-pressed="false" title="확대/축소 (+ / -)">+</button>'
     +'<button type="button" class="ll-lbx" id="ll-lbx" aria-label="닫기">×</button><button type="button" class="ll-lbp" id="ll-lbp" aria-label="이전">‹</button><button type="button" class="ll-lbn" id="ll-lbn" aria-label="다음">›</button><div class="ll-lbc" id="ll-lbc"></div>';
   llRoot().append(lb);
+  let pd=null,sw=null;
+  lb.addEventListener('pointerdown',e=>{pd={x:e.clientX,y:e.clientY}});
+  lb.addEventListener('touchstart',e=>{if(e.touches&&e.touches.length===1&&!lb.classList.contains('ll-z'))sw={x:e.touches[0].clientX,y:e.touches[0].clientY};else sw=null},{passive:true});
+  lb.addEventListener('touchend',e=>{
+    if(!sw||!e.changedTouches||!e.changedTouches.length||lb.classList.contains('ll-z')){sw=null;return}
+    const dx=e.changedTouches[0].clientX-sw.x,dy=e.changedTouches[0].clientY-sw.y;sw=null;
+    if(Math.abs(dx)>=50&&Math.abs(dx)>Math.abs(dy)*1.5)llLbStep(dx<0?1:-1);
+  },{passive:true});
   lb.addEventListener('click',e=>{const t=e.target;
-    if(t.closest('#ll-lbx'))return llLbClose();if(t.closest('#ll-lbp'))return llLbStep(-1);if(t.closest('#ll-lbn'))return llLbStep(1);
-    if(t.id==='ll-lbimg'){if(!t.getAttribute('src'))return;const rc=t.getBoundingClientRect(),fx=(e.clientX-rc.left)/rc.width,fy=(e.clientY-rc.top)/rc.height,z=lb.classList.toggle('ll-z');
-      if(z){const sc=document.getElementById('ll-lbsc');sc.scrollLeft=fx*t.offsetWidth-sc.clientWidth/2+t.offsetLeft;sc.scrollTop=fy*t.offsetHeight-sc.clientHeight/2+t.offsetTop}return}
-    llLbClose()});
+    if(t.closest('#ll-lbx'))return llLbClose();
+    if(t.closest('#ll-lbz'))return llLbToggleZoom(null);
+    if(t.closest('#ll-lbp'))return llLbStep(-1);
+    if(t.closest('#ll-lbn'))return llLbStep(1);
+    if(t.closest('#ll-lbretry')){const cur=LL.lb&&LL.lb.cur;if(cur&&cur.id)llRetryMedia('w1600',cur.id);return}
+    if(t.id==='ll-lbwait')return;
+    if(pd&&Math.hypot(e.clientX-pd.x,e.clientY-pd.y)>8)return;   // 확대 드래그/스크롤 뒤 배경 클릭 오작동 방지
+    if(t.id==='ll-lbimg'){llLbToggleZoom(e);return}
+    if(t===lb||t.id==='ll-lbsc')llLbClose()});
   return lb;
 }
 function llLbOpen(kind,idx,from){
@@ -611,20 +755,25 @@ function llLbOpen(kind,idx,from){
 }
 function llLbShow(){
   const L=LL.lb;if(!L)return;const it=L.items[L.i];L.cur=it;
-  const lb=document.getElementById('ll-lb'),im=document.getElementById('ll-lbimg'),w=document.getElementById('ll-lbwait');if(!lb)return;
+  const lb=document.getElementById('ll-lb'),im=document.getElementById('ll-lbimg'),w=document.getElementById('ll-lbwait'),rb=document.getElementById('ll-lbretry'),zb=document.getElementById('ll-lbz');if(!lb)return;
   lb.classList.remove('ll-z');
+  if(zb){zb.setAttribute('aria-pressed','false');zb.textContent='+';zb.setAttribute('aria-label','확대')}
   const k='w1600:'+it.id,u=it.id?(LL.media[k]||llSrc(it.id,'w1600')):'';
   im.onerror=null;
+  let failed=false;
   if(u){
     if(!LL.media[k])im.onerror=()=>{   // T014 1바퀴 V1R1-05 : direct 드라이브 주소가 실패하면 ll_media (w1600) 로 폴백 (계약 2-4)
-      im.onerror=null;LL.mediaFail[k]=1;if(!LL.lb||LL.lb.cur!==it)return;
-      im.removeAttribute('src');im.hidden=true;w.textContent='그림을 불러오는 중입니다.';llQueue(it.id,'w1600')};
+      im.onerror=null;LL.mediaFail[k]=Date.now();if(!LL.lb||LL.lb.cur!==it)return;
+      im.removeAttribute('src');im.hidden=true;w.textContent='그림을 불러오는 중입니다.';if(rb)rb.hidden=true;llQueue(it.id,'w1600')};
     im.src=u;im.hidden=false;w.textContent=''}
   else{im.removeAttribute('src');im.hidden=true;
-    w.textContent=!it.id||(LL.mediaFail[k]&&!LL.mediaWait[k])?'그림을 불러오지 못했습니다.':'그림을 불러오는 중입니다.';   // T014 1바퀴 V1R1-05 : 드라이브 실패 뒤 ll_media 를 받는 중이면 '불러오는 중'
-    if(it.id&&!LL.mediaFail[k])llQueue(it.id,'w1600')}
+    failed=!it.id||(llFailFresh(k)&&!LL.mediaWait[k]);
+    w.textContent=failed?'그림을 불러오지 못했습니다.':'그림을 불러오는 중입니다.';
+    if(it.id&&!llFailFresh(k))llQueue(it.id,'w1600')}
+  if(rb)rb.hidden=!(failed&&it.id);
+  if(zb)zb.hidden=im.hidden;
   im.alt=it.label;
-  document.getElementById('ll-lbc').textContent=it.label+(L.items.length>1?' · '+(L.i+1)+'/'+L.items.length:'')+' · 그림을 누르면 확대';
+  document.getElementById('ll-lbc').textContent=it.label+(L.items.length>1?' · '+(L.i+1)+'/'+L.items.length:'')+(im.hidden?'':' · 그림을 누르거나 + 키로 확대');
   document.getElementById('ll-lbp').hidden=document.getElementById('ll-lbn').hidden=L.items.length<2;
   const sc=document.getElementById('ll-lbsc');if(sc)sc.scrollTo(0,0);
 }
@@ -640,8 +789,6 @@ function llLbClose(){
    계약 : work/t165/API_LESSONS.md 4-3 · 4-6 · 4-7 · 4-8 · 5 · 6-1. 쓰기 요청 (ll_save · ll_upload · ll_up_start · ll_up_chunk · ll_archive · ll_site_save) 은 API_READ 밖 (자동 재시도 0).
    창 = 보드 공통 uiWin (기본 폭 1100px, 머리줄 [저장] [✕] 만, 아래 저장 줄 없음). 사례 상세 화면이 읽기 보기이고 [고치기] 로 이 창을 연다.
    STALE · REV_REQUIRED = 창 띠 (staleMsg) + [새로 고침] : 같은 판으로 다시 보내지 않고, 새 판을 받은 뒤 내가 고친 칸과 방금 올린 pending 첨부 (att_id) 를 다시 얹는다 */
-const LL_SEV=[['S1','안전 · 구조'],['S2','재시공 · 공기 영향'],['S3','부분 보수'],['S4','경미']];
-const LL_CAUSE=[['DWG','도면 오류 · 누락'],['REV','검토 누락'],['COORD','공종 간 협의 부족'],['SPEC','자재 · 사양 부적합'],['WORK','시공 불량'],['INSP','검측 미흡'],['LOCAL','현지 여건'],['CLIENT','발주처 · 운영사 요구']];
 const LL_SECK=[['PROBLEM','관련내용 및 문제점'],['ACTION','조치내용'],['RESULT','조치결과 및 진행상태'],['LESSON','시사점'],['SUMMARY','주요 내용'],['EXTRA','그 외 · 표 · 검토']];
 const LL_AKIND=['BEFORE','AFTER','PHOTO','DRAWING','DATA','DOC'];   // 첨부 구분 6종 (TABLE 은 고를 수 없음, 서버 보호와 같음)
 const LL_LKIND={project:'일정표',design:'설계도서',drawing:'도면',issue:'검토의견',case:'사례'};
@@ -696,24 +843,53 @@ function llLinkGo(l){
   if(l.kind!=='design'&&typeof DS!=='undefined')(DS.subOf=DS.subOf||{})[p]=l.kind==='drawing'?'drawing':'issue';
   const pr=openSite(p);
   if(l.kind!=='design')Promise.resolve(pr).then(()=>{const r=typeof dRec==='function'?dRec(l.ref):null;
-    if(r&&typeof dForm==='function'&&typeof view!=='undefined'&&view==='design'&&DS.site===p)dForm(r.kind,r,p)}).catch(()=>{});
+    if(r&&typeof dForm==='function'&&typeof view!=='undefined'&&view==='design'&&DS.site===p)dForm(r.kind,r,p);
+    else if(!r&&typeof view!=='undefined'&&view==='design'&&DS.site===p)llSay('연결된 '+(LL_LKIND[l.kind]||'설계도서')+' 기록을 찾을 수 없습니다 (삭제되었거나 권한이 없을 수 있습니다).',true)}).catch(()=>{});
   return true;
 }
 
-/* ---------- 연결 칩 : 밖 → 사례 (역색인) ----------
-   사내 세션에서 전 현장 ll_list 의 links 를 메모리 맵으로 : p (일정표 사업 이름) · d (설계도서 현장 코드 : design + 그 현장 drawing · issue) · r (기록 ID). 보관 사례 제외 */
+/* ---------- 연결 칩 : 밖 → 사례 (역색인 · PA-03 경량 mode:'index' + localStorage 캐시) ----------
+   사내 세션에서 전 현장 ll_list(mode:'index') 의 links 를 메모리 맵으로 : p (일정표 사업 이름) · d (설계도서 현장 코드 : design + 그 현장 drawing · issue) · r (기록 ID). 보관 사례 제외 */
+function llIdxCacheKey(){
+  if(typeof KEY==='undefined'||!KEY)return '';
+  if(typeof brdKeyHash==='function')return 'decv_cache_llidx_'+brdKeyHash(KEY);
+  return '';
+}
+function llIdxCacheRead(){
+  if(!llAllowed())return null;
+  const k=llIdxCacheKey();if(!k)return null;
+  try{
+    const o=JSON.parse(localStorage.getItem(k)||'null');
+    if(!o||o.v!==1||!Array.isArray(o.cases))return null;
+    return o;
+  }catch(e){return null}
+}
+function llIdxCacheWrite(cases,since){
+  if(!llAllowed())return;
+  const k=llIdxCacheKey();if(!k)return;
+  try{
+    const slim=(cases||[]).map(c=>({site_id:c.site_id,case_id:c.case_id,case_no:Number(c.case_no)||0,type:c.type||'',title:c.title||'',links:Array.isArray(c.links)?c.links:[],status:c.status||'published',version:Number(c.version)||1}));
+    localStorage.setItem(k,JSON.stringify({v:1,since:since||'',cases:slim,at:Date.now()}));
+  }catch(e){}
+}
+function llIdxSaveFromCases(){
+  if(!Array.isArray(LL.cases))return;
+  LL.idxCases=LL.cases.map(c=>({site_id:c.site_id,case_id:c.case_id,case_no:Number(c.case_no)||0,type:c.type||'',title:c.title||'',links:Array.isArray(c.links)?c.links:[],status:c.status||'published',version:Number(c.version)||1}));
+  llIdxCacheWrite(LL.idxCases,LL.idxSince);
+}
 function llIdx(){
+  const src=LL.cases||LL.idxCases||[];
   const sArr=llPermSites(),sk=sArr?sArr.join(','):(llP().all===true?'*':'');
-  if(LL._ix&&LL._ixOf===LL.cases&&LL._ixSites===sk)return LL._ix;
+  if(LL._ix&&LL._ixOf===src&&LL._ixSites===sk)return LL._ix;
   const ix={p:{},d:{},r:{}};
   const add=(k,v,c)=>{if(!v)return;const a=ix[k][v]=ix[k][v]||[];if(a.indexOf(c)<0)a.push(c)};
-  (LL.cases||[]).forEach(c=>{if(c.status==='archived')return;(Array.isArray(c.links)?c.links:[]).forEach(l=>{if(!l||!llLinkAllowed(l))return;
+  src.forEach(c=>{if(c.status==='archived')return;(Array.isArray(c.links)?c.links:[]).forEach(l=>{if(!l||!llLinkAllowed(l))return;
     if(l.kind==='project')add('p',l.ref,c);
     else if(l.kind==='design')add('d',l.project||l.ref,c);
     else if(l.kind==='drawing'||l.kind==='issue'){add('d',l.project,c);add('r',l.ref,c)}})});
-  LL._ix=ix;LL._ixOf=LL.cases;LL._ixSites=sk;return ix;
+  LL._ix=ix;LL._ixOf=src;LL._ixSites=sk;return ix;
 }
-function llXCases(k,v){if(!llAllowed()||!LL.cases||!v)return [];if(k==='d'&&!llSiteOk(v))return [];return (llIdx()[k]||{})[v]||[]}
+function llXCases(k,v){if(!llAllowed()||(!LL.cases&&!LL.idxCases)||!v)return [];if(k==='d'&&!llSiteOk(v))return [];return (llIdx()[k]||{})[v]||[]}
 /** 칩 하나 맞추기 (k · v 를 주면 새로 매김). 0건 · 외부 · 자료 없음 = 숨김 (inline display, .xlink 의 display 규칙보다 우선) */
 function llXSet(b,k,v){
   if(!b)return;
@@ -726,19 +902,31 @@ function llXChip(k,v){if(!llAllowed()||!v)return null;const b=document.createEle
 function llXFill(){if(typeof document==='undefined')return;document.querySelectorAll('[data-llx-k]').forEach(b=>llXSet(b))}
 function llXGo(k,v){
   const list=llXCases(k,v);if(!list.length)return;
-  if(list.length===1){LL.xf=null;llGo({s:list[0].site_id,no:list[0].case_no});return}
-  LL.xf={k:k,v:v,label:(k==='p'?'일정표 ':k==='d'?'설계도서 ':'')+v};llGo({s:null,no:null});
+  if(list.length===1){LL.xf=null;LL.from='site';llGo({s:list[0].site_id,no:list[0].case_no});return}
+  LL.xf={k:k,v:v,label:(k==='p'?'일정표 ':k==='d'?'설계도서 ':'')+v};LL.from='xf';llGo({s:null,no:null});
 }
-/** 역색인용 전 현장 ll_list (site_id 없음). 부팅 뒤 1회, 화면 첫 표시를 막지 않음 (bg). 받은 목록과 since 는 레슨스런드 탭 첫 들어오기에 그대로 쓴다 */
+/** 역색인용 경량 ll_list(mode:'index') + localStorage 버전 캐시 (PA-03). 부팅 뒤 1회, 화면 첫 표시를 막지 않음 (bg). */
 function llIdxLoad(){
   if(!llAllowed()||LL.cases||LL.loadP||LL.idxP||LL.idxTried)return;
-  const gen=LL.gen;LL.idxTried=true;   // 세션당 1회 (실패해도 다시 부르지 않음 : 탭에 들어오면 llLoad 가 받는다)
-  LL.idxP=api('ll_list',{},{flow:'Lessons Learned 연결',bg:true}).then(rl=>{
-    if(gen!==LL.gen||LL.cases||!rl||rl.same)return;
-    LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||'';
+  const gen=LL.gen;LL.idxTried=true;
+  const cached=llIdxCacheRead();
+  if(cached){
+    LL.idxCases=cached.cases;LL.idxSince=cached.since||'';llXFill();
+  }
+  const pay={mode:'index'};if(LL.idxSince)pay.since=LL.idxSince;
+  LL.idxP=api('ll_list',pay,{flow:'Lessons Learned 연결',bg:true}).then(rl=>{
+    if(gen!==LL.gen||!rl)return;
     if(rl.mediaMode)LL.mediaMode=rl.mediaMode==='direct'?'direct':'proxy';
-    LL.idxAt=Date.now();LL.idxFresh=true;llXFill();
-  }).catch(e=>{if(gen===LL.gen&&e&&e.code==='LL_FORBIDDEN'){LL.feats=[];llSyncTab()}}).finally(()=>{if(gen===LL.gen)LL.idxP=null});   // 서버가 사내가 아니라고 하면 탭 · 칩 숨김
+    if(rl.same){if(rl.since)LL.idxSince=rl.since;return}
+    if(rl.mode==='index'){
+      LL.idxCases=Array.isArray(rl.cases)?rl.cases:[];LL.idxSince=rl.since||'';
+      llIdxCacheWrite(LL.idxCases,LL.idxSince);llXFill();
+    }else if(!LL.cases){
+      // 옛 서버 폴백 : mode:'index' 미지원으로 전체 응답이 온 경우 그대로 활용
+      LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||'';
+      LL.idxAt=Date.now();LL.idxFresh=true;llIdxSaveFromCases();llXFill();
+    }
+  }).catch(e=>{if(gen===LL.gen&&e&&e.code==='LL_FORBIDDEN'){LL.feats=[];llSyncTab()}}).finally(()=>{if(gen===LL.gen)LL.idxP=null});
 }
 
 /* ---------- 목록 · 상세 캐시 맞추기 ---------- */
@@ -755,6 +943,7 @@ function llPatchCase(it){
   const list=(LL.cases||[]).slice(),i=list.findIndex(c=>c.case_id===it.case_id);
   if(i>=0)list[i]=Object.assign({},list[i],n);else list.push(n);
   LL.cases=list;   // 새 배열 : 역색인 (LL._ixOf) 도 다시 만든다
+  llIdxSaveFromCases();
 }
 function llAfterSave(it,created,n){
   if(!it)return;
@@ -813,7 +1002,7 @@ function llModelOf(d){
     secs:secs.map(s=>({h:String((s&&s.h)||''),k:(s&&s.section_kind)||'',body:(Array.isArray(s&&s.body)?s.body:[]).map(String).join('\n'),
       tables:(Array.isArray(s&&s.tables)?s.tables:[]).map(t=>(Array.isArray(t)?t:[]).map(r=>(Array.isArray(r)?r:[]).map(x=>String(x==null?'':x))))})),
     atts:(Array.isArray(d.attachments)?d.attachments:[]).filter(a=>a&&a.att_id).map(a=>({id:String(a.att_id),type:a.asset_type||'image',kind:a.kind||'',cap:String(a.caption||''),
-      slide:Number(a.slide)||0,seq:Number(a.seq)||0,file:String(a.file||''),mime:a.mime||'',pend:false})),   // T015 fix1 V1R1-01 : slide (서버 정렬 첫 기준)
+      slide:Number(a.slide)||0,seq:Number(a.seq)||0,file:String(a.file||''),mime:a.mime||'',thumbId:String(a.thumb_file_id||a.drive_file_id||''),pend:false})),   // T015 fix1 V1R1-01 : slide (서버 정렬 첫 기준)
     links:(Array.isArray(d.links)?d.links:[]).filter(l=>l&&l.kind&&l.ref&&llLinkAllowed(l)).map(l=>({kind:l.kind,ref:String(l.ref),project:String(l.project||''),label:String(l.label||'')}))};
 }
 function llSecsOut(M){
@@ -829,24 +1018,35 @@ function llEdit(siteId,d){
   if(!d&&site&&site.status==='archived'){llSay('보관된 현장에는 사례를 등록할 수 없습니다.',true);return null}
   const M=llModelOf(d);
   if(!d)M.secs=[{h:'관련내용 및 문제점',k:'PROBLEM',body:'',tables:[]},{h:'조치내용',k:'ACTION',body:'',tables:[]}];
+  const rawLks=Array.isArray(d&&d.links)?d.links:[];
+  const hidLk=Math.max(Number(d&&d.hidden_links_count)||0,rawLks.length-M.links.length);
   const ed={siteId:siteId,caseId:d?d.case_id:'',base:d?Number(d.version)||null:null,M:M,orig:llClone(M),raw:d&&Array.isArray(d.sections)?llClone(d.sections):[],
+    hiddenLinksCount:hidLk,conflicts:[],showConf:false,skipFailOnce:false,localUrls:[],lkQ:'',lkLoading:false,lkLoadErr:'',
     stale:null,up:[],upAct:0,gen:LL.gen,closed:false,reord:false,lkKind:'project',lkItems:null,c:null};
   const title=d?'사례 고치기 · ('+pad2(d.case_no)+') '+d.title:'새 사례 등록 · '+(site?site.name:siteId);
   const c=uiWin({id:'llw-case',title:title,cls:'ll-win',status:d?'판 '+ed.base:'',onSave:()=>llEdSave(ed),isDirty:()=>!ed.closed&&llEdDirty(ed),
     dirtyMsg:()=>ed.M.atts.some(a=>a.pend)?'저장하지 않은 내용과 방금 올린 첨부가 있습니다. 버리고 닫으면 올린 첨부는 사례에 붙지 않습니다.':'저장하지 않은 내용이 있습니다.',
-    onClose:()=>{ed.closed=true;if(LL.ed===ed)LL.ed=null}});
+    onClose:()=>{ed.closed=true;(ed.localUrls||[]).forEach(u=>{try{URL.revokeObjectURL(u)}catch(e){}});ed.localUrls=[];if(LL.ed===ed)LL.ed=null}});
   ed.c=c;LL.ed=ed;
   c.body.classList.add('ll-ebody');
   llEdBind(c);llEdDraw(ed);
   return ed;
 }
 function llEdDirty(ed){return llJ(ed.M)!==llJ(ed.orig)||ed.up.some(u=>u.state==='wait'||u.state==='up')}
+function llEdConfHtml(ed){
+  if(!ed.showConf||!ed.conflicts||!ed.conflicts.length)return '';
+  return '<div class="ll-confbox"><div class="ll-confhead"><span>상대방 변경 비교 ('+ed.conflicts.length+'개 항목)</span><button type="button" class="ll-btn ll-emini" data-ll-ed="confclose">비교 닫기</button></div>'
+    +ed.conflicts.map((cf,i)=>'<div class="ll-confrow"><div class="ll-erow"><b>'+escA(cf.name)+'</b><button type="button" class="ll-btn ll-emini" data-ll-ed="confapply" data-i="'+i+'">상대방 값으로 적용</button></div>'
+      +'<div class="ll-confgrid"><div class="ll-confcol"><b>내 입력 (현재 유지)</b><pre>'+escA(cf.mineText||'(비어 있음)')+'</pre></div>'
+      +'<div class="ll-confcol"><b>상대방 저장 내용 (최신 판)</b><pre>'+escA(cf.theirText||'(비어 있음)')+'</pre></div></div></div>').join('')+'</div>';
+}
 function llEdDraw(ed){
   const b=ed.c.body,M=ed.M,top=b.scrollTop;
   const opt=(list,v,empty)=>(empty!=null?'<option value="">'+escA(empty)+'</option>':'')+list.map(([k,t])=>'<option value="'+escA(k)+'"'+(k===v?' selected':'')+'>'+escA(t)+'</option>').join('');
   const chk=(name,list,sel)=>list.map(([k,t])=>'<label class="ll-ck"><input type="checkbox" data-ll-m="'+name+'" value="'+escA(k)+'"'+(sel.indexOf(k)>=0?' checked':'')+'> '+escA(t)+'</label>').join('');
   const bad=M.type==='실패사례';
   b.innerHTML='<div class="ll-ed">'
+    +'<div class="ll-econf">'+llEdConfHtml(ed)+'</div>'
     +'<div class="ll-erow" role="radiogroup" aria-label="사례 구분"><span class="ll-elab">구분</span>'+LL_TYPES.map(([k,t])=>'<label class="ll-ck"><input type="radio" name="llw-type" data-ll-m="type" value="'+escA(k)+'"'+(M.type===k?' checked':'')+'> '+escA(t)+'</label>').join('')
     +'<span class="ll-elab ll-eml">상태</span><select data-ll-m="status" aria-label="상태"><option value="published"'+(M.status==='published'?' selected':'')+'>게시</option><option value="draft"'+(M.status==='draft'?' selected':'')+'>임시 저장 (작성자 · 설계파트만 보임)</option></select></div>'
     +'<label class="ll-erow"><span class="ll-elab">제목</span><input type="text" class="ll-ewide" data-ll-m="title" maxlength="200" value="'+escA(M.title)+'" placeholder="1~200자" aria-required="true"></label>'
@@ -859,16 +1059,18 @@ function llEdDraw(ed){
     +'<h3 class="ll-eh">첨부</h3><div class="ll-eatts">'+llEdAttsHtml(ed)+'</div>'
     +'<h3 class="ll-eh">연결</h3><div class="ll-elinks">'+llEdLinksHtml(ed)+'</div>'
     +'</div>';
+  llHydrate(b);
   b.scrollTop=top;
 }
 function llEdArea(ed,area,hint){
-  const b=ed.c.body,box=b.querySelector(area==='secs'?'.ll-esecs':area==='atts'?'.ll-eatts':'.ll-elinks');
+  const b=ed.c.body,box=b.querySelector(area==='secs'?'.ll-esecs':area==='atts'?'.ll-eatts':area==='conf'?'.ll-econf':'.ll-elinks');
   if(!box){llEdDraw(ed);return}
   // T015 fix2 V1R2-03 : 한글 조합 중인 칸이 이 구역에 있으면 조합이 끝난 뒤 다시 그린다 (조합 글자 보존)
   if(ed.comp&&box.contains(document.activeElement)){(ed.areaWait=ed.areaWait||{})[area]=1;return}
   const fk=llEdFocusKey(box);
   const top=b.scrollTop;
-  box.innerHTML=area==='secs'?llEdSecsHtml(ed):area==='atts'?llEdAttsHtml(ed):llEdLinksHtml(ed);
+  box.innerHTML=area==='secs'?llEdSecsHtml(ed):area==='atts'?llEdAttsHtml(ed):area==='conf'?llEdConfHtml(ed):llEdLinksHtml(ed);
+  if(area==='atts')llHydrate(box);
   if(fk)llEdFocusBack(box,fk,hint);
   b.scrollTop=top;
 }
@@ -955,27 +1157,37 @@ function llAttSegs(atts){
 function llAttPendAt(atts){const k=atts.findIndex(x=>x.slide>0);return k<0?atts.length:k}
 function llEdAttsHtml(ed){
   const M=ed.M;
+  const multiGrp=M.atts.length>1&&(new Set(M.atts.map(a=>a.slide||0)).size>1||M.atts.some(a=>a.type==='table'));
   return '<div class="ll-edrop" role="group" aria-label="첨부 올리기">파일을 여기에 끌어 놓거나 <button type="button" class="ll-btn ll-emini" data-ll-ed="pick">파일 고르기</button>'
     +'<input type="file" class="ll-efile" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" hidden aria-label="올릴 파일">'
     +' <span class="ll-note">jpg · png · webp · pdf, 한 파일 50MB까지, 여러 개 가능</span></div>'
     +'<ul class="ll-eups">'+ed.up.filter(u=>u.state!=='done').map(llEdUpHtml).join('')+'</ul>'
-    +(M.atts.length?(()=>{const sg=llAttSegs(M.atts);return '<ul class="ll-ealist">'+M.atts.map((a,i)=>llEdAttHtml(ed,a,i,sg[i])).join('')+'</ul>'})():'<p class="ll-note">첨부가 없습니다.</p>');
+    +(multiGrp?'<p class="ll-note">같은 출처(슬라이드) 안에서만 순서를 바꿀 수 있습니다.</p>':'')
+    +(M.atts.length?(()=>{const sg=llAttSegs(M.atts);let prevSl=null;return '<ul class="ll-ealist">'+M.atts.map((a,i)=>{
+      let hdr='';if(multiGrp&&(a.slide||0)!==prevSl){prevSl=a.slide||0;hdr='<li class="ll-eagrp" aria-hidden="true">'+(prevSl?'원본 슬라이드 p.'+prevSl:'웹 업로드')+'</li>'}
+      return hdr+llEdAttHtml(ed,a,i,sg[i])}).join('')+'</ul>'})():'<p class="ll-note">첨부가 없습니다.</p>');
 }
 function llEdAttHtml(ed,a,i,sg){
   const up=!!(sg&&sg.room&&i>sg.from),dn=!!(sg&&sg.room&&i<sg.to-1);   // T015 fix1 V1R1-01 : 같은 slide · 표 사이 구간 안에서만 옮김 (저장 순서 = 보이는 순서)
   if(a.type==='table')return '<li class="ll-eatt ll-etab" data-id="'+escA(a.id)+'"><span class="ll-tag">표</span><span class="ll-ename">'+escA(a.cap||a.file||a.id)+'</span><span class="ll-note">본문 표에서 온 항목이라 빼거나 구분을 바꿀 수 없습니다.</span></li>';
   const kinds=a.kind&&LL_AKIND.indexOf(a.kind)<0?[a.kind].concat(LL_AKIND):LL_AKIND;
-  return '<li class="ll-eatt'+(a.pend?' ll-epend':'')+'" data-id="'+escA(a.id)+'"><span class="ll-ename">'+(a.pend?'<b class="ll-b ll-good">새 파일</b> ':'')+escA(a.file||a.id)+'</span>'
+  const isPdf=a.type==='pdf'||String(a.mime||'').indexOf('pdf')>=0||/\.pdf$/i.test(String(a.file||''));
+  const thumb=isPdf?'<span class="ll-ethumb ll-ethumb-doc" aria-hidden="true">PDF</span>'
+    :(a.localUrl?'<img class="ll-ethumb" src="'+escA(a.localUrl)+'" alt="">'
+    :(a.thumbId?'<img class="ll-ethumb" data-ll-id="'+escA(a.thumbId)+'" data-ll-sz="w480" alt="">':'<span class="ll-ethumb ll-ethumb-doc" aria-hidden="true">IMG</span>'));
+  const disTip=' title="같은 출처(슬라이드) 안에서만 이동할 수 있습니다"';
+  return '<li class="ll-eatt'+(a.pend?' ll-epend':'')+'" data-id="'+escA(a.id)+'">'+thumb+'<span class="ll-ename">'+(a.pend?'<b class="ll-b ll-good">새 파일</b> ':'')+escA(a.file||a.id)+'</span>'
     +'<select data-ll-a="kind" data-i="'+i+'" aria-label="첨부 구분">'+kinds.map(k=>'<option value="'+escA(k)+'"'+(a.kind===k?' selected':'')+(LL_AKIND.indexOf(k)<0?' disabled':'')+'>'+escA(LL_KIND[k]||k)+'</option>').join('')+'</select>'
     +'<input type="text" class="ll-ecap" data-ll-a="cap" data-i="'+i+'" maxlength="300" value="'+escA(a.cap)+'" placeholder="설명" aria-label="첨부 설명">'
-    +'<button type="button" class="ll-btn ll-emini" data-ll-ed="attup" data-i="'+i+'"'+(up?'':' disabled')+'>위로</button>'
-    +'<button type="button" class="ll-btn ll-emini" data-ll-ed="attdn" data-i="'+i+'"'+(dn?'':' disabled')+'>아래로</button>'
+    +'<button type="button" class="ll-btn ll-emini" data-ll-ed="attup" data-i="'+i+'"'+(up?'':' disabled'+disTip)+'>위로</button>'
+    +'<button type="button" class="ll-btn ll-emini" data-ll-ed="attdn" data-i="'+i+'"'+(dn?'':' disabled'+disTip)+'>아래로</button>'
     +'<button type="button" class="ll-btn ll-emini" data-ll-ed="attdel" data-i="'+i+'">빼기</button></li>';
 }
 function llEdUpHtml(u){
   const t=u.state==='wait'?'기다리는 중':u.state==='up'?'올리는 중'+(u.pct?' '+u.pct+'%':''):(u.msg||'');
+  const prog=u.state==='fail'?'':(u.state==='up'&&u.size<=LL_SMALL&&!u.pct?'<progress aria-label="'+escA(u.name)+' 올리기"></progress>':'<progress max="100" value="'+(u.pct||0)+'" aria-label="'+escA(u.name)+' 올리기"></progress>');
   return '<li class="ll-eup ll-eup-'+u.state+'" data-up="'+u.key+'"><span class="ll-ename">'+escA(u.name)+'</span><span class="ll-note">'+mb(u.size)+'</span>'
-    +(u.state==='fail'?'':'<progress max="100" value="'+(u.pct||0)+'" aria-label="'+escA(u.name)+' 올리기"></progress>')
+    +prog
     +'<span class="ll-eupmsg" role="status">'+escA(t)+'</span>'
     +(u.state==='fail'&&u.retry?'<button type="button" class="ll-btn ll-emini" data-ll-ed="upretry" data-up="'+u.key+'">다시</button>':'')
     +(u.state==='fail'?'<button type="button" class="ll-btn ll-emini" data-ll-ed="updel" data-up="'+u.key+'">지우기</button>':'')+'</li>';
@@ -990,17 +1202,29 @@ function llEdUpRow(ed,u){
     if(n){try{n.focus({preventScroll:true})}catch(x){n.focus()}}
   }
 }
+function llEdLoadDesign(ed){
+  if(ed.closed||ed.lkLoading||typeof loadDesign!=='function')return;
+  ed.lkLoading=true;ed.lkLoadErr='';
+  loadDesign({bg:true}).then(ok=>{
+    ed.lkLoading=false;
+    if(!ok)ed.lkLoadErr='설계도서 자료를 불러오지 못했습니다.';
+    if(!ed.closed)llEdArea(ed,'links');
+  }).catch(()=>{ed.lkLoading=false;ed.lkLoadErr='설계도서 자료를 불러오지 못했습니다.';if(!ed.closed)llEdArea(ed,'links')});
+}
 function llEdLinksHtml(ed){
   const M=ed.M,k=ed.lkKind||'project';
   const chips=M.links.map((l,i)=>'<span class="ll-xc"><button type="button" class="ll-xgo" data-ll-ed="lkgo" data-i="'+i+'" title="눌러서 열기">'+escA(llLinkText(l))+'</button>'
     +'<button type="button" class="ll-btn ll-emini" data-ll-ed="lkdel" data-i="'+i+'" aria-label="연결 빼기">×</button></span>').join('');
+  const hidNote=ed.hiddenLinksCount>0?'<div class="ll-note ll-lk-hid">접근 권한 외 연결 '+ed.hiddenLinksCount+'건 숨김 (저장 시 유지)</div>':'';
   const cand=llLinkCands(k,ed);
-  return '<div class="ll-erow ll-xcs">'+(chips||'<span class="ll-note">연결이 없습니다.</span>')+'</div>'
+  return '<div class="ll-erow ll-xcs">'+(chips||'<span class="ll-note">연결이 없습니다.</span>')+'</div>'+hidNote
     +'<div class="ll-erow"><select data-ll-lk="kind" aria-label="연결 종류">'+Object.keys(LL_LKIND).map(x=>'<option value="'+x+'"'+(x===k?' selected':'')+'>'+escA(LL_LKIND[x])+'</option>').join('')+'</select>'
-    +(cand.msg?'<span class="ll-note ll-elkmsg" role="status">'+escA(cand.msg)+'</span>'
-      :'<select data-ll-lk="ref" class="ll-ewide" aria-label="연결 대상">'+cand.html+'</select><button type="button" class="ll-btn ll-emini" data-ll-ed="lkadd">연결 추가</button>')+'</div>';
+    +(cand.needLoad?'<span class="ll-note ll-elkmsg" role="status">'+escA(cand.msg)+'</span>'+(cand.retryBtn?'<button type="button" class="ll-btn ll-emini" data-ll-ed="lkload">다시 불러오기</button>':'')
+      :(cand.showSearch?'<input type="search" class="ll-lkq" data-ll-lk="q" value="'+escA(ed.lkQ||'')+'" placeholder="대상 이름 검색..." aria-label="연결 대상 검색">':'')
+      +'<span class="ll-lkpick">'+(cand.msg?'<span class="ll-note ll-elkmsg" role="status">'+escA(cand.msg)+'</span>'
+        :'<select data-ll-lk="ref" class="ll-ewide" aria-label="연결 대상">'+cand.html+'</select><button type="button" class="ll-btn ll-emini" data-ll-ed="lkadd">연결 추가</button>')+'</span>')+'</div>';
 }
-/** 연결 후보 : 현재 화면이 가진 자료 (일정표 사업 목록 PROJECTS, 설계도서 DS.recs, 레슨스런드 목록). 설계도서 자료가 아직 없으면 고를 수 없다고 안내 */
+/** 연결 후보 : 현재 화면이 가진 자료 (일정표 사업 목록 PROJECTS, 설계도서 DS.recs, 레슨스런드 목록). 설계도서 자료가 아직 없으면 창 안에서 바로 불러온다 */
 function llLinkCands(k,ed){
   const have=new Set(ed.M.links.filter(l=>l.kind===k).map(l=>l.ref));
   let items=[];
@@ -1009,7 +1233,13 @@ function llLinkCands(k,ed){
     .sort((a,b)=>a.site_id<b.site_id?-1:a.site_id>b.site_id?1:a.case_no-b.case_no).map(c=>({ref:c.case_id,project:'',label:'('+pad2(c.case_no)+') '+c.title,grp:(llSite(c.site_id)||{}).name||c.site_id}));
     if(!items.length)return {msg:'연결할 수 있는 사례가 없습니다.'}}
   else{
-    if(typeof DREADY!=='function'||!DREADY()||typeof DS==='undefined')return {msg:'설계도서 자료를 아직 받지 않아 고를 수 없습니다. 설계도서 탭을 한 번 연 뒤 다시 열어 주세요.'};
+    if(typeof DREADY!=='function'||!DREADY()||typeof DS==='undefined'){
+      if(typeof loadDesign==='function'){
+        if(!ed.lkLoading&&!ed.lkLoadErr)setTimeout(()=>llEdLoadDesign(ed),0);
+        return {needLoad:true,retryBtn:!!ed.lkLoadErr,msg:ed.lkLoadErr||'설계도서 자료를 불러오는 중입니다...'};
+      }
+      return {needLoad:true,msg:'설계도서 자료를 아직 받지 않아 고를 수 없습니다. 설계도서 탭을 한 번 연 뒤 다시 열어 주세요.'};
+    }
     const recs=(DS.recs||[]).filter(r=>r&&r.project&&String(r.project).toUpperCase()!=='_LIB'&&llSiteOk(r.kind==='project'?r.id:r.project));
     if(k==='design')items=recs.filter(r=>r.kind==='project').map(r=>({ref:r.id,project:r.id,label:'설계도서 '+r.id}));
     else{const ks=k==='drawing'?['drawing']:['issue','comment'];
@@ -1018,12 +1248,17 @@ function llLinkCands(k,ed){
     if(!items.length)return {msg:'고를 수 있는 '+LL_LKIND[k]+' 기록이 없습니다.'};
   }
   items=items.filter(x=>!have.has(x.ref));
-  if(!items.length)return {msg:'더 연결할 '+LL_LKIND[k]+' 항목이 없습니다.'};
+  const totalAvail=items.length;
+  if(!totalAvail)return {msg:'더 연결할 '+LL_LKIND[k]+' 항목이 없습니다.'};
+  const showSearch=totalAvail>6||!!String(ed.lkQ||'').trim();
+  const q=norm(ed.lkQ||'');
+  if(q)items=items.filter(x=>norm((x.grp||'')+' '+x.label+' '+x.ref).indexOf(q)>=0);
+  if(!items.length)return {showSearch:showSearch,msg:'검색어에 맞는 '+LL_LKIND[k]+' 항목이 없습니다.'};
   ed.lkItems=items;
   let html='',g;
   items.forEach((x,i)=>{if(x.grp!==g){if(g!=null)html+='</optgroup>';if(x.grp!=null)html+='<optgroup label="'+escA(x.grp)+'">';g=x.grp}html+='<option value="'+i+'">'+escA(llCleanTxt(x.label))+'</option>'});
   if(g!=null)html+='</optgroup>';
-  return {html:html};
+  return {html:html,showSearch:showSearch};
 }
 /** 창 본문 이벤트 (같은 id 창을 다시 쓰므로 한 번만 붙이고 지금 열린 LL.ed 로 보낸다) */
 function llEdBind(c){
@@ -1035,7 +1270,7 @@ function llEdBind(c){
   b.addEventListener('compositionend',()=>{const e=cur();if(!e)return;e.comp=false;setTimeout(()=>{if(e.closed||e.comp||!e.areaWait)return;const w=e.areaWait;e.areaWait=null;Object.keys(w).forEach(k=>llEdArea(e,k))},0)});
   b.addEventListener('change',ev=>{const e=cur();if(!e)return;const t=ev.target;
     if(t.classList.contains('ll-efile')){llEdFiles(e,[...(t.files||[])]);t.value='';return}
-    if(t.dataset.llLk==='kind'){e.lkKind=t.value;llEdArea(e,'links');return}
+    if(t.dataset.llLk==='kind'){e.lkKind=t.value;e.lkQ='';llEdArea(e,'links');return}
     llEdInput(e,t)});
   b.addEventListener('click',ev=>{const e=cur();if(!e)return;const x=ev.target.closest('[data-ll-ed]');if(!x||x.disabled)return;llEdAct(e,x.dataset.llEd,x)});
   b.addEventListener('dragover',ev=>{if(!cur())return;ev.preventDefault();const z=b.querySelector('.ll-edrop');if(z)z.classList.add('ll-eon')});   // 창 안 어디에 놓아도 올리기 (브라우저가 파일을 열어 버리지 않게)
@@ -1049,7 +1284,8 @@ function llEdInput(ed,t){
     if(k==='disc'||k==='cause'){const s=new Set(M[k]);if(t.checked)s.add(t.value);else s.delete(t.value);M[k]=llOrd(k==='disc'?LL_DISC:LL_CAUSE,[...s]);return}
     if(k==='type'){if(t.checked){M.type=t.value==='우수사례'?'우수사례':'실패사례';const w=ed.c.body.querySelector('.ll-ebad');if(w)w.hidden=M.type!=='실패사례'}return}
     if(k==='title'||k==='loc'||k==='phase'||k==='sev'||k==='status')M[k]=t.value;return}
-  if(t.dataset.llS){const s=M.secs[i];if(s&&(t.dataset.llS==='h'||t.dataset.llS==='k'||t.dataset.llS==='body'))s[t.dataset.llS]=t.value;return}
+  if(t.dataset.llLk==='q'){ed.lkQ=t.value;const pk=ed.c.body.querySelector('.ll-lkpick');if(pk){const cand=llLinkCands(ed.lkKind||'project',ed);pk.innerHTML=cand.msg?'<span class="ll-note ll-elkmsg" role="status">'+escA(cand.msg)+'</span>':'<select data-ll-lk="ref" class="ll-ewide" aria-label="연결 대상">'+cand.html+'</select><button type="button" class="ll-btn ll-emini" data-ll-ed="lkadd">연결 추가</button>'}return}
+  if(t.dataset.llS){const s=M.secs[i];if(s&&(t.dataset.llS==='h'||t.dataset.llS==='k'||t.dataset.llS==='body')){s[t.dataset.llS]=t.value;if(t.dataset.llS==='k'&&t.value&&!s.h.trim()){s.h=lab(LL_SECK,t.value);const hi=ed.c.body.querySelector('[data-ll-s="h"][data-i="'+i+'"]');if(hi)hi.value=s.h}}return}
   if(t.dataset.llCell){const tb=M.secs[i]&&M.secs[i].tables[+t.dataset.t];const r=tb&&tb[+t.dataset.r];if(!r)return;const c=+t.dataset.c;while(r.length<=c)r.push('');r[c]=t.value;return}
   // T015 fix3 V1R3-01 : 첨부 칸은 data-i 대신 줄의 att id 로 찾는다 (조합 중 다시 그리기를 미룬 사이 번호가 밀려도 같은 첨부)
   if(t.dataset.llA){const a=llEdAttOf(ed,t,i);if(!a||a.type==='table')return;if(t.dataset.llA==='kind'){if(LL_AKIND.indexOf(t.value)>=0)a.kind=t.value}else if(t.dataset.llA==='cap')a.cap=t.value}
@@ -1062,11 +1298,26 @@ function llEdAct(ed,a,x){
   const ncol=t=>Math.max(1,...t.map(r=>r.length));
   switch(a){
     case 'secadd':M.secs.push({h:'',k:'',body:'',tables:[]});llEdArea(ed,'secs');{const f=ed.c.body.querySelector('[data-ll-s="h"][data-i="'+(M.secs.length-1)+'"]');if(f)f.focus()}return;
-    case 'secdel':M.secs.splice(i,1);break;
+    case 'secdel':{
+      if(!sec)return;
+      const hasContent=!!(String(sec.h||'').trim()||String(sec.body||'').trim()||(Array.isArray(sec.tables)&&sec.tables.length));
+      if(hasContent&&typeof uiAsk==='function'){
+        uiAsk('섹션 "'+(sec.h||(i+1)+'번')+'"의 내용을 삭제할까요?',{title:'섹션 빼기',ok:'빼기',danger:true}).then(ok=>{if(ok&&!ed.closed&&M.secs[i]===sec){M.secs.splice(i,1);llEdArea(ed,'secs')}});
+        return;
+      }
+      M.secs.splice(i,1);break}
     case 'secup':if(i>0){M.secs.splice(i-1,0,M.secs.splice(i,1)[0]);llEdArea(ed,'secs',{i:i-1});return}break;   // T015 fix2 V1R2-04 : 초점은 옮긴 섹션의 같은 단추로
     case 'secdn':if(i<M.secs.length-1){M.secs.splice(i+1,0,M.secs.splice(i,1)[0]);llEdArea(ed,'secs',{i:i+1});return}break;
     case 'tbladd':if(sec)sec.tables.push([['',''],['','']]);break;
-    case 'tbldel':if(sec)sec.tables.splice(+x.dataset.t,1);break;
+    case 'tbldel':{
+      if(!sec||!tb)return;
+      const hasCell=tb.some(r=>Array.isArray(r)&&r.some(v=>String(v||'').trim()));
+      if(hasCell&&typeof uiAsk==='function'){
+        const ti=+x.dataset.t;
+        uiAsk('작성된 표 '+(ti+1)+'을(를) 삭제할까요?',{title:'표 빼기',ok:'빼기',danger:true}).then(ok=>{if(ok&&!ed.closed&&sec.tables[ti]===tb){sec.tables.splice(ti,1);llEdArea(ed,'secs')}});
+        return;
+      }
+      sec.tables.splice(+x.dataset.t,1);break}
     case 'rowadd':if(tb)tb.push(Array(ncol(tb)).fill(''));break;
     case 'rowdel':if(tb&&tb.length>1)tb.splice(+x.dataset.r,1);break;
     case 'coladd':if(tb){const n=ncol(tb);tb.forEach(r=>{while(r.length<n)r.push('');r.push('')})}break;
@@ -1074,14 +1325,17 @@ function llEdAct(ed,a,x){
     case 'pick':{const f=ed.c.body.querySelector('.ll-efile');if(f)f.click();return}
     case 'attup':case 'attdn':{const j=a==='attup'?i-1:i+1,sg=llAttSegs(M.atts)[i];if(!sg||!sg.room||j<sg.from||j>=sg.to)return;const t=M.atts[i];M.atts[i]=M.atts[j];M.atts[j]=t;ed.reord=true;llEdArea(ed,'atts');return}   // T015 fix1 V1R1-01 : 같은 slide · 표 사이 구간 밖으로는 안 옮김
     case 'attdel':{const t=M.atts[i];if(!t||t.type==='table')return;M.atts.splice(i,1);llEdArea(ed,'atts');return}   // 표 첨부는 빼기 없음 (서버 보호와 같음)
-    case 'upretry':{const u=ed.up.find(v=>v.key===x.dataset.up);if(u&&u.state==='fail'&&u.retry){u.state='wait';u.msg='';u.pct=0;llEdUpRow(ed,u);llEdPump(ed)}return}
+    case 'upretry':{const u=ed.up.find(v=>v.key===x.dataset.up);if(u&&u.state==='fail'&&u.retry){u.state='wait';u.msg='';u.pct=(u.sess&&u.size)?Math.min(99,Math.round(u.sess.next/u.size*100)):0;llEdUpRow(ed,u);llEdPump(ed)}return}
     case 'updel':{const k=ed.up.findIndex(v=>v.key===x.dataset.up);if(k>=0&&ed.up[k].state==='fail')ed.up.splice(k,1);llEdArea(ed,'atts');return}
     case 'lkdel':M.links.splice(i,1);llEdArea(ed,'links');return;
     case 'lkadd':{const s=ed.c.body.querySelector('[data-ll-lk="ref"]');const it=s&&ed.lkItems?ed.lkItems[+s.value]:null;if(!it)return;
       const nl={kind:ed.lkKind||'project',ref:it.ref,project:it.project||'',label:llCleanTxt(it.label).slice(0,200)};
       if(!llLinkAllowed(nl)){llSay('접근 권한이 없는 현장입니다.',true);return}
-      M.links.push(nl);llEdArea(ed,'links');return}
+      M.links.push(nl);ed.lkQ='';llEdArea(ed,'links');return}
     case 'lkgo':{const l=M.links[i];if(l&&ed.c.close(false))llLinkGo(l);return}   // 고친 것이 있으면 uiWin 의 "저장하지 않은 내용" 띠
+    case 'lkload':{ed.lkLoadErr='';llEdLoadDesign(ed);llEdArea(ed,'links');return}
+    case 'confclose':{ed.showConf=false;llEdArea(ed,'conf');return}
+    case 'confapply':{const cf=ed.conflicts&&ed.conflicts[i];if(!cf)return;M[cf.key]=llClone(cf.theirVal);ed.conflicts.splice(i,1);if(!ed.conflicts.length)ed.showConf=false;llEdDraw(ed);return}
     default:return;
   }
   llEdArea(ed,'secs');
@@ -1106,11 +1360,13 @@ function llEdPump(ed){
     (u.size>LL_SMALL?llUpBig(ed,u):llUpSmall(ed,u)).then(att=>{
       if(ed.closed||ed.gen!==LL.gen)return;
       if(!att||!att.att_id)throw new Error('올린 파일 정보를 받지 못했습니다. [다시] 를 눌러 주세요.');
-      u.state='done';u.pct=100;u.file=null;
+      let localUrl='';
+      if(u.ext!=='pdf'&&u.file){try{localUrl=URL.createObjectURL(u.file);ed.localUrls.push(localUrl)}catch(e){}}
+      u.state='done';u.pct=100;u.file=null;u._thumb=null;
       ed.M.atts.splice(llAttPendAt(ed.M.atts),0,{id:String(att.att_id),type:att.asset_type||(u.ext==='pdf'?'pdf':'image'),kind:LL_AKIND.indexOf(att.kind)>=0?att.kind:(u.ext==='pdf'?'DOC':'PHOTO'),
-        cap:String(att.caption||''),slide:0,seq:0,file:String(att.file||u.name),mime:att.mime||'',pend:true,pn:++LL.upSeq});   // pending : ll_save 의 attachment_ids 로 붙인다. T015 fix1 V1R1-01 : 서버가 놓을 자리 (slide 0 묶음 끝) 에 보인다
+        cap:String(att.caption||''),slide:0,seq:0,file:String(att.file||u.name),mime:att.mime||'',thumbId:String(att.thumb_file_id||att.drive_file_id||''),localUrl:localUrl,pend:true,pn:++LL.upSeq});   // pending : ll_save 의 attachment_ids 로 붙인다. T015 fix1 V1R1-01 : 서버가 놓을 자리 (slide 0 묶음 끝) 에 보인다
       llEdArea(ed,'atts');
-    }).catch(e=>{if(ed.closed)return;const m=llUpErr(e);u.state='fail';u.msg=m.msg;u.retry=m.retry;llEdUpRow(ed,u)})
+    }).catch(e=>{if(ed.closed)return;const m=llUpErr(e);u.state='fail';u.msg=m.msg;u.retry=m.retry;ed.skipFailOnce=false;llEdUpRow(ed,u)})
       .finally(()=>{ed.upAct--;llEdPump(ed)});
   }
 }
@@ -1143,19 +1399,23 @@ async function llUpSmall(ed,u){
   const r=await api('ll_upload',pay,{flow:'Lessons Learned 첨부 올리기'});
   return r&&r.attachment;
 }
-/** 8MB 초과 : ll_up_start 뒤 8MB 조각 순차 (마지막 조각 외 정확히 chunk_size). 실패하면 그 자리에서 [다시] (세션이 끊겼으면 처음부터) */
+/** 8MB 초과 : ll_up_start 뒤 8MB 조각 순차 (마지막 조각 외 정확히 chunk_size). 이미지 썸네일은 마지막 조각에 함께 전송해 카드 로딩 지연을 방지한다 */
 async function llUpBig(ed,u){
+  if(u.ext!=='pdf'&&!u._thumbDone){u._thumb=await llThumb(u.file);u._thumbDone=true}
   let s=u.sess;
   if(!s){
     const pay={site_id:ed.siteId,target:'attachment',kind:u.ext==='pdf'?'DOC':'PHOTO',caption:'',name:u.name,size:u.size};if(ed.caseId)pay.case_id=ed.caseId;
+    if(u._thumb){pay.width=u._thumb.w;pay.height=u._thumb.h}
     const r=await api('ll_up_start',pay,{flow:'Lessons Learned 첨부 올리기'});
     if(!r||!r.upload_id)throw new Error('올리기를 시작하지 못했습니다.');
     s=u.sess={id:r.upload_id,cs:Number(r.chunk_size)||LL_SMALL,next:0}}
   while(s.next<u.size){
     if(ed.closed||ed.gen!==LL.gen)throw new Error('창을 닫아 올리기를 멈췄습니다.');
     const end=Math.min(u.size,s.next+s.cs),data=await llB64(u.file.slice(s.next,end));
+    const cpay={upload_id:s.id,start:s.next,data:data};
+    if(end>=u.size&&u._thumb&&u._thumb.data)cpay.thumb_data=u._thumb.data;
     let r;
-    try{r=await api('ll_up_chunk',{upload_id:s.id,start:s.next,data:data},{flow:'Lessons Learned 첨부 올리기',bg:true})}
+    try{r=await api('ll_up_chunk',cpay,{flow:'Lessons Learned 첨부 올리기',bg:true})}
     catch(e){if(e&&e.code==='LL_BAD_INPUT'){u.sess=null;if(!(e.resp&&e.resp.field==='data'))e.restart=true}throw e}   // 세션 만료 · 순서 어긋남 = 처음부터. T015 fix2 V1R2-05 : field 'data' (내용 · 조각 크기) 는 다시 올려도 같은 실패라 서버 문구 그대로 · [다시] 없음
     if(r&&r.done){u.sess=null;return r.attachment}
     const nx=Number(r&&r.next);s.next=nx>s.next&&nx<=u.size?nx:end;
@@ -1193,10 +1453,43 @@ function llEdPayload(ed){
   const pay={item:item};if(ed.caseId&&ed.base)pay.baseVersion=ed.base;
   return pay;
 }
+function llEdFieldStr(k,v){
+  if(k==='disc')return (v||[]).map(x=>lab(LL_DISC,x)).join(', ');
+  if(k==='phase')return v?lab(LL_PHASE,v):'';
+  if(k==='sev')return v?lab(LL_SEV,v):'';
+  if(k==='cause')return (v||[]).map(x=>lab(LL_CAUSE,x)).join(', ');
+  if(k==='status')return v==='draft'?'임시 저장':'게시';
+  if(k==='secs')return (v||[]).map((s,i)=>'['+(i+1)+'] '+(s.h||'(제목 없음)')+'\n'+(s.body||'')+(s.tables&&s.tables.length?'\n(표 '+s.tables.length+'개)':'')).join('\n\n');
+  if(k==='links')return (v||[]).map(llLinkText).join('\n');
+  return String(v||'');
+}
+function llEdCopy(ed){
+  const M=ed.M,lines=['제목 : '+M.title,'구분 : '+M.type,'상태 : '+(M.status==='draft'?'임시 저장':'게시')];
+  if(M.loc)lines.push('위치 : '+M.loc);
+  if(M.disc.length)lines.push('공종 : '+llEdFieldStr('disc',M.disc));
+  if(M.phase)lines.push('단계 : '+llEdFieldStr('phase',M.phase));
+  if(M.type==='실패사례'&&M.sev)lines.push('심각도 : '+llEdFieldStr('sev',M.sev));
+  if(M.type==='실패사례'&&M.cause.length)lines.push('원인 : '+llEdFieldStr('cause',M.cause));
+  if(M.secs.length)lines.push('\n[본문]\n'+llEdFieldStr('secs',M.secs));
+  if(M.links.length)lines.push('\n[연결]\n'+llEdFieldStr('links',M.links));
+  const txt=lines.join('\n');
+  if(typeof copyText==='function')copyText(txt,'내 입력을 복사했습니다.');
+  else if(navigator.clipboard)navigator.clipboard.writeText(txt).then(()=>llSay('내 입력을 복사했습니다.')).catch(()=>{});
+}
 async function llEdSave(ed){
   if(ed.closed)return false;
   if(ed.up.some(u=>u.state==='wait'||u.state==='up'))return {ok:false,error:'파일을 올리는 중입니다. 다 올라간 뒤 저장해 주세요.'};
   if(ed.stale){llEdStaleBand(ed);return false}   // 같은 판으로 다시 보내지 않는다 ([새로 고침] 먼저)
+  const fails=ed.up.filter(u=>u.state==='fail');
+  if(fails.length&&!ed.skipFailOnce){
+    const btns=[];
+    if(fails.some(u=>u.retry))btns.push({text:'실패 파일 다시 올리기',cls:'primary',onClick:()=>{ed.c.hideBand();fails.forEach(u=>{if(u.retry){u.state='wait';u.msg='';u.pct=(u.sess&&u.size)?Math.min(99,Math.round(u.sess.next/u.size*100)):0;llEdUpRow(ed,u)}});llEdPump(ed)}});
+    btns.push({text:'실패 제외하고 저장',cls:btns.length?'':'primary',onClick:()=>{ed.skipFailOnce=true;ed.c.hideBand();ed.c.save()}});
+    btns.push({text:'취소',onClick:()=>ed.c.hideBand()});
+    ed.c.showBand('업로드에 실패한 파일 '+fails.length+'건이 있습니다. 실패 파일을 제외하고 저장할까요?','warn',btns);
+    return false;
+  }
+  ed.skipFailOnce=false;
   const title=ed.M.title.trim();
   if(!title||title.length>200)return {ok:false,error:'제목을 1~200자로 써 주세요.',field:ed.c.body.querySelector('[data-ll-m="title"]')};
   const pay=llEdPayload(ed);
@@ -1216,22 +1509,28 @@ async function llEdSave(ed){
 function llEdStaleBand(ed){
   const e=ed.stale&&ed.stale.e;
   ed.c.showBand(llStaleMsg(e)+' [새로 고침] 을 누르면 새 판을 받고, 내가 고친 칸과 올린 첨부는 그대로 다시 얹습니다.','bad',
-    [{text:'새로 고침',cls:'primary',onClick:async ev=>{const b=ev&&ev.currentTarget;if(b)b.disabled=true;try{await llEdRefresh(ed)}finally{if(b&&b.isConnected)b.disabled=false}}}]);
+    [{text:'새로 고침',cls:'primary',onClick:async ev=>{const b=ev&&ev.currentTarget;if(b)b.disabled=true;try{await llEdRefresh(ed)}finally{if(b&&b.isConnected)b.disabled=false}}},
+     {text:'내 입력 복사',onClick:()=>llEdCopy(ed)}]);
 }
 /** STALE 충돌 복원 : 서버 최신본을 받아, 내가 고친 칸만 다시 얹고 나머지는 새 값. 첨부 = 새 목록 - 내가 뺀 것 + 내 구분 · 설명 + 방금 올린 pending (att_id 재바인딩) */
 async function llEdRefresh(ed){
   if(!ed.caseId||ed.closed)return;
   let r;
   try{r=await api('ll_get',{case_id:ed.caseId,fresh:true},{flow:'Lessons Learned 사례'})}
-  catch(e){if(!ed.closed)ed.c.showBand(((e&&e.message)||'새 판을 받지 못했습니다.')+' 쓰던 내용은 그대로 있습니다.','bad',[{text:'새로 고침',cls:'primary',onClick:()=>llEdRefresh(ed)}]);return}
+  catch(e){if(!ed.closed)ed.c.showBand(((e&&e.message)||'새 판을 받지 못했습니다.')+' 쓰던 내용은 그대로 있습니다.','bad',[{text:'새로 고침',cls:'primary',onClick:()=>llEdRefresh(ed)},{text:'내 입력 복사',onClick:()=>llEdCopy(ed)}]);return}
   if(ed.closed)return;
   const it=r&&r.item;
-  if(!it||it.status==='archived'||!llCanEdit(it)){ed.c.showBand('이 사례는 보관되었거나 고칠 수 없게 되었습니다. 쓰던 내용을 옮겨 적은 뒤 닫아 주세요.','bad');return}
+  if(!it||it.status==='archived'||!llCanEdit(it)){ed.c.showBand('이 사례는 보관되었거나 고칠 수 없게 되었습니다. 아래 버튼으로 쓰던 내용을 복사한 뒤 닫아 주세요.','bad',[{text:'내 입력 복사',cls:'primary',onClick:()=>llEdCopy(ed)}]);return}
   LL.detail[it.case_id]=it;LL.detailFor[it.case_id]=Number(it.version);llPatchCase(it);llXFill();
-  const N=llModelOf(it),M=ed.M,O=ed.orig,theirs=[];
+  const N=llModelOf(it),M=ed.M,O=ed.orig,theirs=[],conflicts=[];
+  const rawLks=Array.isArray(it.links)?it.links:[];
+  ed.hiddenLinksCount=Math.max(Number(it.hidden_links_count)||0,rawLks.length-N.links.length);
   const NAMES={type:'구분',title:'제목',loc:'위치',disc:'공종',phase:'단계',sev:'심각도',cause:'원인',status:'상태',secs:'본문 섹션',links:'연결'};
   Object.keys(NAMES).forEach(k=>{const mine=llJ(M[k])!==llJ(O[k]),their=llJ(N[k])!==llJ(O[k]);
-    if(their)theirs.push(NAMES[k]+(mine?' (내 입력 유지)':''));
+    if(their){
+      theirs.push(NAMES[k]+(mine?' (내 입력 유지)':''));
+      if(mine&&llJ(M[k])!==llJ(N[k]))conflicts.push({key:k,name:NAMES[k],mineText:llEdFieldStr(k,M[k]),theirText:llEdFieldStr(k,N[k]),theirVal:llClone(N[k])});
+    }
     if(!mine)M[k]=llClone(N[k])});
   const oBy={};O.atts.forEach(a=>{oBy[a.id]=a});
   const myDel=O.atts.filter(a=>!a.pend&&!M.atts.some(x=>x.id===a.id)).map(a=>a.id),myEd={};
@@ -1239,7 +1538,7 @@ async function llEdRefresh(ed){
   // T015 fix4 V1R4-01 : 내 pending 이 새 판에 이미 붙어 있으면 (응답만 끊긴 내 저장) 새 판 항목 한 줄로 두고 내 구분 · 설명을 얹는다 (같은 id 두 줄 금지)
   const myP={};M.atts.forEach(a=>{if(a.pend)myP[a.id]=a});
   if(llJ(N.atts.filter(a=>!myP[a.id]).map(a=>[a.id,a.kind,a.cap]))!==llJ(O.atts.filter(a=>!a.pend).map(a=>[a.id,a.kind,a.cap])))theirs.push('첨부');
-  const L=N.atts.filter(a=>myDel.indexOf(a.id)<0).map(a=>myEd[a.id]?Object.assign({},a,{kind:myEd[a.id].kind,cap:myEd[a.id].cap}):myP[a.id]?Object.assign({},a,{kind:myP[a.id].kind,cap:myP[a.id].cap}):a);
+  const L=N.atts.filter(a=>myDel.indexOf(a.id)<0).map(a=>myEd[a.id]?Object.assign({},a,{kind:myEd[a.id].kind,cap:myEd[a.id].cap}):myP[a.id]?Object.assign({},a,{kind:myP[a.id].kind,cap:myP[a.id].cap,localUrl:myP[a.id].localUrl||''}):a);
   // T015 fix1 V1R1-02 : 방금 올린 첨부는 slide 0 묶음 끝, 그 뒤 구간마다 내 순서를 다시 얹는다 (새 판에만 있는 것은 구간 끝)
   const mine=M.atts.map(a=>a.id),myIdx={},oIdx={};mine.forEach((id,k)=>{myIdx[id]=k});O.atts.forEach((a,k)=>{if(!a.pend)oIdx[a.id]=k});
   L.splice(llAttPendAt(L),0,...M.atts.filter(a=>a.pend&&!N.atts.some(x=>x.id===a.id)));
@@ -1256,9 +1555,13 @@ async function llEdRefresh(ed){
   const lostOrd=ed.reord&&llJ(mine.filter(id=>L.some(a=>a.id===id)))!==llJ(L.map(a=>a.id).filter(id=>myIdx[id]!=null));
   M.atts=L;
   ed.orig=N;ed.raw=llClone(Array.isArray(it.sections)?it.sections:[]);ed.base=Number(it.version)||ed.base;ed.stale=null;
+  ed.conflicts=conflicts;ed.showConf=conflicts.length>0;
   ed.c.setStatus('판 '+ed.base);
   llEdDraw(ed);
-  ed.c.showBand('새 판을 받았습니다. 내가 고친 칸과 올린 첨부는 그대로 두었습니다'+(theirs.length?' (다른 사람이 바꾼 곳 : '+theirs.join(', ')+')':'')+'.'+(lostOrd?' 첨부 순서는 새 판 순서로 바뀐 곳이 있습니다.':'')+' 확인 뒤 다시 저장해 주세요.','warn');
+  const bBtns=[];
+  if(conflicts.length)bBtns.push({text:'상대방 변경 비교 ('+conflicts.length+')',cls:'primary',onClick:()=>{ed.showConf=!ed.showConf;llEdArea(ed,'conf')}});
+  bBtns.push({text:'내 입력 복사',onClick:()=>llEdCopy(ed)});
+  ed.c.showBand('새 판을 받았습니다. 내가 고친 칸과 올린 첨부는 그대로 두었습니다'+(theirs.length?' (다른 사람이 바꾼 곳 : '+theirs.join(', ')+')':'')+'.'+(lostOrd?' 첨부 순서는 새 판 순서로 바뀐 곳이 있습니다.':'')+' 확인 뒤 다시 저장해 주세요.','warn',bBtns);
   if(typeof view!=='undefined'&&view==='lessons')llRender(true);
 }
 
@@ -1345,12 +1648,14 @@ function llBind(){
     if(act){const a=act.dataset.llAct;
       if(a==='retry'){LL.err='';LL.errCode='';llRender();llLoad(true);return}
       if(a==='autosetup'){llRunAutoSetup();return}
-      if(a==='home'){LL.xf=null;llGo({s:null,no:null});return}   // T015 : 현장 선택으로 가면 연결 거르기 풀기
-      if(a==='list'){llGo({s:LL.route.s,no:null});return}
+      if(a==='home'){LL.xf=null;LL.from='site';llGo({s:null,no:null});return}   // T015 : 현장 선택으로 가면 연결 거르기 풀기
+      if(a==='backfrom'){llGo({s:null,no:null},{restore:true});return}   // LL-UX-02 : 전 현장 검색 / 연결 사례 목록으로 복귀
+      if(a==='list'){LL.from='site';llGo({s:LL.route.s,no:null},{restore:true});return}
       if(a==='dretry'){const c=llCasesOf(LL.route.s).find(x=>x.case_no===LL.route.no);if(c){delete LL.detailErr[c.case_id];llRender()}return}
       if(a==='gclr'){LL.gq='';try{sessionStorage.setItem('ll-gq','')}catch(x){}llRender();const i=document.getElementById('ll-gq');if(i)i.focus();return}
       if(a==='clr'){const f=llFilt(LL.route.s);f.q='';llFiltSave(LL.route.s);const i=document.getElementById('ll-q');if(i)i.value='';llRenderList(root,llSite(LL.route.s),true);if(i)i.focus();return}
       if(a==='freset'){const s=LL.route.s;LL.f[s]={q:'',type:[],disc:[],phase:[]};llFiltSave(s);llRender();return}
+      if(a==='incunc'){const s=LL.route.s,f=llFilt(s);if(f.disc.length&&f.disc.indexOf(LL_NONE)<0)f.disc.push(LL_NONE);if(f.phase.length&&f.phase.indexOf(LL_NONE)<0)f.phase.push(LL_NONE);llFiltSave(s);llRenderList(root,llSite(s),true);return}
       // T015 : 쓰기 단추
       const D=root._llDetail;
       if(a==='edit'){if(D&&D.d)llEdit(D.d.site_id||LL.route.s,D.d);return}
@@ -1374,20 +1679,27 @@ function llBind(){
       if(kw.dataset.llKw==='g'){LL.gq=v;try{sessionStorage.setItem('ll-gq',v)}catch(x){}llRender()}
       else{const f=llFilt(LL.route.s);f.q=v;llFiltSave(LL.route.s);const i=document.getElementById('ll-q');if(i)i.value=v;llRenderList(root,llSite(LL.route.s),true)}
       return}
+    const mr=t.closest('[data-ll-mretry]');
+    if(mr){const v=String(mr.dataset.llMretry||''),p=v.indexOf(':');if(p>0)llRetryMedia(v.slice(0,p),v.slice(p+1));return}
+    const dc=t.closest('[data-ll-dlcancel]');
+    if(dc){llDlCancel(dc.dataset.llDlcancel);return}
     const dl=t.closest('[data-ll-dl]');
     if(dl){const s=llSite(dl.dataset.llDl);if(s&&s.pptx)llDownload({target:'pptx',site_id:s.site_id,fileId:s.pptx.file_id},s.pptx.name,dl,dl.parentNode.querySelector('.ll-dls'));return}
     const at=t.closest('[data-ll-att]');
-    if(at){llDownload({target:'attachment',att_id:at.dataset.llAtt},'',at,at.parentNode.querySelector('.ll-dls'));return}
+    if(at){llDownload({target:'attachment',att_id:at.dataset.llAtt,fileId:at.dataset.llFid||''},at.dataset.llFnm||'',at,at.parentNode.querySelector('.ll-dls'));return}
     const z=t.closest('[data-ll-lb]');
     if(z){llLbOpen(z.dataset.llLb,+z.dataset.llI,z);return}
     const go=t.closest('[data-ll-go]');
     if(go){llGo({s:LL.route.s,no:+go.dataset.llGo});return}
     const card=t.closest('.ll-card');
     if(card){const s=card.dataset.llSite,no=+card.dataset.llNo;
-      if(LL.route&&!LL.route.s&&LL.gq.trim()){const f=llFilt(s);f.q=LL.gq;f.type=[];f.disc=[];f.phase=[];llFiltSave(s)}   // 전체 검색에서 들어가면 그 낱말을 현장 검색에 넘긴다
+      if(LL.route&&!LL.route.s){
+        LL.from=LL.xf?'xf':(LL.gq.trim()?'global':'site');
+        LL.detailQ=LL.gq.trim();   // LL-UX-02 : 현장 저장 필터를 덮어쓰지 않고 상세 하이라이트용 임시 검색어만 보관
+      }else{LL.from='site';LL.detailQ=''}
       llGo({s:s,no:no});return}
     const op=t.closest('.ll-open');
-    if(op){llGo({s:op.dataset.llSite,no:null});return}
+    if(op){LL.from='site';LL.detailQ='';llGo({s:op.dataset.llSite,no:null});return}
   });
   root.addEventListener('input',e=>{
     const t=e.target;
@@ -1400,13 +1712,21 @@ function llBind(){
   root.addEventListener('submit',e=>{if(e.target.closest('[data-ll-form]'))e.preventDefault()});
   root.addEventListener('keydown',e=>{if(e.key==='Escape'&&(e.target.id==='ll-q'||e.target.id==='ll-gq')&&e.target.value){e.preventDefault();e.stopPropagation();const b=e.target.parentNode.querySelector('.ll-clr');if(b)b.click()}});
   const cr=document.getElementById('llcrumb');
-  if(cr)cr.addEventListener('click',e=>{const b=e.target.closest('[data-ll-crumb]');if(!b)return;if(b.dataset.llCrumb==='home')llGo({s:null,no:null});else if(LL.route)llGo({s:LL.route.s,no:null})});
+  if(cr)cr.addEventListener('click',e=>{const b=e.target.closest('[data-ll-crumb]');if(!b)return;if(b.dataset.llCrumb==='home'){LL.xf=null;LL.from='site';llGo({s:null,no:null})}else if(LL.route){LL.from='site';llGo({s:LL.route.s,no:null})}});
   const tab=document.getElementById('tabLL');if(tab)tab.addEventListener('click',()=>llShow());
   window.addEventListener('hashchange',llOnHash);
   window.addEventListener('keydown',e=>{
     if(typeof view==='undefined'||view!=='lessons')return;
     if(LL.lb){const lbe=document.getElementById('ll-lb');if(!lbe||lbe.hidden||!document.contains(lbe)){LL.lb=null}}   // T014 1바퀴 V1R1-02 : 화면에 없는 크게 보기가 키를 붙잡지 않게
-    if(LL.lb){if(e.key==='Escape'){e.preventDefault();e.stopPropagation();llLbClose()}else if(e.key==='ArrowLeft'){e.preventDefault();llLbStep(-1)}else if(e.key==='ArrowRight'){e.preventDefault();llLbStep(1)}else if(e.key==='Tab'){e.preventDefault();const bs=['ll-lbx','ll-lbp','ll-lbn'].map(i=>document.getElementById(i)).filter(b=>b&&!b.hidden),k=bs.indexOf(document.activeElement);const n=bs[(k+(e.shiftKey?-1:1)+bs.length)%bs.length];if(n)n.focus()}return}
+    if(LL.lb){
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();llLbClose()}
+      else if(e.key==='ArrowLeft'){e.preventDefault();llLbStep(-1)}
+      else if(e.key==='ArrowRight'){e.preventDefault();llLbStep(1)}
+      else if(e.key==='+'||e.key==='='){e.preventDefault();llLbToggleZoom(null,true)}
+      else if(e.key==='-'||e.key==='0'){e.preventDefault();llLbToggleZoom(null,false)}
+      else if(e.key===' '&&!(document.activeElement&&document.activeElement.tagName==='BUTTON')){e.preventDefault();llLbToggleZoom(null)}
+      else if(e.key==='Tab'){e.preventDefault();const bs=['ll-lbz','ll-lbx','ll-lbp','ll-lbn','ll-lbretry'].map(i=>document.getElementById(i)).filter(b=>b&&!b.hidden),k=bs.indexOf(document.activeElement);const n=bs[(k+(e.shiftKey?-1:1)+bs.length)%bs.length];if(n)n.focus()}
+      return}
     if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
     if(document.querySelector('dialog[open]'))return;
     const a=document.activeElement||{};if(/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName||'')||a.isContentEditable)return;
@@ -1416,10 +1736,10 @@ function llBind(){
 function llRenderPickBody(){   // 전체 검색 입력 중에는 머리 (검색 칸) 는 두고 결과만 다시 그린다
   const root=llRoot(),m=document.getElementById('ll-gres');if(!root||!m)return;
   const tmp=document.createElement('div');
-  llRenderPick(tmp);const nm=tmp.querySelector('#ll-gres');if(nm){m.innerHTML=nm.innerHTML;llHydrate(m)}
+  llRenderPick(tmp);const nm=tmp.querySelector('#ll-gres');if(nm){m.innerHTML=nm.innerHTML;llHydrate(m);llSyncDlUi()}
 }
 
-window.llSyncTab=llSyncTab;window.llSetBoot=llSetBoot;window.llReset=llReset;window.llNavUrl=llNavUrl;window.llRouteKey=llRouteKey;
+window.llSyncTab=llSyncTab;window.llSyncPerm=llSyncPerm;window.llSetBoot=llSetBoot;window.llReset=llReset;window.llNavUrl=llNavUrl;window.llRouteKey=llRouteKey;
 window.llFromNav=llFromNav;window.llShow=llShow;window.llGo=llGo;window.llParse=llParse;window.llSrc=llSrc;window.llLbClose=llLbClose;
 window.llXChip=llXChip;window.llXSet=llXSet;window.llXFill=llXFill;window.llXGo=llXGo;window.llEdit=llEdit;window.llLinkGo=llLinkGo;window.llSiteEdit=llSiteEdit;   // T015 : 일정표 · 설계도서 ⇄ 칩, 시험용 창 열기
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',llBind);else llBind();

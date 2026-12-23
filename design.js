@@ -708,7 +708,7 @@ function dCrumb(P){const c=$('dcrumb'),r=$('dcrumbR');if(!c)return;c.innerHTML='
   r.append(el('span','note',esc((P.name||'')+(P.org&&P.org!=='사내'?' ('+P.org+')':'')+' · '+(P.role||''))));
   r.append(dBtn('새로 고침','',async()=>{await loadDesign({fresh:true});renderDesign()},'서버: '+(DS.ver||'')));
 }
-function dGo(page,site,sub){DS.page=page;if(page!=='site'&&DS.drwAsOf&&DS.site&&!DS._asOfSite)DS._asOfSite=DS.site;if(site!==undefined&&site!==null){if((DS.site&&site!==DS.site)||(DS._asOfSite&&site!==DS._asOfSite)){DS.drwAsOf='';DS._asOfSite=''}DS.site=site}if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
+function dGo(page,site,sub){const prevSite=DS.site;DS.page=page;if(page!=='site'&&DS.drwAsOf&&DS.site&&!DS._asOfSite)DS._asOfSite=DS.site;if(site!==undefined&&site!==null){if((DS.site&&site!==DS.site)||(DS._asOfSite&&site!==DS._asOfSite)){DS.drwAsOf='';DS._asOfSite=''}if(prevSite&&site!==prevSite){DS.pq='';DS.pst='전체';DS.sq='';DS.sst='전체';DS.sdc='전체';DS.drwHist=false;['drw','issue','comment','chg','ovr','cov'].forEach(k=>{delete DS['f_'+k]})}DS.site=site}if(sub)DS.sub=sub;if(page==='site'&&DS.site)(DS.subOf=DS.subOf||{})[DS.site]=DS.sub;renderDesign();if(typeof navPush==='function')navPush();$('design').scrollTop=0}
 
 /* ---------- 바깥 틀 ---------- */
 function renderDesign(){
@@ -720,8 +720,11 @@ function renderDesign(){
   const box=$('design');box.innerHTML='';
   const P=dP();
   if(D_ADMIN[DS.page]&&P.all){dCrumb(P);const nv=el('div','dnav dadmin');nv.append(dBtn('← 돌아가기','',()=>adminBack()),el('h2','','관리자 · '+D_ADMIN[DS.page]),el('span','grow'));
-    const sw=el('div','tabs');Object.keys(D_ADMIN).forEach(k=>{const b=dBtn(D_ADMIN[k],'',()=>showAdmin(k));b.setAttribute('aria-pressed',String(DS.page===k));sw.append(b)});nv.append(sw);box.append(nv);
+    const sw=el('div','tabs');Object.keys(D_ADMIN).forEach(k=>{const b=dBtn(D_ADMIN[k],'',()=>showAdmin(k));b.setAttribute('aria-pressed',String(DS.page===k));sw.append(b)});nv.append(sw);
+    if(typeof showRevLog==='function')nv.append(dBtn('리비전 로그','',()=>showRevLog(),'차수별 배포 기록 · 화면/서버 버전 정합 · 운영 메모'));
+    box.append(nv);
     return DS.page==='keys'?dKeysPage(box):DS.page==='access'?dAccessPage(box):dAiUsagePage(box)}
+  if(P.external&&DS.page==='list'&&!DS._extAutoEntered&&(DS.recs||[]).length){const ss=dSites();if(ss.length===1){DS._extAutoEntered=true;DS.page='site';DS.site=ss[0].id;DS.sub=DS.sub||'overview'}}
   dCrumb(P);
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
     if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','구글 시트 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));box.append(e);return}
@@ -755,8 +758,8 @@ function dSiteStats(site){
   pm.concat(sb).forEach(r=>{const l=dLimit(r.data);if(l&&l>=t&&D_DONE.indexOf(r.data.status)<0)cand.push({d:l,label:r.data.title,per:!r.data.targetDate&&r.data.targetPeriod})});
   st.forEach(r=>{if(!r.data.finalCompletedDate&&r.data.finalTargetDate&&r.data.finalTargetDate>=t)cand.push({d:r.data.finalTargetDate,label:dStageName(r.data.stage)+' 최종 목표'})});
   cand.sort((a,b)=>a.d<b.d?-1:1);
-  const ci=dCurInfo(st,site),dst=D_STAGE_LIST.map(z=>st.find(r=>r.data.stage===z[0]&&dStageDiff(r.data))).filter(Boolean);   // T006 S-01 · S-03
-  return {pm,sb,st,iss,draw:dBy(site,'drawing'),finDate:dFinalSet(site).lastDate,   // T005: 최종도면 갱신일
+  const ci=dCurInfo(st,site),dst=D_STAGE_LIST.map(z=>st.find(r=>r.data.stage===z[0]&&dStageDiff(r.data))).filter(Boolean),fs=dFinalSet(site);   // T006 S-01 · S-03 · UX-03
+  return {pm,sb,st,iss,draw:dBy(site,'drawing'),finDate:fs.lastDate,finCnt:fs.finals.length,waitCnt:fs.waitList.length,noNumCnt:fs.noNumberList.length,siteWarnCnt:fs.siteWarn.length,   // T005 · UX-03
     ok:pm.filter(r=>r.data.status==='승인').length,supp:pm.filter(r=>['보완 요청','재접수'].indexOf(r.data.status)>=0).length,
     late:pm.concat(sb).filter(r=>dLate(r.data)).length,open:iss.filter(r=>r.data.status!=='종결').length,
     wait:sb.filter(r=>['접수','검토 중','재제출'].indexOf(r.data.status)>=0).length,
@@ -764,36 +767,65 @@ function dSiteStats(site){
 }
 function dKpis(items){const g=el('div','dkpis');items.forEach(([k,v,sub,cls,fn])=>{const n=el(fn?'button':'div','kpi '+(cls||''));if(fn){n.type='button';n.onclick=fn}n.append(el('span','',esc(k)),el('b','c',esc(String(v))));if(sub)n.append(el('span','dsub',esc(sub)));g.append(n)});return g}
 function dList(box){
-  const sites=dSites();
-  const all=sites.map(s=>dSiteStats(s.id));const sum=k=>all.reduce((a,x)=>a+x[k],0);
+  const sites=dSites(),ext=!!dP().external,stf=dStaff();
+  const all=sites.map(s=>dSiteStats(s.id));
   const hero=el('div','dhero');hero.append(el('h2','','도서에서 승인까지, 현장별로 이어지는 하나의 기준'),el('div','note','설계단계 · 인허가 · 도면검토를 함께 추적합니다.'));box.append(hero);
-  box.append(dKpis([['인허가 보완 대기',sum('supp'),'보완 요청·재접수 항목',sum('supp')?'warn':''],['목표 기한 경과',sum('late'),'월·분기 목표는 말일 기준',sum('late')?'bad':''],
-    ['미해결 검토의견',sum('open'),'실제 등록된 오류·의견',sum('open')?'warn':''],['승인서 확인 완료',sum('ok'),'승인 증빙을 확인한 건수','']]));
+  const kpiWrap=el('div');box.append(kpiWrap);
   const fb=el('div','dfilter');
   const q=el('input');q.type='search';q.placeholder='현장명, 위치, 검토 과제 검색';q.value=DS.q;q.setAttribute('aria-label','현장 검색');q.oninput=()=>{DS.q=q.value;draw()};
   const cs=el('select');cs.setAttribute('aria-label','현장 유형');['전체','복합개발','공동주택','신도시','인프라'].forEach(c=>{const o=el('option');o.value=c;o.textContent=c;cs.append(o)});cs.value=DS.cat;cs.onchange=()=>{DS.cat=cs.value;draw()};
   const rl=el('label','note');const rc=el('input');rc.type='checkbox';rc.checked=DS.ref;rc.onchange=()=>{DS.ref=rc.checked;draw()};rl.append(rc,document.createTextNode(' 참고 현장 포함'));
-  fb.append(q,cs,rl);box.append(fb);
+  if(!(ext&&sites.length<=1)){fb.append(q,cs,rl);box.append(fb)}
+  const fbar=el('div','dfiltinfo');box.append(fbar);
   const g=el('div','dgrid');box.append(g);
+  const resetF=()=>{DS.q='';DS.cat='전체';DS.kpiFilter='';q.value='';cs.value='전체';draw()};
+  const toggleKpi=k=>{DS.kpiFilter=DS.kpiFilter===k?'':k;draw()};
   function draw(){
-    g.innerHTML='';const qq=DS.q.trim().toLowerCase();
-    sites.forEach((s,i)=>{const d=s.data;
-      if(d.referenceOnly&&!DS.ref)return;
+    const visIdx=[];sites.forEach((s,i)=>{if(!s.data.referenceOnly||DS.ref)visIdx.push(i)});
+    const sum=k=>visIdx.reduce((a,i)=>a+all[i][k],0);
+    const kf=DS.kpiFilter||'';
+    const kpis=dKpis([
+      ['인허가 보완 대기',sum('supp'),'보완 요청·재접수 (클릭 필터)',sum('supp')?'warn':'',()=>toggleKpi('supp')],
+      ['목표 기한 경과',sum('late'),'월·분기 목표 말일 기준 (클릭 필터)',sum('late')?'bad':'',()=>toggleKpi('late')],
+      ['미해결 검토의견',sum('open'),'실제 등록된 오류·의견 (클릭 필터)',sum('open')?'warn':'',()=>toggleKpi('open')],
+      ['승인서 확인 완료',sum('ok'),'승인 증빙 확인 건수 (클릭 필터)','',()=>toggleKpi('ok')]
+    ]);
+    const kKeys=['supp','late','open','ok'];
+    [...kpis.querySelectorAll('button.kpi')].forEach((b,idx)=>{b.setAttribute('aria-pressed',String(kf===kKeys[idx]))});
+    kpiWrap.replaceChildren(kpis);
+    g.innerHTML='';const qq=DS.q.trim().toLowerCase();let shown=0;
+    visIdx.forEach(i=>{const s=sites[i],d=s.data,x=all[i];
       if(DS.cat!=='전체'&&d.category!==DS.cat)return;
+      if(kf&&!(x[kf]>0))return;
       if(qq&&![s.id,d.name,d.subtitle,d.location,d.focus,d.description].join(' ').toLowerCase().includes(qq))return;
-      const x=all[i];const c=el('button','dcard dsite');c.type='button';c.onclick=()=>dGo('site',s.id,'overview');
+      shown++;
+      const c=el('button','dcard dsite');c.type='button';c.onclick=()=>dGo('site',s.id,'overview');
       c.append(dImgBox(d,s.id,false));   // T006 S-04: 이미지가 없거나 못 받으면 머리글자 기본 그림
       const h3=el('h3');h3.append(document.createTextNode(d.name||s.id),el('span','mono',esc(s.id)));if(d.referenceOnly)h3.append(dTag('참고 현장','na'));if(dIsOptSaving(s.id)||dSiteHasOptSaving(s.id))h3.append(el('span','opt-saving','저장 중'));c.append(h3);
       c.append(el('div','note',esc([d.subtitle,d.location].filter(Boolean).join(' · '))));
-      const ch=el('div','dchips');ch.append(dTag('인허가 '+x.pm.length),dTag('보완 '+x.supp,x.supp?'warn':''),dTag('등록도서 '+x.draw.length),dTag('최종도면 갱신 '+(x.finDate||'없음'),x.finDate?'':'na'),dTag('미해결 의견 '+x.open,x.open?'warn':''),dTag('현재 '+x.cur));c.append(ch);
+      const ch=el('div','dchips');ch.append(dTag('인허가 '+x.pm.length),dTag('보완 '+x.supp,x.supp?'warn':''),dTag('최종도면 '+x.finCnt+(x.draw.length!==x.finCnt?' / 전체 '+x.draw.length:'')),dTag('최종도면 갱신 '+(x.finDate||'없음'),x.finDate?'':'na'),dTag('미해결 의견 '+x.open,x.open?'warn':''),dTag('현재 '+x.cur));
+      if(x.waitCnt)ch.append(dTag('접수 대기 '+x.waitCnt,'warn'));
+      if(x.siteWarnCnt)ch.append(dTag('배포 경고 '+x.siteWarnCnt,'warn'));
+      if(stf&&x.noNumCnt)ch.append(dTag('번호 미입력 '+x.noNumCnt,'chk'));
+      c.append(ch);
       c.append(el('div','dnext',esc(x.next?'다음 '+(x.next.per?dPeriodLabel(x.next.d.slice(0,7)):x.next.d)+' · '+x.next.label:'다음 목표 일정 설정 필요')));
       /* T006 S-02 · S-03: 카드 (button) 안에는 단추를 둘 수 없어 카드 바로 아래 같은 칸에 동작 줄. 출도 · 최종 목표 차이 = 단계 Tracker 그 칸으로, 다음 목표 없음 = 일정 입력 (설계파트) */
       const w=el('div','dcardw'),xa=el('div','dcardx');w.append(c);
       if(x.diff){const f=dBtn('출도 시점과 최종 목표가 다른 단계 '+x.diff+'건 · 확인 필요','dflag dflagbtn',()=>dGoStage(s.id,x.diffSt),'단계 Tracker 의 그 단계 칸으로 이동 ('+x.diffSt.map(dStageName).join(', ')+')');xa.append(f)}
-      if(!x.next&&dStaff())xa.append(dBtn('다음 목표 일정 입력','icon',()=>dNextForm(s.id),'최종 완료 전 단계에 최종 목표일을 넣습니다'));
+      if(!x.next&&stf)xa.append(dBtn('다음 목표 일정 입력','icon',()=>dNextForm(s.id),'최종 완료 전 단계에 최종 목표일을 넣습니다'));
       if(xa.children.length)w.append(xa);
       g.append(w)});
-    if(!g.children.length)g.append(el('div','dbox note','조건에 맞는 현장이 없습니다.'));
+    const hasF=!!(qq||DS.cat!=='전체'||kf);
+    fbar.replaceChildren();
+    if(hasF){
+      const kLab={supp:'인허가 보완 대기',late:'목표 기한 경과',open:'미해결 검토의견',ok:'승인서 확인 완료'}[kf];
+      fbar.append(el('span','note',esc('전체 '+visIdx.length+'개 현장 중 '+shown+'개 표시'+(kLab?' · 필터: '+kLab:''))),dBtn('필터 초기화','icon',resetF));
+    }
+    if(!g.children.length){
+      const em=el('div','dbox note');em.append(document.createTextNode('조건에 맞는 현장이 없습니다. '));
+      if(hasF)em.append(dBtn('필터 초기화','icon',resetF));
+      g.append(em);
+    }
   }
   draw();
   if(dP().all)box.append(dImportBox(false));
@@ -875,11 +907,16 @@ function dSite(box){
   bs.append(el('span','note','지정 기준본'),el('b','',esc(d.baselineStage&&d.baselineStage!=='미등록'?d.baselineStage+(d.baselineDate?' · '+d.baselineDate:''):'미설정')),el('span','note',esc(bd?bd.data.title:'기준본 도면 연결 필요')));
   if(dIsOptSaving(s.id))bs.append(el('span','opt-saving','저장 중'));
   hd.append(ht,el('span','grow'),bs);box.append(hd);
+  if(dP().external&&DS.sub==='req')DS.sub='overview';
   if(DS.sub==='req'&&!dP().external&&dOnSiteReq(s.id))dQuickClearUnseen(s.id);
   const tg=el('div','tabs dsub');
-  const cnt=k=>dBy(s.id,k).length;
-  [['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')'],['drawing','도면·기준본 ('+x.draw.length+')'],['compare','건축·구조 비교'],
-   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')'],['req','AI 검토 요청']].forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.dataset.sub=k;b.dataset.site=s.id;b.setAttribute('aria-pressed',String(DS.sub===k));tg.append(b)});
+  const cnt=k=>dBy(s.id,k).length,ext=!!dP().external,drwAlert=dStaff()?(x.waitCnt+x.siteWarnCnt):0;
+  const subTabs=[['overview','종합현황'],['permit','인허가 ('+x.pm.length+')'],['submission','제출도서 ('+x.sb.length+')'],['drawing','도면·기준본 ('+x.finCnt+(x.draw.length!==x.finCnt?'/'+x.draw.length:'')+')'],['compare','건축·구조 비교'],
+   ['issue','오류·검토의견 ('+x.open+')'],['change','변경 이력 ('+cnt('change')+')'],['ovw','설계개요 ('+cnt('overview')+')']];
+  if(!ext)subTabs.push(['req','AI 검토 요청']);
+  subTabs.forEach(([k,l])=>{const b=dBtn(l,'',()=>dGo('site',s.id,k));b.dataset.sub=k;b.dataset.site=s.id;b.setAttribute('aria-pressed',String(DS.sub===k));
+    if(k==='drawing'&&drwAlert){const sp=el('span','dnewbadge');sp.textContent='확인 '+drwAlert;b.append(sp)}
+    tg.append(b)});
   tg.append(dBtn('인쇄','',()=>window.print(),'현장 종합현황 인쇄'));
   box.append(tg);
   dUpdateQuickBadges();
@@ -890,7 +927,7 @@ function dSite(box){
   if(DS.sub==='issue')return dIssues(box,s);
   if(DS.sub==='change')return dChanges(box,s);
   if(DS.sub==='ovw')return dOverviewItems(box,s);
-  if(DS.sub==='req')return dReview(box,s);
+  if(DS.sub==='req'&&!ext)return dReview(box,s);
   dOverview(box,s,x);
 }
 function dOverview(box,s,x){
@@ -913,6 +950,14 @@ function dOverview(box,s,x){
   // 오른쪽
   const R=el('div','dright');
   R.append(el('h3','dsech','설계·인허가 핵심 현황'));
+  if(x.waitCnt||x.siteWarnCnt||(dStaff()&&x.noNumCnt)){
+    const ab=el('div','dbox dalertbar');ab.setAttribute('role','status');
+    ab.append(el('b','','도면 확인 필요'));
+    if(x.waitCnt)ab.append(dBtn('접수 확인 대기 '+x.waitCnt+'건','primary',()=>{DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
+    if(x.siteWarnCnt)ab.append(dBtn('현장 배포 경고 '+x.siteWarnCnt+'건','danger',()=>{(DS.f_drw=DS.f_drw||{q:'',f:'전체'}).f='현장 배포 경고';DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
+    if(dStaff()&&x.noNumCnt)ab.append(dBtn('번호 입력 필요 '+x.noNumCnt+'건','',()=>{DS.drwHist=false;DS.drwAsOf='';dGo('site',s.id,'drawing')}));
+    R.append(ab);
+  }
   R.append(dKpis([['확인된 인허가 승인',x.ok+'건','승인서·승인번호 확인',''],['미해결 인허가 보완',x.supp+'건','접수·보완 회신 추적',x.supp?'warn':''],
     ['도서 검토 대기',x.wait+'건','등록된 제출 관리 단위',''],['미해결 오류·의견',x.open+'건','수정도면 확인 후 종결',x.open?'warn':'',()=>dGo('site',s.id,'issue')]]));
   // 인허가 마일스톤
@@ -933,10 +978,14 @@ function dOverview(box,s,x){
     [p.title,p.category],[p.supplement||p.preconditions||p.notes||'선행조건·보완 내용 입력 필요'],[p.targetDate||dPeriodLabel(p.targetPeriod),dExtMaskName(p.owner)||'담당 미지정'],[dTag(p.status,dStCls(p.status)),dLate(p)?el('small','late','기한 경과'):'']]}}),r=>dForm('permit',r,s.id)));
   if(open.length>6)is.append(dBtn('나머지 '+(open.length-6)+'건 보기','icon',()=>dGo('site',s.id,'permit')));
   R.append(is);
-  // 제출도서
-  const sb=el('section','dbox');const sh=el('div','dsec');sh.append(el('h3','','설계도서 제출·검토 계획'),el('span','grow'));if(dCan('submission'))sh.append(dBtn('도서 계획 추가','icon',()=>dForm('submission',null,s.id)));sb.append(sh);
+  // 제출도서 (UX-07: 미완료 우선 6건 + 전체 보기)
+  const sb=el('section','dbox');const sh=el('div','dsec');sh.append(el('h3','','설계도서 제출·검토 계획'),el('span','grow'));if(x.sb.length)sh.append(dBtn('전체 '+x.sb.length+'건','icon',()=>dGo('site',s.id,'submission')));if(dCan('submission'))sh.append(dBtn('도서 계획 추가','icon',()=>dForm('submission',null,s.id)));sb.append(sh);
   if(!x.sb.length)sb.append(el('div','note','제출도서 계획을 등록합니다.'));
-  else sb.append(dTable(['제출·검토 도서','단계 / Revision','목표','상태'],x.sb.map(r=>{const p=r.data;return {rec:r,cells:[[p.title,p.discipline],[(p.stage||'-')+' · '+(p.revision||'-')],[p.targetDate||dPeriodLabel(p.targetPeriod)],[dTag(p.status,dStCls(p.status)),dLate(p)?el('small','late','기한 경과'):'']]}}),r=>dForm('submission',r,s.id)));
+  else{
+    const sbSorted=x.sb.slice().sort((a,b)=>((D_DONE.indexOf(a.data.status)>=0?1:0)-(D_DONE.indexOf(b.data.status)>=0?1:0))||((dLimit(a.data)||'9')<(dLimit(b.data)||'9')?-1:1));
+    sb.append(dTable(['제출·검토 도서','단계 / Revision','목표','상태'],sbSorted.slice(0,6).map(r=>{const p=r.data;return {rec:r,cells:[[p.title,p.discipline],[(p.stage||'-')+' · '+(p.revision||'-')],[p.targetDate||dPeriodLabel(p.targetPeriod)],[dTag(p.status,dStCls(p.status)),dLate(p)?el('small','late','기한 경과'):'']]}}),r=>dForm('submission',r,s.id)));
+    if(sbSorted.length>6)sb.append(dBtn('나머지 '+(sbSorted.length-6)+'건 보기','icon',()=>dGo('site',s.id,'submission')));
+  }
   R.append(sb);
   if(!P.external)R.append(dClassBox(s));   // T006 DM-01 · DM-05: 구분별 건수 · 계약 연결 안 된 도서 (내부 화면만)
   // 단계별 일정 대조
@@ -1011,7 +1060,9 @@ function dLedger(box,s,kind){
   if(dCan(kind))fb.append(dBtn(isP?'+ 인허가 등록':'+ 제출도서 등록','primary',()=>dForm(kind,null,s.id)));
   box.append(fb);
   let chipBar=null;if(dc){chipBar=el('div','chips dchipbar');chipBar.setAttribute('role','group');chipBar.setAttribute('aria-label','도서 구분');box.append(chipBar)}
+  const fbar=el('div','dfiltinfo');box.append(fbar);
   const tw=el('div');box.append(tw);
+  const resetF=()=>{if(isP){DS.pq='';DS.pst='전체'}else{DS.sq='';DS.sst='전체';DS.sdc='전체'}q.value='';sel.value='전체';draw()};
   function filt(noChip){const qq=(isP?DS.pq:DS.sq).trim().toLowerCase(),st=isP?DS.pst:DS.sst;
     return all.filter(r=>{const p=r.data;
       if(st==='미완료'&&D_DONE.indexOf(p.status)>=0)return false;if(st==='기한 경과'&&!dLate(p))return false;
@@ -1021,7 +1072,14 @@ function dLedger(box,s,kind){
       .sort((a,b)=>(dLimit(a.data)||'9')<(dLimit(b.data)||'9')?-1:1)}
   function draw(){tw.innerHTML='';const list=filt();
     if(chipBar)dChips(chipBar,filt(true),DS.sdc,k=>{DS.sdc=k;draw()});
-    if(!list.length){tw.append(el('div','dbox note',all.length?'검색 조건에 맞는 항목이 없습니다.':(isP?'등록된 인허가 항목이 없습니다.':'제출도서 계획을 등록합니다.')));return}
+    const hasF=!!((isP?DS.pq:DS.sq).trim()||(isP?DS.pst:DS.sst)!=='전체'||(dc&&DS.sdc&&DS.sdc!=='전체'));
+    fbar.replaceChildren();
+    if(hasF)fbar.append(el('span','note',esc('전체 '+all.length+'건 중 '+list.length+'건 표시')),dBtn('필터 초기화','icon',resetF));
+    if(!list.length){
+      const em=el('div','dbox note');em.append(document.createTextNode(all.length?'검색 조건에 맞는 항목이 없습니다. ':(isP?'등록된 인허가 항목이 없습니다.':'제출도서 계획을 등록합니다.')));
+      if(all.length&&hasF)em.append(dBtn('필터 초기화','icon',resetF));
+      tw.append(em);return;
+    }
     tw.append(dTable(isP?['인허가 / 관리 항목','기관 / 담당','계획 / 목표','접수 / 승인','보완 / 선행조건','상태 / 근거']:['도서명 / 관리번호','단계 / 공종 / Rev','계획 / 목표','접수 / 검토','검토 범위','상태 / 근거'],
       list.map(r=>{const p=r.data,late=dLate(p),n=(p.drawingIds||[]).length;
         const tgt=[p.targetDate||dPeriodLabel(p.targetPeriod),late?el('small','late','기한 경과 · 실적 확인'):(p.targetDate?'지정일 기준':'월·분기 계획 기준')];
@@ -1050,7 +1108,8 @@ function dTrack(box){
   const tg=el('div','dfilter');
   const m=el('div','tabs');[['final','단계별 최종 완료·승인'],['issue','BD·TD·ED 출도 현황']].forEach(([k,l])=>{const b=dBtn(l,'',()=>{DS.track=k;renderDesign()});b.setAttribute('aria-pressed',String(DS.track===k));m.append(b)});
   const rl=el('label','note');const rc=el('input');rc.type='checkbox';rc.checked=DS.withRef;rc.onchange=()=>{DS.withRef=rc.checked;renderDesign()};rl.append(rc,document.createTextNode(' B1CC4 등 참고 현장 포함'));
-  tg.append(m,rl,el('span','grow'));
+  const wl=el('label','note');const wc=el('input');wc.type='checkbox';wc.checked=!!DS.trackWarnOnly;wc.onchange=()=>{DS.trackWarnOnly=wc.checked;renderDesign()};wl.append(wc,document.createTextNode(' 확인 필요만'));
+  tg.append(m,rl,wl,el('span','grow'));
   const sites=dSites().filter(s=>DS.withRef||!s.data.referenceOnly);
   const cell=(site,stage)=>dBy(site,'stage').find(r=>r.data.stage===stage);
   tg.append(dBtn('CSV','',()=>{
@@ -1062,7 +1121,7 @@ function dTrack(box){
   }));
   box.append(tg);
   box.append(el('div','note dfoot','출도 완료와 최종 완료·승인은 서로 다른 기록입니다. 두 값이 다르면 대상 Revision·공구를 확인하고, 어느 한 값을 임의로 최종값으로 채택하지 않습니다.'+(dStaff()?' 칸을 누르면 수정할 수 있습니다.':'')));
-  const w=el('div','dtwrap');const t=el('table','dt dtrack');box.append(w);w.append(t);
+  const w=el('div','dtwrap dtrack-wrap');const t=el('table','dt dtrack');box.append(w);w.append(t);
   const head=el('tr');
   if(DS.track==='final'){
     head.append(el('th','','STAGE / 단계'));sites.forEach(s=>{const th=el('th');const a=dBtn(s.id,'dlink',()=>dGo('site',s.id,'overview'));th.append(a);head.append(th)});
@@ -1070,7 +1129,8 @@ function dTrack(box){
     const r1=el('tr');r1.append(el('th','',esc('현재 단계')));sites.forEach(s=>{const td=el('td');const ci=dCurInfo(dBy(s.id,'stage'),s.id);td.append(el('b','',esc(ci.text)),el('small','',D_CUR_NOTE[ci.src]));r1.append(td)});tb.append(r1);   // T006 S-01
     const r2=el('tr');r2.append(el('th','',esc('다음 목표')));sites.forEach(s=>{const td=el('td');const nx=dBy(s.id,'stage').filter(r=>!r.data.finalCompletedDate&&r.data.finalTargetDate).sort((a,b)=>a.data.finalTargetDate<b.data.finalTargetDate?-1:1)[0];
       if(nx)td.append(el('b','',esc(dStageName(nx.data.stage))),el('small','',esc(nx.data.finalTargetDate)));else td.append(el('small','','목표일 미등록'));r2.append(td)});tb.append(r2);
-    D_STAGE_LIST.forEach(z=>{const tr=el('tr');const h=el('th');h.append(el('b','',esc(z[1])),el('small','',esc(z[2])));tr.append(h);
+    const stageList=DS.trackWarnOnly?D_STAGE_LIST.filter(z=>sites.some(s=>{const r=cell(s.id,z[0]);return r&&dStageDiff(r.data)})):D_STAGE_LIST;
+    stageList.forEach(z=>{const tr=el('tr');const h=el('th');h.append(el('b','',esc(z[1])),el('small','',esc(z[2])));tr.append(h);
       sites.forEach(s=>{const r=cell(s.id,z[0]);const td=el('td','dcell');td.dataset.site=s.id;td.dataset.stage=z[0];   // T006 S-03: 현장 목록 카드에서 이 칸으로 이동
         if(!r){td.append(el('small','','-'));tr.append(td);return}
         const p=r.data;const g=el('div','dkv2');g.append(el('span','','목표'),el('b','',esc(p.finalTargetDate||'-')),el('span','','완료'),el('b','',esc(p.finalCompletedDate||'-')));td.append(g);
@@ -1092,7 +1152,8 @@ function dTrack(box){
   }else{
     ['Project','BD 도면 출도(예정)','TD 도면 출도(예정)','ED 도면 출도(예정)'].forEach(h=>head.append(el('th','',esc(h))));
     const th=el('thead');th.append(head);t.append(th);const tb=el('tbody');t.append(tb);
-    sites.forEach(s=>{const tr=el('tr');const h=el('th');h.append(dBtn(s.id,'dlink',()=>dGo('site',s.id,'overview')),el('small','',esc(s.data.subtitle||'')));tr.append(h);
+    const issSites=DS.trackWarnOnly?sites.filter(s=>['BD','TD','ED'].some(z=>{const r=cell(s.id,z);const p=r?r.data:{};return (p.issueState==='예정'&&p.issueTargetPeriod&&dPeriodEnd(p.issueTargetPeriod)<dToday())||dStageDiff(p)})):sites;
+    issSites.forEach(s=>{const tr=el('tr');const h=el('th');h.append(dBtn(s.id,'dlink',()=>dGo('site',s.id,'overview')),el('small','',esc(s.data.subtitle||'')));tr.append(h);
       ['BD','TD','ED'].forEach(z=>{const r=cell(s.id,z);const td=el('td','dcell');const p=r?r.data:{issueState:'미등록'};
         td.append(el('b','',esc(p.issueState==='완료'?'출도 완료':p.issueState==='예정'?'출도 예정':p.issueState)));
         td.append(el('small','',esc(p.issueState==='완료'?(p.issuedPeriod?dPeriodLabel(p.issuedPeriod):'날짜 미기재'):p.issueState==='예정'?dPeriodLabel(p.issueTargetPeriod):'')));
@@ -1388,8 +1449,8 @@ async function dFinalOverride(rec,site,onStale,onErr){
   if(rec._optTemp){setSave('방금 추가한 도면을 저장 중입니다. 완료된 뒤 진행해 주세요.');return false}
   const i=dDrawInfo(rec);if(!i)return false;
   if(i.g&&i.g.lastDeleted){setSave('가장 늦은 차수가 삭제됨이어서 최종본으로 직접 바꿀 수 없습니다.',true);return false}
-  let msg='이 차수를 최종본으로 직접 바꿉니다.\n'+dDrawOpt(rec)+'\n지금 최종본 : '+(i.g.deleted?'없음 (삭제됨)':dDrawOpt(i.g.final))+'\n\n철회 · 잘못 접수일 때만 씁니다. 새 차수가 접수되면 자동 판정으로 돌아갑니다. 누가 · 언제 · 왜가 이력에 남습니다.',reason='';
-  for(;;){const v=await uiAsk(msg,{title:'최종본 직접 바꾸기',ok:'바꾸기',input:{label:'사유 (필수)',placeholder:'예: 3차는 설계사가 철회함',value:reason}});
+  let msg='이 차수를 최종본으로 직접 지정합니다.\n'+dDrawOpt(rec)+'\n지금 최종본 : '+(i.g.deleted?'없음 (삭제됨)':dDrawOpt(i.g.final))+'\n\n철회 · 잘못 접수일 때만 씁니다. 새 차수가 접수되면 자동 판정으로 돌아갑니다. 누가 · 언제 · 왜가 이력에 남습니다.',reason='';
+  for(;;){const v=await uiAsk(msg,{title:'최종본 직접 지정',ok:'지정',input:{label:'사유 (필수)',placeholder:'예: 3차는 설계사가 철회함',value:reason}});
     if(v==null||v===false)return false;reason=String(v).trim();
     if(!reason){if(msg.indexOf('사유를 적어야')<0)msg='사유를 적어야 바꿀 수 있습니다.\n\n'+msg;continue}
     if(reason.length>500){if(msg.indexOf('500자까지')<0)msg='최종본 지정 사유는 500자까지 입력할 수 있습니다.\n\n'+msg;continue}
@@ -1432,8 +1493,8 @@ async function dFinalUnoverride(rec,site,onStale,onErr){
   const autoFin=i.g.last,autoDel=String(autoFin.data.sheetState||'').trim()==='삭제됨';
   let msg='최종본 직접 지정을 풀고 자동 판정으로 돌아갑니다.\n현재 직접 지정 : '+dDrawOpt(active)+'\n해제 뒤 최종본 : '+(autoDel?'없음 (삭제됨)':dDrawOpt(autoFin))
     +(targets.length>1?'\n\n같은 도면번호의 이전 직접 지정 '+(targets.length-1)+'건도 함께 해제해 자동 판정으로 돌아갑니다.':'')
-    +'\n\n해제 사유를 입력해 주세요 (필수, 최대 500자).',reason='';
-  for(;;){const v=await uiAsk(msg,{title:'직접 바꾸기 풀기',ok:'지정 풀기',input:{label:'해제 사유 (필수)',placeholder:'예: 최신 차수 확인 완료',value:reason}});
+    +'\n\n해제 사유를 입력해 주세요 (필수, 최대 500자 · 변경 이력에 기록됩니다).',reason='';
+  for(;;){const v=await uiAsk(msg,{title:'직접 지정 풀기',ok:'지정 풀기',input:{label:'해제 사유 (필수)',placeholder:'예: 최신 차수 확인 완료',value:reason}});
     if(v==null||v===false)return false;reason=String(v).trim();
     if(!reason){if(msg.indexOf('해제 사유를 적어야')<0)msg='해제 사유를 적어야 풀 수 있습니다.\n\n'+msg;continue}
     if(reason.length>500){if(msg.indexOf('500자까지')<0)msg='해제 사유는 500자까지 입력할 수 있습니다.\n\n'+msg;continue}
@@ -1456,9 +1517,10 @@ async function dFinalUnoverride(rec,site,onStale,onErr){
   for(let t=0;t<targets.length;t++){
     const cur=dRec(targets[t].id);if(!cur||!dFoOk(cur.data))continue;
     const nd=Object.assign({},cur.data);delete nd.finalOverride;
-    const cp='직접 바꾸기 풀기 : '+dDrawOpt(cur)+'\n해제 사유 : '+reason;
+    const cp='직접 지정 풀기 : '+dDrawOpt(cur)+'\n해제 사유 : '+reason;
+    const recPay=Object.assign(dRecBody(cur,cur.id,site,'drawing',nd),{unoverrideReason:reason});
     const okQ=dOptEnqueue({
-      id:cur.id,isNew:false,site:site,kind:'drawing',record:dRecBody(cur,cur.id,site,'drawing',nd),prevRec:cur,copyText:cp,
+      id:cur.id,isNew:false,site:site,kind:'drawing',record:recPay,prevRec:cur,copyText:cp,
       modalRecId:typeof onErr==='function'?rec.id:'',
       onModalBatchRollback:typeof onErr==='function'?items=>{
         const hasSt=items.some(x=>isStale(x.err));
@@ -1599,12 +1661,17 @@ function dListTab(box,s,c){
     selAll.onchange=()=>{list().forEach(r=>selAll.checked?picked.add(r.id):picked.delete(r.id));draw()}}
   const upd=()=>{if(!canDel)return;delBtn.disabled=!picked.size;delBtn.textContent=picked.size?'선택 삭제 ('+picked.size+')':'선택 삭제';clr.hidden=!picked.size;tw.classList.toggle('dpicking',picked.size>0);
     const L=list();selAll.checked=L.length>0&&L.every(r=>picked.has(r.id))};
+  const fbar=el('div','dfiltinfo');box.append(fbar);
   const tw=el('div');box.append(tw);
+  const resetF=()=>{st.q='';st.f='전체';if(c.chips)st.dc='전체';q.value='';if(sel)sel.value='전체';draw()};
   function list(noChip){const qq=st.q.trim().toLowerCase();
     return (c.base?c.base():dBy(s.id,c.kind)).filter(r=>(!c.match||c.match(r,st.f))&&(noChip||!c.chips||dChipOk(r,st.dc))&&(!qq||[r.id].concat(c.text(r)).join(' ').toLowerCase().includes(qq))).sort(c.sorts?c.sorts[st.s||0][1]:c.sort||((a,b)=>a.created<b.created?1:-1))}
-  function draw(){tw.innerHTML='';const L=list();
+  function draw(){tw.innerHTML='';const baseAll=c.base?c.base():dBy(s.id,c.kind),L=list();
     if(chipBar)dChips(chipBar,list(true),st.dc,k=>{st.dc=k;draw()});
-    if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length)e.append(el('div','note','검색 조건에 맞는 항목이 없습니다.'));else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
+    const hasF=!!(st.q.trim()||(c.filters&&st.f!=='전체')||(c.chips&&st.dc&&st.dc!=='전체'));
+    fbar.replaceChildren();
+    if(hasF)fbar.append(el('span','note',esc('전체 '+baseAll.length+'건 중 '+L.length+'건 표시')),dBtn('필터 초기화','icon',resetF));
+    if(!L.length){const e=el('div','dbox');if(dBy(s.id,c.kind).length){const n=el('div','note','검색 조건에 맞는 항목이 없습니다. ');if(hasF)n.append(dBtn('필터 초기화','icon',resetF));e.append(n)}else{e.append(el('b','',esc(c.empty[0])),el('div','note',esc(c.empty[1])))}tw.append(e);return}
     const boxes={},trs={};
     const setPick=(id,on)=>{on?picked.add(id):picked.delete(id);if(boxes[id])boxes[id].checked=on;if(trs[id])trs[id].classList.toggle('dpk',on)};
     const range=(a,b,on)=>{for(let i=Math.min(a,b);i<=Math.max(a,b);i++)setPick(L[i].id,on)};
@@ -1753,8 +1820,8 @@ function dDrawHist(btn,g,s,fs){
     if(dFoOk(r.data)&&!(fs&&fs.asOf&&dLocalDay(dFoAt(r))>fs.asOf))ln.append(el('small',g.override===r?'warn':'note',esc((g.override===r?'':'만료됨 · ')+dFoText(r.data.finalOverride))));
     ln.append(dBtn('열기','icon',()=>dForm('drawing',r,s.id)));
     const i=dDrawInfo(r);
-    if(allowAct&&!r._optTemp&&i&&i.g&&i.g.override===r)ln.append(dBtn('직접 바꾸기 풀기','icon',async()=>{if(await dFinalUnoverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
-    if(allowAct&&!r._optTemp&&i&&i.st!=='final'&&!(i.g&&i.g.override&&i.g.override.id===r.id)&&!(i.g&&i.g.lastDeleted))ln.append(dBtn('최종본으로 지정','icon',async()=>{if(await dFinalOverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
+    if(allowAct&&!r._optTemp&&i&&i.g&&i.g.override===r)ln.append(dBtn('직접 지정 풀기','icon',async()=>{if(await dFinalUnoverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
+    if(allowAct&&!r._optTemp&&i&&i.st!=='final'&&!(i.g&&i.g.override&&i.g.override.id===r.id)&&!(i.g&&i.g.lastDeleted))ln.append(dBtn('최종본 직접 지정','icon',async()=>{if(await dFinalOverride(r,s.id))renderDesign()},'설계파트만 · 사유 필수'));
     td.append(ln)});
   tr.after(h);btn.setAttribute('aria-expanded','true');
 }
@@ -1886,13 +1953,20 @@ function dCompare(box,s){
     el('div','note','동일 층·Grid·축척·기준레벨을 먼저 확인합니다. 두 화면을 각각 이동·확대하며 대조합니다. 자동 CAD 중첩·치수 추출·AI 오류 검출은 하지 않습니다.'));box.append(ban);
   const fb=el('div','dfilter');
   const note=el('div','dcmpnote');
+  const staleNote=el('div','dcmp-stale');staleNote.hidden=true;staleNote.textContent='도면 선택이 바뀌었습니다 : [나란히 열기] 를 눌러 화면을 갱신하세요.';
+  let openedPair=null;
+  const syncStale=()=>{staleNote.hidden=!openedPair||(openedPair.L===C.L&&openedPair.R===C.R)};
   const sayPast=()=>{note.replaceChildren();[['L','왼쪽'],['R','오른쪽']].forEach(([k,l])=>{const r=dAnyRec(C[k]);const m=r&&dPastMsg(r);if(!m)return;
     const ln=el('div','dpastban');ln.append(el('b','',esc(l+' : '+m)));const i=dDrawInfo(r);
-    if(k==='R'&&i&&!i.g.deleted&&draws.indexOf(i.g.final)>=0&&!dIsBundle(i.g.final))ln.append(dBtn('최종본으로 바꾸기','',()=>{C.R=i.g.final.id;const se=fb.querySelector('select[data-side="R"]');if(se)se.value=C.R;sayPast()}));note.append(ln)})};
+    if(k==='R'&&i&&!i.g.deleted&&draws.indexOf(i.g.final)>=0&&!dIsBundle(i.g.final))ln.append(dBtn('최종본으로 바꾸기','',()=>{C.R=i.g.final.id;const se=fb.querySelector('select[data-side="R"]');if(se)se.value=C.R;sayPast();syncStale()}));note.append(ln)})};
   const mk=(side,label)=>{const w=el('label','dpick');w.append(el('span','dfl',esc(label)));const se=el('select');se.dataset.side=side;const o0=el('option');o0.value='';o0.textContent='비교할 도면을 선택합니다';se.append(o0);
     draws.forEach(r=>{const past=PS.past(r);if(dIsBundle(r)){const g=el('optgroup');g.label=(r.data.discipline||'-')+' · '+PS.text(r)+' (묶음)';r.data.files.forEach((f,i)=>{const o=el('option');o.value=r.id+'#'+i;o.textContent=f.name;if(past)o.className='dpast';g.append(o)});se.append(g);return}
-      const o=el('option');o.value=r.id;o.textContent=(r.data.discipline||'-')+' · '+PS.text(r)+(dHasFile(r)?'':' (파일 없음)');if(past)o.className='dpast';se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value;sayPast()};w.append(se);return w};
+      const o=el('option');o.value=r.id;o.textContent=(r.data.discipline||'-')+' · '+PS.text(r)+(dHasFile(r)?'':' (파일 없음)');if(past)o.className='dpast';se.append(o)});se.value=C[side];se.onchange=()=>{C[side]=se.value;sayPast();syncStale()};w.append(se);return w};
+  const applyPair=(lId,rId)=>{C.L=lId;C.R=rId;const sl=fb.querySelector('select[data-side="L"]'),sr=fb.querySelector('select[data-side="R"]');if(sl)sl.value=C.L;if(sr)sr.value=C.R;sayPast();syncStale()};
+  const asVal=id=>{const r=dRec(id);return r&&dIsBundle(r)?id+'#0':id||''};
   fb.append(mk('L','왼쪽 (직전 차수 · 기준본 · 건축)'),mk('R','오른쪽 (최종본 · 구조)'));
+  fb.append(dBtn('건축 vs 구조','icon',()=>applyPair(asVal(pick('ARCH')),asVal(pick('STR'))),'건축 최종본과 구조 최종본 선택'));
+  fb.append(dBtn('직전 차수 vs 최종본','icon',()=>{const df=defaults();applyPair(df.L,df.R)},'직전 차수와 최종본 선택'));
   const view=el('div','dcmp');
   if(!dP().external){const ml=el('label','note');const mc=el('input');mc.type='checkbox';mc.checked=DS.cmpDrive!==false;mc.onchange=()=>{DS.cmpDrive=mc.checked};ml.append(mc,document.createTextNode(' 드라이브 미리보기로 열기 (큰 파일 빠름)'));fb.append(ml)}
   fb.append(dBtn('나란히 열기','primary',()=>show()));
@@ -1902,7 +1976,7 @@ function dCompare(box,s){
     P.floor=(a&&a.data.floor)||(b&&b.data.floor)||'';P.tower=(a&&a.data.tower)||(b&&b.data.tower)||'';return P};
   if(dStaff())fb.append(dBtn('이 비교를 검토표에 기록','',()=>dForm('coverage',null,s.id,preset())));
   if(dCan('issue'))fb.append(dBtn('불일치 기록','',()=>dForm('issue',null,s.id,preset())));
-  box.append(fb,note,view);sayPast();
+  box.append(fb,staleNote,note,view);sayPast();
   async function pane(id){const p=el('div','dpane');const r=dAnyRec(id);
     if(!r){p.append(el('div','dempty','비교할 도면을 선택합니다.'));return p}
     const h=el('div','dpanehead');h.append(el('b','',esc(r.data.title)),dDrawTag(r),el('span','note',esc((r.data.discipline||'-')+' · '+(r.data.stage||'-')+' · '+(r.data.floor||'층 미지정'))),el('span','grow'),dBtn('원본 열기','icon',()=>dOpen(r).catch(()=>{})));p.append(h);
@@ -1918,7 +1992,7 @@ function dCompare(box,s){
     try{const f=await dFetchFile(r,x=>{body.textContent='원본을 불러오는 중 '+Math.round(x*100)+'%'});
       const fr=el(/pdf/.test(r.data.fileType||'')||/\.pdf$/i.test(r.data.fileName||'')?'iframe':'img','dframe');fr.src=f.url;fr.title=r.data.title;if(fr.tagName==='IMG')fr.alt=r.data.title;body.replaceWith(fr)}
     catch(e){body.textContent=e.message}}}
-  async function show(){view.innerHTML='';const a=el('div','dpane'),b=el('div','dpane');view.append(a,b);a.replaceWith(await pane(C.L));view.children[1].replaceWith(await pane(C.R))}
+  async function show(){openedPair={L:C.L,R:C.R};syncStale();view.innerHTML='';const a=el('div','dpane'),b=el('div','dpane');view.append(a,b);a.replaceWith(await pane(C.L));view.children[1].replaceWith(await pane(C.R))}
   view.append(el('div','note dfoot','두 도면을 고른 뒤 "나란히 열기"를 누릅니다. 두 파일을 선택한 사실만으로 검토 완료 처리하지 않습니다.'));
   // 층별 검토표
   const cov=dBy(s.id,'coverage'),done=cov.filter(r=>r.data.status==='검토 완료').length;
@@ -2188,10 +2262,10 @@ function dReview(box,s){
   let qbox=null;
   if(!P.external){
     qbox=el('section','dbox dqbox');qbox.hidden=true;R.append(qbox);
-    dAiJobsBox(R,s);
   }
-  // ③ 결과 (오른쪽)
+  // ③ 결과 (오른쪽: 즉시 진행 바로 아래에 두어 부분 결과를 스크롤 없이 바로 확인, UX-02)
   const im=el('section','dbox');const ih=el('div','dsec');ih.append(el('h3','','③ 검토 결과'),el('span','note','골라서 등록 · "사람 확인 전" 상태로 들어갑니다'));im.append(ih);R.append(im);
+  if(!P.external)dAiJobsBox(R,s);
   if(P.external){DS._quickView=null;DS.aiFill=null;im.append(el('div','note','외부 사용자는 검토 결과를 등록할 수 없습니다. 결과는 설계파트에 전달해 주세요.'));return}
   const sum=el('div','drvsum');sum.hidden=true;
   const msg=el('div','why');msg.setAttribute('role','status');
@@ -2922,6 +2996,26 @@ function dQuickRenderBox(site,sec){
     +(q.spent!=null?' · 이번 달 $'+q.spent+' / $'+(q.limit!=null?q.limit:D_AI_LIMIT_DEF):'')
     +(q.conc<D_AI_Q_CONC?' · 동시 '+q.conc+'로 축소':'');
   hd.append(el('span','note',esc(metaTxt)),el('span','grow'));
+  const failRetry=q.slices.filter(x=>x.status==='fail'&&!x.split&&x.retryable&&(x.blob||x.driveId));
+  const hasQueued=!q.stopped&&(q.cutting||q.slices.some(x=>!x.fromResume&&(x.status==='wait'||x.status==='retry')));
+  if(hasQueued){
+    hd.append(dBtn('남은 대기 중단','danger',async()=>{
+      if(!await uiAsk('아직 보내지 않은 대기 · 재시도 조각을 중단합니다.\n이미 서버로 전송 중인 조각은 유지되며, 완료된 결과는 ③ 검토 결과에 그대로 남습니다. 계속할까요?',{title:'남은 대기 중단',ok:'중단',danger:true}))return;
+      if(DS.quick[site]!==q||q.stopped)return;
+      q.stopped='사용자가 남은 대기 조각을 중단했습니다 (전송 중 조각 완료분은 반영됩니다).';
+      q.stopShort='사용자 중단';
+      dQuickPump(q);
+      setSave('남은 대기 조각을 중단했습니다.');
+    }));
+  }
+  if(!q.stopped&&failRetry.length){
+    hd.append(dBtn('실패 조각 모두 다시 ('+failRetry.length+')','icon',()=>{
+      failRetry.forEach(sl=>{sl.retries=0;sl.lockBackoff=0;sl.reason='';sl.code='';sl.fromResume=false;sl.status='wait'});
+      q.finishedAt=null;
+      dQuickPump(q);
+      setSave('실패 조각 '+failRetry.length+'개를 다시 요청합니다.');
+    }));
+  }
   if(q.review){
     hd.append(dBtn('상태 새로 고침','icon',()=>dQuickFetchSlices(site,q.review,sec,true)));
   }
@@ -2957,11 +3051,12 @@ function dQuickRenderBox(site,sec){
     if(sl.status==='retry'&&!q.stopped){
       act.append(dBtn('지금 다시','icon',()=>{if(sl.retryTimer){clearTimeout(sl.retryTimer);sl.retryTimer=null}sl.status='wait';dQuickPump(q)}));
     }
+    const recovHint=(sl.map||sl.name)?'대상: '+(sl.map||sl.name)+' (②에서 해당 쪽만 다시 선택해 신청하세요)':'②에서 해당 PDF 쪽을 다시 선택해 신청하세요';
     if(sl.status==='fail'&&!sl.split&&sl.retryable&&!q.stopped){
       if(sl.blob||sl.driveId){
         act.append(dBtn('다시','icon',()=>{sl.retries=0;sl.lockBackoff=0;sl.reason='';sl.code='';sl.fromResume=false;sl.status='wait';q.finishedAt=null;dQuickPump(q)}));
       }else{
-        act.append(el('small','note','PDF 다시 선택 필요'));
+        act.append(el('small','note',esc('PDF 다시 선택 필요 · '+recovHint)));
       }
     }
     if(dQuickExpired(sl)&&!sl.superseded&&(sl.blob||sl.driveId)&&!q.stopped){
@@ -2990,7 +3085,7 @@ function dQuickRenderBox(site,sec){
       }else if(sl.blob&&sl.pages<=1){
         act.append(el('small','note','1쪽이라 분할 불가'));
       }else{
-        act.append(el('small','note','PDF 다시 선택 필요'));
+        act.append(el('small','note',esc('PDF 다시 선택 필요 · '+recovHint)));
       }
     }
     row.append(nm,st,why);if(act.children.length)row.append(act);
@@ -3175,7 +3270,7 @@ async function dQuickRunSlice(q,sl){
     sl.attempt=(sl.attempt||0)+1;
     let fileObj=null;
     if(sl.driveId){
-      fileObj={id:sl.driveId,name:sl.name,pages:sl.pages};
+      fileObj={id:sl.driveId,name:sl.name,pages:sl.pages,map:sl.map||''};
     }else{
       if(!sl.blob){sl.status='fail';sl.retryable=false;sl.reason='원본 조각 파일이 없습니다.';return}
       if(sl.blob.size>D_AI_Q_BYTES){
@@ -3185,7 +3280,7 @@ async function dQuickRunSlice(q,sl){
       if(sl.blob.size<=D_AI_Q_INLINE){
         const b64=await dB64(sl.blob);
         if(DS.quick[q.site]!==q)return;
-        if(b64.length<=D_AI_Q_B64)fileObj={data:b64,name:sl.name,pages:sl.pages};
+        if(b64.length<=D_AI_Q_B64)fileObj={data:b64,name:sl.name,pages:sl.pages,map:sl.map||''};
       }
       if(!fileObj){
         if(DS.quick[q.site]!==q)return;
@@ -3203,7 +3298,7 @@ async function dQuickRunSlice(q,sl){
         sl.ms.cliUp=Math.round(performance.now()-u0);
         if(!up||!up.fileKey||String(up.fileKey).indexOf('drive:')!==0){const err=new Error('드라이브 파일 번호를 받지 못했습니다.');err._upErr=true;throw err}
         sl.driveId=up.fileKey.slice(6);
-        fileObj={id:sl.driveId,name:sl.name,pages:sl.pages};
+        fileObj={id:sl.driveId,name:sl.name,pages:sl.pages,map:sl.map||''};
       }
     }
     if(DS.quick[q.site]!==q)return;
@@ -3424,10 +3519,11 @@ async function dQuickFetchSlices(site,review,boxSec,manual){
       else if(sl.srvAttempt==null)sl.srvAttempt=0;
       const sc=dSafeNum(sr.sec);if(sc!=null)sl.sec=sc;
       const cs=dSafeNum(sr.cost);if(cs!=null)sl.cost=cs;
+      if(sr.map&&!sl.map)sl.map=String(sr.map);
       if(sr.text!==undefined&&!(sl.text!=null&&sr.text==null))sl.text=sr.text;
     };
     if(!sl){
-      sl={id:sid,key:sr.key||(review+':'+sid),name:sr.file||('조각 '+sid),pages:dSafeMs(sr.pages)||0,size:0,map:'',segs:[],
+      sl={id:sid,key:sr.key||(review+':'+sid),name:sr.file||('조각 '+sid),pages:dSafeMs(sr.pages)||0,size:0,map:sr.map||'',segs:[],
         blob:null,driveId:'',prompt:'',status:mapped,result:sr.result||'',reason:sr.reason||'',code:sr.code||'',
         split:!!sr.split||sr.result==='truncated',retryable:mapped==='fail'&&!sr.split&&!!D_AI_RETRY_DEF[sr.code],
         attempt:curSrAtt||1,srvAttempt:curSrAtt,retries:0,lockBackoff:0,retryAt:0,retryTimer:null,
@@ -3783,33 +3879,103 @@ async function dAccessPage(box){
   const ks=K.keys.slice().sort((a,b)=>(b.last||'')<(a.last||'')?-1:(b.last||'')>(a.last||'')?1:0);
   const ext=k=>D_ROLES_EX.indexOf(k.role)>=0;
   const state=k=>k.status==='중지'?['중지','warn']:k.expiry&&k.expiry<today?['만료','warn']:k.expiry&&dd(k.expiry,today)<=30?['만료 '+dd(k.expiry,today)+'일 전','chk']:!k.last?['접속 없음','chk']:['사용 중','ok'];
-  const n30=ks.filter(k=>k.last&&dd(today,k.last.slice(0,10))<=30).length,soon=ks.filter(k=>k.status!=='중지'&&k.expiry&&k.expiry>=today&&dd(k.expiry,today)<=30).length,
-    never=ks.filter(k=>!k.last&&k.status!=='중지').length,dead=ks.filter(k=>k.status==='중지'||k.expiry&&k.expiry<today).length;
-  const kp=el('div','dkpis');[['열쇠',ks.length],['30일 안 접속',n30],['만료 30일 이내',soon],['한 번도 안 씀',never],['중지·만료',dead]].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',String(v)),el('span','',l));kp.append(c)});
-  wrap.append(kp,el('div','note','최근 접속은 한 시간에 한 번만 기록됩니다. 외부 열쇠가 만료 임박이면 열쇠 관리에서 연장하고, 쓰지 않는 열쇠는 중지하세요.'));
-  wrap.append(dTable(['이름','역할 · 소속','현장','최근 접속','만료일','상태'],ks.map(k=>{const st=state(k);
-    return {rec:k,cells:[[k.name,k.key.slice(0,4)+'…'],[k.role,k.org||(ext(k)?'외부':'사내')],[k.sites==='*'||k.role==='관리자'?'전체':k.sites||'-'],[k.last||'기록 없음',k.last?dd(today,k.last.slice(0,10))+'일 전':''],[k.expiry||'없음'],[dTag(st[0],st[1])]]}}),()=>showAdmin('keys')));
+  const matchF=(k,f)=>f==='all'||(f==='n30'?!!(k.last&&dd(today,k.last.slice(0,10))<=30):f==='soon'?!!(k.status!=='중지'&&k.expiry&&k.expiry>=today&&dd(k.expiry,today)<=30):f==='never'?!!(!k.last&&k.status!=='중지'):f==='dead'?!!(k.status==='중지'||(k.expiry&&k.expiry<today)):true);
+  const n30=ks.filter(k=>matchF(k,'n30')).length,soon=ks.filter(k=>matchF(k,'soon')).length,never=ks.filter(k=>matchF(k,'never')).length,dead=ks.filter(k=>matchF(k,'dead')).length;
+  const st=DS.af||(DS.af={q:'',f:'all'});
+  const kpiWrap=el('div');wrap.append(kpiWrap);
+  const fb=el('div','dfilter');
+  const qi=el('input');qi.type='search';qi.placeholder='이름·소속·현장 검색';qi.value=st.q;qi.setAttribute('aria-label','접속 기록 검색');
+  fb.append(qi,el('span','grow'));wrap.append(fb);
+  wrap.append(el('div','note','최근 접속은 한 시간에 한 번만 기록됩니다. 줄을 누르면 해당 열쇠 설정 창이 바로 열립니다.'));
+  const tw=el('div');wrap.append(tw);
+  const draw=()=>{
+    const kpis=dKpis([
+      ['전체 열쇠',ks.length,'', '', ()=>{st.f='all';draw()}],
+      ['30일 안 접속',n30,'클릭 필터','',()=>{st.f=st.f==='n30'?'all':'n30';draw()}],
+      ['만료 30일 이내',soon,'클릭 필터',soon?'warn':'',()=>{st.f=st.f==='soon'?'all':'soon';draw()}],
+      ['한 번도 안 씀',never,'클릭 필터','',()=>{st.f=st.f==='never'?'all':'never';draw()}],
+      ['중지·만료',dead,'클릭 필터',dead?'warn':'',()=>{st.f=st.f==='dead'?'all':'dead';draw()}]
+    ]);
+    const kKeys=['all','n30','soon','never','dead'];
+    [...kpis.querySelectorAll('button.kpi')].forEach((b,idx)=>{b.setAttribute('aria-pressed',String(st.f===kKeys[idx]))});
+    kpiWrap.replaceChildren(kpis);
+    tw.innerHTML='';const qq=st.q.trim().toLowerCase();
+    const L=ks.filter(k=>matchF(k,st.f)&&(!qq||[k.name,k.org,k.sites,k.role].join(' ').toLowerCase().includes(qq)));
+    if(!L.length){const em=el('div','dbox note','조건에 맞는 열쇠가 없습니다. ');if(st.q||st.f!=='all')em.append(dBtn('필터 초기화','icon',()=>{st.q='';st.f='all';qi.value='';draw()}));tw.append(em);return}
+    tw.append(dTable(['이름','역할 · 소속','현장','최근 접속','만료일','상태'],L.map(k=>{const st0=state(k);
+      const ago=k.last?dd(today,k.last.slice(0,10)):null;
+      const agoTxt=ago==null?'':ago<=0?'오늘':ago+'일 전';
+      return {rec:k,cells:[[k.name,k.key.slice(0,4)+'…'],[k.role,k.org||(ext(k)?'외부':'사내')],[k.sites==='*'||k.role==='관리자'?'전체':k.sites||'-'],[k.last||'기록 없음',agoTxt],[k.expiry||'없음'],[dTag(st0[0],st0[1])]]}}),k=>dKeyForm(k,ext(k))));
+  };
+  qi.oninput=()=>{st.q=qi.value;draw()};draw();
 }
-/* ---------- 관리자: AI 사용량 ---------- */
+/* ---------- 관리자: AI 사용량 (UX-01: detail:true + d_ai_unhold 예약 풀기) ---------- */
+const D_AI_ST_KO={in_progress:'검토 중',canceling:'취소 중',ended:'완료',failed:'실패',empty:'답변 없음',uploading:'올리는 중',analyzing:'분석 중'};
 async function dAiUsagePage(box){
   const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
-  let U;try{U=await api('d_ai_usage')}catch(e){wrap.textContent=e.message;return}
+  let U,H=null;
+  try{
+    const [uRes,hRes]=await Promise.all([api('d_ai_usage',{detail:true}),api('d_ai_unhold',{ids:[]}).catch(()=>null)]);
+    U=uRes;H=hRes;
+  }catch(e){wrap.textContent=e.message;return}
   wrap.innerHTML='';const m=x=>x.slice(0,4)+'.'+x.slice(4);
-  const kp=el('div','dkpis');const lim=U.limit!=null?U.limit:D_AI_LIMIT_DEF;const pct=lim?Math.round(U.spent/lim*100):0;
-  [['이번 달 사용','$'+U.spent],['월 한도','$'+lim],['사용률',pct+'%'],['누적 검토',U.log.length+'건'],['API 열쇠',U.ready?'등록됨':'없음']].forEach(([l,v])=>{const c=el('div','kpi');c.append(el('b','',v),el('span','',l));kp.append(c)});
+  const lim=U.limit!=null?U.limit:D_AI_LIMIT_DEF;
+  const spent=Number(U.spent)||0;
+  const pendAmt=H&&H.pending!=null?Number(H.pending)||0:0;
+  const heldAmt=H&&H.held!=null?Number(H.held)||0:0;
+  const resAmt=Math.round((pendAmt+heldAmt)*100)/100;
+  const totAmt=Math.round((spent+resAmt)*100)/100;
+  const pctSpent=lim?Math.round(spent/lim*100):0;
+  const pctRes=lim?Math.round(resAmt/lim*100):0;
+  const pctTot=lim?Math.round(totAmt/lim*100):0;
+  const kp=dKpis([
+    ['이번 달 사용','$'+spent,'정산 완료 비용',''],
+    ['진행 · 미수거 예약','$'+resAmt,H?'배치 $'+pendAmt+' · 즉시 $'+heldAmt:'예약 정보 미지원',resAmt>0?'warn':''],
+    ['월 한도','$'+lim,'사용+예약 $'+totAmt,''],
+    ['사용+예약률',pctTot+'%','실사용 '+pctSpent+'% + 예약 '+pctRes+'%',pctTot>=80?'bad':pctTot>=60?'warn':''],
+    ['누적 검토',U.log.length+'건',U.jobRows!=null?'AI 작업 탭 '+U.jobRows+'줄':'',''],
+    ['API 열쇠',U.ready?'등록됨':'없음','',U.ready?'':'bad']
+  ]);
   wrap.append(kp);
-  const bar=el('div','dusebar');const f=el('i');f.style.width=Math.min(100,pct)+'%';if(pct>=80)f.className='hi';bar.append(f);wrap.append(bar,
-    el('div','note','한도를 넘으면 새 신청이 막힙니다. 월 기본 한도는 $'+D_AI_LIMIT_DEF+'이며, Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. AI 모델은 Opus 단일 기준 (배치는 50% 할인, 즉시 검토는 정가) 추정치이며, 실제 청구는 Claude Console에서 확인합니다.'));
+  const bar=el('div','dusebar');
+  const f1=el('i');f1.style.width=Math.min(100,pctSpent)+'%';if(pctTot>=80)f1.className='hi';bar.append(f1);
+  if(pctRes>0){const f2=el('i','res');f2.style.width=Math.min(Math.max(0,100-Math.min(100,pctSpent)),pctRes)+'%';f2.title='진행 · 미수거 예약 $'+resAmt;bar.append(f2)}
+  wrap.append(bar,
+    el('div','note','한도를 넘으면 새 신청이 막힙니다 (이번 달 사용액 + 배치 미수거 예약 + 즉시 진행 예약 합산 기준). 월 기본 한도는 $'+D_AI_LIMIT_DEF+'이며, Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. AI 모델은 Opus 단일 기준 (배치는 50% 할인, 즉시 검토는 정가) 추정치입니다.'));
+  // 현재 한도 예약 목록 및 [예약 풀기] (K21 · UX-01)
+  const sec=(t,c,sub)=>{const b=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','',t));if(sub)hd.append(el('span','note',esc(sub)));b.append(hd,c);return b};
+  if(H&&Array.isArray(H.holds)&&H.holds.length){
+    wrap.append(sec('현재 한도 예약 ('+H.holds.length+'건)',dTable(['방식','보낸 시각','현장','상태','예상(USD)',''],H.holds.map(h=>{
+      const act=el('div','rowx');
+      if(h.mode==='배치'){
+        const ub=dBtn('예약 풀기','danger',async e=>{
+          e.stopPropagation();
+          if(!await uiAsk('배치 작업('+h.id+')의 한도 예약($'+h.est+')을 풉니다.\nClaude 배치를 취소하지는 않으며, 이번 달 한도 예약에서만 제외하고 실패 상태로 표시합니다. 계속할까요?',{title:'AI 예약 풀기',ok:'예약 풀기',danger:true}))return;
+          ub.disabled=true;ub.textContent='푸는 중';
+          try{
+            const r=await api('d_ai_unhold',{ids:[h.id]});
+            const x=(r.results&&r.results[0])||{};
+            if(x.ok===false)throw new Error(x.error||'예약을 풀지 못했습니다.');
+            setSave('배치 예약을 풀었습니다 (이번 달 한도 해제 $'+(r.released||0)+').');
+            renderDesign();
+          }catch(err){setSave(err.message,true);ub.disabled=false;ub.textContent='예약 풀기'}
+        });
+        act.append(ub);
+      }else{
+        act.append(el('small','note','7분 후 자동 정리'));
+      }
+      return {cells:[[h.mode],[String(h.at||'').replace('T',' ').slice(0,16)],[h.site||'-'],[dTag(D_AI_ST_KO[h.status]||h.status||'진행 중','chk')],['$'+h.est],[act]]};
+    })),'미수거 배치 예약을 풀면 이번 달 한도에서 즉시 제외됩니다 (즉시 조각은 7분 뒤 자동 정리)'));
+  }
   const g=el('div','drv2');const L=el('div','drvcol'),R=el('div','drvcol');g.append(L,R);wrap.append(g);
-  const sec=(t,c)=>{const b=el('section','dbox');b.append(el('h3','',t),c);return b};
   const mk=Object.keys(U.months).sort().reverse();
-  L.append(sec('월별',mk.length?dTable(['월','비용'],mk.map(k=>({cells:[[m(k)],['$'+U.months[k]]]}))):el('div','note','기록 없음')));
+  L.append(sec('월별',mk.length?dTable(['월','비용'],mk.map(k=>({cells:[[m(k)],[U.months[k]==null?'확인 불가':'$'+U.months[k]]]}))):el('div','note','기록 없음')));
   const bySite={};U.log.forEach(x=>{const o=bySite[x.site]=bySite[x.site]||{n:0,p:0,c:0};o.n++;o.p+=x.pages;o.c+=x.cost});
   const sk=Object.keys(bySite).sort((a,b)=>bySite[b].c-bySite[a].c);
   R.append(sec('현장별 (누적)',sk.length?dTable(['현장','검토','쪽수','비용'],sk.map(k=>({cells:[[k],[bySite[k].n+'건'],[bySite[k].p+'쪽'],['$'+Math.round(bySite[k].c*100)/100]]}))):el('div','note','기록 없음')));
-  wrap.append(sec('검토 기록 (최근 100건)',U.log.length?dTable(['날짜','현장','요청자','모델','쪽수','토큰 (입력 / 출력)','비용'],U.log.slice(0,100).map(x=>({cells:[[x.at],[x.site],[x.by],[dAiModelLabel(x.model,true)],[x.pages+'쪽'],[x.inTok.toLocaleString()+' / '+x.outTok.toLocaleString()],['$'+x.cost]]}))):el('div','note','아직 기록이 없습니다. 이번 배포 뒤 끝난 검토부터 기록됩니다.')));
+  wrap.append(sec('검토 기록 (최근 100건)',U.log.length?dTable(['날짜','현장','요청자','방식','모델','쪽수','걸린 시간','토큰 (입력 / 출력)','비용'],U.log.slice(0,100).map(x=>({cells:[[x.at],[x.site],[x.by],[x.mode||'-'],[dAiModelLabel(x.model,true)],[x.pages+'쪽'],[x.sec!=null?x.sec+'초':'-'],[x.inTok.toLocaleString()+' / '+x.outTok.toLocaleString()],['$'+x.cost]]}))):el('div','note','아직 기록이 없습니다. 이번 배포 뒤 끝난 검토부터 기록됩니다.')));
   const pend=U.jobs.filter(j=>j.status!=='ended');
-  if(pend.length)wrap.append(sec('진행 중·실패 작업',dTable(['보낸 시각','현장','요청자','상태','예상 최대'],pend.map(j=>({cells:[[String(j.at).replace('T',' ').slice(0,16)],[j.site],[j.by],[j.status,j.err],['$'+j.est]]})))));
+  if(pend.length)wrap.append(sec('최근 미완료 · 실패 배치 작업',dTable(['보낸 시각','현장','요청자','상태','예상 최대'],pend.map(j=>({cells:[[String(j.at).replace('T',' ').slice(0,16)],[j.site],[j.by],[dTag(D_AI_ST_KO[j.status]||j.status,j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],['$'+j.est]]})))));
 }
 
 /* ---------- T017 관리자: 리비전 로그 (output/back/API_REVLOG.md 6절) ----------
@@ -3885,7 +4051,15 @@ function showRevLog(){
   if(!rvIsAdmin())return;
   rvDraftMove();
   const gen=++RV.gen;RV.sesGen=BRD_SESSION_GEN;RV.rel=null;RV.relErr='';RV.srv=null;RV.srvErr='';RV.srvOff=rvFeatsNoRev();RV.srvLate=false;RV.notes={};RV.cards={};RV.f='all';RV.q='';
-  const reload=uiBtn('다시 불러오기','',()=>{if(c.isDirty()){c.showBand('저장하지 않은 메모가 있어 다시 불러오지 않았습니다. 저장하거나 지운 뒤 눌러 주세요.','warn');return}showRevLog()});reload.title='revisions.json 과 서버 메모를 다시 받습니다';
+  const reload=uiBtn('다시 불러오기','',()=>{
+    const dirtyTags=Object.keys(RV.cards).filter(t=>{const k=RV.cards[t];return k.ta&&rvNorm(k.ta.value)!==rvNorm(k.clean)});
+    if(dirtyTags.length){
+      c.showBand('저장하지 않은 메모가 있습니다 ('+dirtyTags.join(', ')+'). 저장하거나 지운 뒤 눌러 주세요.','warn');
+      const first=RV.cards[dirtyTags[0]];if(first&&first.card&&first.card.scrollIntoView)try{first.card.scrollIntoView({behavior:'smooth',block:'center'})}catch(e){}
+      return;
+    }
+    showRevLog();
+  });reload.title='revisions.json 과 서버 메모를 다시 받습니다';
   const c=uiWin({id:'revlogwin',title:'리비전 로그',cls:'rvwin',extraHead:[reload],discardText:'메모 버리고 닫기',dirtyMsg:()=>'저장하지 않은 메모가 있습니다.',lock:rvBusyAny,
     onClose:()=>{if(RV.c===c)RV.c=null;RV.gen++;if(RV.hist){RV.hist=false;try{if(history.state&&history.state.rv){RV.skip++;history.back()}}catch(e){}}}});
   RV.c=c;
@@ -3944,7 +4118,7 @@ function rvSum(){const c=RV.c;if(!c)return;const box=c.body.querySelector('.rv-s
   else if(sTag===fTag){bt='화면 · 서버 일치 ('+fTag+')';bk='ok'}
   else if(rvTagCmp(sTag,fTag)<0){bt='서버 표기 '+sTag+' · 화면 '+fTag;bk='warn';bh='서버 표기가 앞 차수입니다. 서버 배포 여부를 확인해 주세요.'}
   else{bt='다름 : 화면 '+fTag+' · 서버 '+sTag;bk='bad';bh='화면이 옛 판일 수 있습니다. 새로 고침해 주세요.'}
-  const bd=rvTx('div','rv-it');const b=rvTx('span','rv-badge'+(bk?' '+bk:''),bt);b.setAttribute('role','status');bd.append(rvTx('span','rv-lb','정합'),b);if(bh)bd.append(rvTx('small','',bh));box.append(bd);
+  const bd=rvTx('div','rv-it');const b=rvTx('span','rv-badge'+(bk?' '+bk:''),bt);b.setAttribute('role','status');bd.append(rvTx('span','rv-lb','정합'),b);if(bh)bd.append(rvTx('small','',bh));if(bk==='bad')bd.append(uiBtn('지금 새로 고침','icon',()=>location.reload()));box.append(bd);
   if(RV.srvOff&&!RV.srvErr)box.append(rvTx('div','note rv-wide','이 서버는 아직 리비전 메모를 지원하지 않습니다 (서버 R03 배포 전). 차수 기록만 보이고, 메모는 이 브라우저에 임시 보관됩니다.'));
   else if(RV.srvErr)box.append(rvTx('div','note rv-wide rv-err',RV.srvErr+' 차수 기록만 보이고, 메모는 이 브라우저에 임시 보관됩니다.'));
 }
@@ -4100,12 +4274,13 @@ async function dKeysPage(box){
   if(!K.boardUrl)wrap.append(el('div','why','화면 주소가 등록되지 않아 접속 주소를 만들 수 없습니다. 구글 시트 메뉴 "2. 화면 주소 등록"을 먼저 실행하세요.'));
   const fb=el('div','dfilter');const st=DS.kf||(DS.kf={q:'',f:'전체'});
   const q=el('input');q.type='search';q.placeholder='이름·소속·현장 검색';q.value=st.q;q.setAttribute('aria-label','열쇠 검색');
-  const sel=el('select');sel.setAttribute('aria-label','열쇠 필터');['전체','외부','사내','사용','중지·만료'].forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;
+  const sel=el('select');sel.setAttribute('aria-label','열쇠 필터');['전체','외부','사내','사용','만료 임박','중지·만료'].forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;
   fb.append(q,sel,el('span','grow'),dBtn('+ 사내 열쇠 발급','',()=>dKeyForm(null,false)),dBtn('+ 외부 열쇠 발급','primary',()=>dKeyForm(null,true)));wrap.append(fb);
   const tw=el('div');wrap.append(tw);
+  const ddK=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
   const draw=()=>{tw.innerHTML='';const qq=st.q.trim().toLowerCase();
-    const L=K.keys.filter(k=>{const ext=k.role.indexOf('외부')===0,ks=dKeyState(k,K.today);
-      if(st.f==='외부'&&!ext||st.f==='사내'&&ext||st.f==='사용'&&ks!=='사용'||st.f==='중지·만료'&&ks==='사용')return false;
+    const L=K.keys.filter(k=>{const ext=k.role.indexOf('외부')===0,ks=dKeyState(k,K.today),soon=k.status!=='중지'&&k.expiry&&k.expiry>=K.today&&ddK(k.expiry,K.today)<=30;
+      if(st.f==='외부'&&!ext||st.f==='사내'&&ext||st.f==='사용'&&ks!=='사용'||st.f==='만료 임박'&&!soon||st.f==='중지·만료'&&ks==='사용')return false;
       return !qq||[k.name,k.org,k.sites,k.role,k.parts].join(' ').toLowerCase().includes(qq)})
       .sort((a,b)=>(a.role.indexOf('외부')===0)-(b.role.indexOf('외부')===0)||(a.name<b.name?-1:1));
     if(!L.length){tw.append(el('div','dbox note','조건에 맞는 열쇠가 없습니다.'));return}
@@ -4435,7 +4610,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(sp.t!=='drawings'&&sp.t!=='designers'){inp.name=sp.k;if(sp.req)inp.required=true;
       if(sp.t!=='file')inputs[sp.k]={get:()=>inp.value.trim(),raw:()=>inp.value,req:sp.req&&!lock,l:sp.l,edit:!lock,el:inp}}
     if(lock){const n=dReadField(sp,dReadVal(sp));if(ro||(rec&&(kind==='issue'||kind==='comment'))){n.classList.add('dlocked');n.querySelector('.drl').append(el('small','dlockt',' · 잠금'))}return n}   // 못 고치는 칸 = 읽기 모양 글 (잠긴 입력칸 대신). T007 · T013(K02): 잠금 표시
-    const w=el(sp.t==='designers'?'div':'label','dff'+(sp.wide||sp.area||sp.t==='drawings'?' wide':''));w.dataset.k=sp.k;
+    const w=el(sp.t==='designers'?'div':'label','dff'+(sp.wide||sp.area||sp.t==='drawings'?' wide':'')+(ro?' dcanedit':''));w.dataset.k=sp.k;
     const lb=el('span','dfl');lb.textContent=sp.l;if(sp.req){const i=el('i');i.textContent=' *';lb.append(i)}w.append(lb,inp);
     if(sp.help){const h=el('small','note');h.textContent=sp.help;w.append(h)}
     if(inp._dl)w.append(inp._dl);
@@ -4520,10 +4695,13 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         hist.textContent='이력을 불러오는 중';try{const r=await api('d_history',{project:site,record:rec.id});dHist(hist,r.events)}catch(e){hist.textContent=e.message}finally{b.disabled=false}}));
       if(dStaff()&&kind!=='project'){const db=dBtn('삭제','danger',()=>{if(db.disabled||busy>0||DS.deleting||DS.overriding||(rec&&dIsOptSaving(rec.id)))return;dDeleteMany([rec.id],()=>{if(live())ctl.close(true);renderDesign()})});db.dataset.optlock='1';if(dIsOptSaving(rec.id))db.disabled=true;lockBtns.push(db);ar.append(db)}
       hs.append(ar,hist);wrap.append(hs)}
-    const eb=mode==='read'&&editable?dBtn('고치기','',async()=>{
+    const extReply=P.external&&(kind==='issue'||kind==='comment');
+    const eb=mode==='read'&&editable?dBtn(extReply?'회신 작성':'고치기','',async()=>{
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 고치기 보기로 바꿀까요?',{title:'고치기',ok:'버리고 고치기',danger:true}))return;
       if(!live()||mode!=='read'||busy>0||DS.deleting||DS.overriding)return;
-      mode='edit';if(ro)foldOpen=true;draw();const f=Object.keys(inputs).map(k=>inputs[k]).find(x=>x.edit&&x.el&&x.el.isConnected);if(f&&f.el.focus)f.el.focus()}):null;
+      mode='edit';if(ro)foldOpen=true;draw();
+      const target=extReply&&inputs.response&&inputs.response.edit&&inputs.response.el?inputs.response:Object.keys(inputs).map(k=>inputs[k]).find(x=>x.edit&&x.el&&x.el.isConnected);
+      if(target&&target.el){try{target.el.scrollIntoView({block:'center'})}catch(e){}if(target.el.focus)target.el.focus()}}):null;
     ctl.setTitle(title);ctl._h.title=title;ctl.setStatus(status);ctl.setExtra([eb]);ctl.setRo(mode!=='edit');
     if(fo.focus&&mode==='edit'&&inputs[fo.focus]&&inputs[fo.focus].el){const f=inputs[fo.focus].el;fo.focus=null;setTimeout(()=>{if(f.isConnected){try{f.scrollIntoView({block:'center'})}catch(e){}f.focus()}},0)}   // T006 S-04: [이미지 주소 넣기] 로 열면 그 칸
     // T006 DM-01: 특화 구분은 도서 구분 = 특화도서일 때만 보인다 (읽기 보기는 값이 있어도 특화도서가 아니면 숨김)
@@ -4587,20 +4765,26 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
     if(!stf){b.append(el('span','note','설계파트가 접수를 확인하면 최종본 판정에 들어갑니다.'));return b}
     if(mode==='edit'){const lab=el('label','dff');lab.dataset.k='intake';const cb=el('input');cb.type='checkbox';lab.append(cb,document.createTextNode(' 접수 확인 (확인 대기 → 확인). 도서 구분을 함께 고릅니다.'));b.append(lab);
       inputs.intake={get:()=>cb.checked?D_INTAKE_OK:D_INTAKE_WAIT,raw:()=>String(cb.checked),edit:true,el:cb,on:D_INTAKE_OK,l:'접수 확인'};return b}
-    b.append(el('span','note','외부 설계사가 등록한 도면입니다. 구분을 고르고 확인하면 최종본 판정에 들어갑니다.'));
+    b.append(el('span','note',dDrawNo(d)?'외부 설계사가 등록한 도면입니다. 구분을 고르고 확인하면 최종본 판정에 들어갑니다.':'외부 설계사가 등록한 도면입니다 (도면번호 미입력). 구분을 고르고 확인하며, 도면번호를 함께 넣으면 바로 최종본 판정에 들어갑니다.'));
     const row=el('div','rowx dintake-row'),pre=fo.intakePre||{};
     const dc=el('select');dc.setAttribute('aria-label','도서 구분');[['','도서 구분 고르기']].concat(D_DOC_CLASS.map(x=>[x,x])).forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;dc.append(o)});dc.value=pre.dc||d.docClass||'';
     const sp=el('select');sp.setAttribute('aria-label','특화 구분');[['','특화 구분 (선택)']].concat(D_SPECIAL_TYPE.map(x=>[x,x])).forEach(([v,l])=>{const o=el('option');o.value=v;o.textContent=l;sp.append(o)});sp.value=pre.sp||d.specialType||'';
+    let numIn=null;
+    if(!dDrawNo(d)){numIn=el('input','dnum-in');numIn.type='text';numIn.maxLength=200;numIn.placeholder='도면번호 (선택)';numIn.setAttribute('aria-label','도면번호 (선택)');numIn.value=pre.num||''}
     const sync=()=>{sp.hidden=dc.value!==D_DC_SPECIAL};sync();dc.onchange=sync;
     if(fo.intakePre){row.classList.add('drefill');row.append(el('small','note drefill-n','내 입력 다시 채움'))}
     const go=dBtn('접수 확인','primary',async()=>{if(go.disabled||ctl._saving||busy>0||DS.deleting||DS.overriding)return;
       if(!dc.value){bad('접수 확인 : 도서 구분을 골라 주세요.');dc.focus();return}
+      const numVal=numIn?numIn.value.trim():'';
+      if(numVal.length>200){bad('도면번호는 200자까지 입력할 수 있습니다.');numIn.focus();return}
+      if(numVal){const dup=dDupFind(site,Object.assign({},rec.data,{number:numVal}),rec.id);if(dup){bad(D_DUP_MSG+' ('+dup.id+').');numIn.focus();return}}
       if(stale){staleShow();return}
       if(ctl.isDirty()&&!await uiAsk('연결하려고 고른 파일이 있습니다. 파일은 연결되지 않고 버려집니다. 접수 확인을 진행할까요?',{title:'접수 확인',ok:'버리고 확인',danger:true}))return;
       if(!live()||go.disabled||ctl._saving||busy>0||DS.deleting||DS.overriding)return;
-      const t0=performance.now(),ip0={dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''};
-      const ipTxt='접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(ip0.dc||'미지정')+(ip0.sp?' · 특화 구분 '+ip0.sp:'');
-      const nd=Object.assign({},rec.data,{intake:D_INTAKE_OK,docClass:ip0.dc});if(ip0.dc===D_DC_SPECIAL&&ip0.sp)nd.specialType=ip0.sp;else delete nd.specialType;
+      const t0=performance.now(),ip0={dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:'',num:numVal};
+      const ipTxt='접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(ip0.dc||'미지정')+(ip0.sp?' · 특화 구분 '+ip0.sp:'')+(ip0.num?' · 도면번호 '+ip0.num:'');
+      const nd=Object.assign({},rec.data,{intake:D_INTAKE_OK,docClass:ip0.dc});if(ip0.dc===D_DC_SPECIAL&&ip0.sp)nd.specialType=ip0.sp;else delete nd.specialType;if(ip0.num)nd.number=ip0.num;
+      const hasNo=!!dDrawNo(nd);
       const onFail=e=>{
         if(isStale(e)){
           dStaleTop(e,ipTxt,async()=>{if(!await dReload())return false;renderDesign();const nr=dRec(rec.id);if(!nr){const dm='다른 사람이 이 도면을 지웠습니다. [내 입력 복사] 로 내용을 옮겨 두세요.';topBand(dm,[{text:'내 입력 복사',onClick:()=>copyText(ipTxt,'내 입력을 복사했습니다.')}],[ipTxt],'design');setSave(dm,true);return true}dForm('drawing',nr,site,null,{intakePre:ip0,focus:'intake'});return true});
@@ -4612,8 +4796,8 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       };
       const okQ=dOptEnqueue({
         id:rec.id,isNew:false,site:site,kind:'drawing',record:dRecBody(rec,rec.id,site,'drawing',nd),prevRec:rec,copyText:ipTxt,
-        onStaleBlocked:e=>{const curIp=()=>live()&&dc.isConnected?{dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:''}:ip0;const curTxt=()=>{const x=curIp();return '접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(x.dc||'미지정')+(x.sp?' · 특화 구분 '+x.sp:'')};if(live())dStaleWin(ctl,e,roRefresh(curTxt,()=>({intakePre:curIp(),focus:'intake'})),curTxt);else onFail(e)},
-        onCommit:()=>'접수를 확인했습니다: '+(rec.data.title||rec.id)+' · 최종본 판정에 들어갑니다.',
+        onStaleBlocked:e=>{const curIp=()=>live()&&dc.isConnected?{dc:dc.value,sp:dc.value===D_DC_SPECIAL?sp.value:'',num:numIn?numIn.value.trim():''}:ip0;const curTxt=()=>{const x=curIp();return '접수 확인 : '+(rec.data.title||'')+' ('+rec.id+') · 도서 구분 '+(x.dc||'미지정')+(x.sp?' · 특화 구분 '+x.sp:'')+(x.num?' · 도면번호 '+x.num:'')};if(live())dStaleWin(ctl,e,roRefresh(curTxt,()=>({intakePre:curIp(),focus:'intake'})),curTxt);else onFail(e)},
+        onCommit:()=>'접수를 확인했습니다: '+(rec.data.title||rec.id)+(hasNo?' · 최종본 판정에 들어갑니다.':' · 도면번호가 비어 있어 "번호 입력 필요" 목록으로 이동합니다.'),
         onRollback:onFail
       });
       if(!okQ)return;
@@ -4621,7 +4805,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       renderDesign();
       const uiMs=Math.round(performance.now()-t0);const qi=D_SAVE_Q.find(q=>q.id===rec.id);if(qi)qi.uiMs=uiMs;
       setSave('접수 확인 저장 중: '+(rec.data.title||rec.id))});
-    lockBtns.push(go);row.append(dc,sp,go);b.append(row);return b}
+    lockBtns.push(go);row.append(dc,sp);if(numIn)row.append(numIn);row.append(go);b.append(row);return b}
   /** T013(K02 · K08): 종결된 검토의견 재개 단추 ([재검토] · [재발]). 관리자 · 설계파트 (dStaff) 만 */
   function reopenBox(){
     if(!dStaff()||!rec||(kind!=='issue'&&kind!=='comment')||rec.data.status!=='종결'||mode!=='read')return null;
@@ -4676,9 +4860,9 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         if(canReopen){const nr0=dRec(rec.id);if(nr0)dForm('drawing',nr0,site)}
         const w2=dWin();if(w2&&w2.dlg&&w2.dlg.open){w2.showBand(em,'bad',cpBtn);return}}
       topBand(em,cpBtn,cp?String(cp).split('\n'):[],'design')};
-    if(dStaff()&&!asOfView&&i&&i.g.override){const ub=dBtn('직접 바꾸기 풀기','',async ev=>{const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
-      if(ctl.isDirty()){if(mode==='edit'){bad('고친 칸을 먼저 저장하거나 버린 뒤 직접 바꾸기를 풀어 주세요.');return}
-        if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 직접 바꾸기를 풀까요?',{title:'직접 바꾸기 풀기',ok:'버리고 풀기',danger:true}))return;
+    if(dStaff()&&!asOfView&&i&&i.g.override){const ub=dBtn('직접 지정 풀기','',async ev=>{const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
+      if(ctl.isDirty()){if(mode==='edit'){bad('고친 칸을 먼저 저장하거나 버린 뒤 직접 지정을 풀어 주세요.');return}
+        if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 직접 지정을 풀까요?',{title:'직접 지정 풀기',ok:'버리고 풀기',danger:true}))return;
         if(!live()||bt.disabled||busy>0||DS.deleting||DS.overriding)return}
       bt.disabled=true;ctl.hideBand();
       let ok=false;await run(async()=>{ok=await dFinalUnoverride(rec,site,onFoStale,onFoErr)});if(!live())return;
@@ -4687,13 +4871,13 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         if(!ph&&pb.length){ctl.band.replaceChildren(...pb);ctl.band.className=pc;ctl.band.hidden=false}return}
         bt.disabled=false;return}
       ctl.close(true);renderDesign();const nr=dRec(rec.id);if(nr)dForm('drawing',nr,site)},'설계파트만 · 사유를 적고 자동 판정으로 되돌립니다');lockBtns.push(ub);b.append(ub)}
-    if(dStaff()&&!asOfView&&i&&i.st!=='final'&&!(i.g.override&&i.g.override.id===rec.id)&&!i.g.lastDeleted){const ob=dBtn('최종본 직접 바꾸기','',async ev=>{const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
-      if(ctl.isDirty()){if(mode==='edit'){bad('고친 칸을 먼저 저장하거나 버린 뒤 최종본을 바꿔 주세요.');return}
-        if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 최종본을 바꿀까요?',{title:'최종본 직접 바꾸기',ok:'버리고 바꾸기',danger:true}))return;
+    if(dStaff()&&!asOfView&&i&&i.st!=='final'&&!(i.g.override&&i.g.override.id===rec.id)&&!i.g.lastDeleted){const ob=dBtn('최종본 직접 지정','',async ev=>{const bt=ev.currentTarget;if(bt.disabled||busy>0||DS.deleting||DS.overriding)return;
+      if(ctl.isDirty()){if(mode==='edit'){bad('고친 칸을 먼저 저장하거나 버린 뒤 최종본을 지정해 주세요.');return}
+        if(!await uiAsk('연결하려고 고른 파일이 있습니다. 버리고 최종본을 지정할까요?',{title:'최종본 직접 지정',ok:'버리고 지정',danger:true}))return;
         if(!live()||bt.disabled||busy>0||DS.deleting||DS.overriding)return}
       bt.disabled=true;ctl.hideBand();
       let ok=false;await run(async()=>{ok=await dFinalOverride(rec,site,onFoStale,onFoErr)});if(!live())return;if(!ok){bt.disabled=false;return}
-      ctl.close(true);renderDesign();const nr=dRec(rec.id);if(nr)dForm('drawing',nr,site)},'설계파트만 · 철회 · 잘못 접수일 때 사유를 적고 바꿉니다');lockBtns.push(ob);b.append(ob)}
+      ctl.close(true);renderDesign();const nr=dRec(rec.id);if(nr)dForm('drawing',nr,site)},'설계파트만 · 철회 · 잘못 접수일 때 사유를 적고 지정합니다');lockBtns.push(ob);b.append(ob)}
     return b}
   /** 등록된 도면: 기록 동작 (예전 아래 줄 단추) 을 구역 안 동작 줄로. 권한 조건 그대로 (K31: 외부 내려받기는 도면만, C-09: 새 Revision 등록 전 고른 파일 확인) */
   function recActs(){
@@ -5037,6 +5221,7 @@ function dHist(box,ev){
     try{const b=e.before?JSON.parse(e.before):{},a=JSON.parse(e.after);
       const ks=Object.keys(Object.assign({},b,a)).filter(k=>(!ext||D_EXT_HIDE_KEYS.indexOf(k)<0)&&JSON.stringify(b[k])!==JSON.stringify(a[k]));
       if(/^수정/.test(act))ch=ks.slice(0,6).join(', ')+(ks.length>6?' 외':'');   // T007 (V1R1-01): '수정 (판 검사 없음)' 도 바뀐 칸 요약
+      else if(/^최종본 해제/.test(act)){const ur=!ext&&a&&typeof a.unoverrideReason==='string'&&a.unoverrideReason.trim()?a.unoverrideReason.trim():'';ch=vt(b.finalOverride,'finalOverride')+' → (해제)'+(ur?' · 사유 '+ur:'')}
       else if(/^(도면 수정 : |최종본 |접수 확인)/.test(act)&&ks.length===1)ch=vt(b[ks[0]],ks[0])+' → '+vt(a[ks[0]],ks[0]);   // 좁은 수정 : 칸 하나의 앞 → 뒤
     }catch(x){}
     r.append(el('b','',esc(nm)),el('span','',esc(ext?dExtMaskActor(e.actor):e.actor)),el('span','note',esc(String(e.at).replace('T',' ').slice(0,16))),el('small','note',esc(ch)));box.append(r)});   // T013(K04): 외부 화면은 본인만 이름, 나머지는 '사내'

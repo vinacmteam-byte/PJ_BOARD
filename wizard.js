@@ -4,7 +4,7 @@
    index.html의 전역(T, ORDER, C, nextId, iso, day, PARTS, canPart, api, el, esc, changed …)을 쓴다. */
 const WZ={nodes:[],seq:0,busy:false,advice:'',question:'',answer:'',cons:[],cost:0,calls:0,
   title:'',desc:'',req:'',titles:[],goal:'',start:'',part:'',owner:'',group:'',
-  basis:[],fromSeed:false,busyKey:'',busySec:0,busyMode:'',busyAt:0,fail:null,runSeq:0,timings:[],timingOpen:false};
+  basis:[],fromSeed:false,busyKey:'',busySec:0,busyMode:'',busyAt:0,fail:null,runSeq:0,timings:[],timingOpen:false,history:[]};
 let WZ_ED=null;   // T004 fix1: 지금 카드 안 편집의 done (없으면 null)
 let WZ_TIMER=null;
 const WZ_W=210,WZ_GX=26,WZ_GY=70;
@@ -47,7 +47,38 @@ function wzReset(){
   const nextSeq=(WZ.runSeq||0)+1;
   Object.assign(WZ,{nodes:[],seq:0,busy:false,advice:'',question:'',answer:'',cons:[],cost:0,calls:0,
     title:'',desc:'',req:'',titles:[],goal:'',start:'',part:'',owner:'',group:'',
-    basis:[],fromSeed:false,busyKey:'',busySec:0,busyMode:'',busyAt:0,fail:null,runSeq:nextSeq,timings:[],timingOpen:false});
+    basis:[],fromSeed:false,busyKey:'',busySec:0,busyMode:'',busyAt:0,fail:null,runSeq:nextSeq,timings:[],timingOpen:false,history:[]});
+}
+function wzPushHist(){
+  const snap={
+    nodes:WZ.nodes.map(n=>Object.assign({},n,{after:(n.after||[]).slice()})),
+    seq:WZ.seq,advice:WZ.advice,question:WZ.question,answer:WZ.answer,
+    cons:WZ.cons.map(c=>Object.assign({},c)),
+    basis:WZ.basis.map(b=>b?Object.assign({},b):b),
+    fromSeed:WZ.fromSeed,title:WZ.title,group:WZ.group,titles:(WZ.titles||[]).slice()
+  };
+  WZ.history=WZ.history||[];
+  WZ.history.push(snap);
+  if(WZ.history.length>30)WZ.history.shift();
+}
+function wzUndo(){
+  if(WZ.busy||!WZ.history||!WZ.history.length)return;
+  const s=WZ.history.pop();
+  Object.assign(WZ,{nodes:s.nodes,seq:s.seq,advice:s.advice,question:s.question,answer:s.answer,
+    cons:s.cons,basis:s.basis,fromSeed:s.fromSeed,title:s.title,group:s.group,titles:s.titles,fail:null});
+  wzRender();
+}
+function wzBackToSetup(){
+  const go=()=>{
+    wzStopTimer();
+    const nextSeq=(WZ.runSeq||0)+1;
+    Object.assign(WZ,{nodes:[],seq:0,busy:false,advice:'',question:'',answer:'',cons:[],
+      titles:[],basis:[],fromSeed:false,busyKey:'',busySec:0,busyMode:'',busyAt:0,fail:null,runSeq:nextSeq,history:[]});
+    wzRender();
+  };
+  if(WZ.nodes.length>1){
+    uiAsk('만든 노드를 비우고 처음 입력 화면으로 돌아갈까요? 입력한 업무명 · 설명 · 요구사항은 그대로 남습니다.',{ok:'입력 고치기'}).then(ok=>{if(ok)go()});
+  }else go();
 }
 function wzNoteText(){
   const d=String(WZ.desc||'').trim(),q=String(WZ.req||'').trim();
@@ -120,8 +151,14 @@ function wzRender(){
   WZ_ED=null;   // T004 fix1: 다시 그리면 열려 있던 카드 편집은 없어짐
   const ctl=$('wz')&&$('wz')._uiw;if(!ctl)return;const dlg=ctl.body;dlg.innerHTML='';ctl.hideBand();   // T004 fix4 (V1R4-01): 화면이 바뀌면 옛 닫기 띠 (글 · 단추) 를 지움
   ctl._x.title='닫기 (만든 내용은 새로 고침 전까지 남습니다)';
-  let r=null;if(WZ.nodes.length){r=el('button','','처음부터');r.type='button';r.onclick=()=>{uiAsk('지금까지 만든 노드를 모두 지울까요?',{ok:'모두 지우기',danger:true}).then(ok=>{if(ok){wzReset();wzRender()}})}}
-  ctl.setExtra([r]);
+  const extras=[];
+  if(WZ.nodes.length){
+    const u=el('button','','↶ 되돌리기');u.type='button';u.disabled=WZ.busy||!(WZ.history&&WZ.history.length);u.title='마지막 노드 변경 되돌리기';u.onclick=wzUndo;
+    const edIn=el('button','','입력 고치기');edIn.type='button';edIn.title='입력한 설명과 요구사항을 유지한 채 처음 입력 화면으로 돌아갑니다';edIn.onclick=wzBackToSetup;
+    const r=el('button','','처음부터');r.type='button';r.onclick=()=>{uiAsk('지금까지 만든 노드와 입력 내용을 모두 지울까요?',{ok:'모두 지우기',danger:true}).then(ok=>{if(ok){wzReset();wzRender()}})};
+    extras.push(u,edIn,r);
+  }
+  ctl.setExtra(extras);
   ctl.opt.onSave=WZ.nodes.length?wzHeadSave:null;ctl.refresh();   // T004 impl2: [일정표에 넣기] = 머리줄 저장 자리 (노드 화면에서만, Ctrl+S · Ctrl+Enter 도 같음)
   if(!WZ.nodes.length){wzStopTimer();return wzSetup(dlg)}
   const body=el('div','wzbody');const L=el('div','wzgraph'),R=el('div','wzside');body.append(L,R);dlg.append(body);
@@ -218,7 +255,11 @@ function wzGraph(box){
     p.setAttribute('class',n.state==='sugg'||n.state==='skel'||n.state==='fail'?'sugg':'');svg.append(p)})});
   if(WZ.busy){
     const b=el('div','wzbusy');b.setAttribute('role','status');
-    b.append(document.createTextNode('✦ '),el('span','wzsec','분석 중 '+WZ.busySec+'초'));
+    const cancelBtn=el('button','icon','대기 취소');cancelBtn.type='button';
+    cancelBtn.style.marginLeft='8px';cancelBtn.style.background='rgba(255,255,255,.18)';cancelBtn.style.color='#fff';cancelBtn.style.borderColor='rgba(255,255,255,.45)';
+    cancelBtn.title='화면 대기만 취소합니다. 이미 서버로 보낸 AI 요청 비용은 청구될 수 있습니다.';
+    cancelBtn.onclick=()=>{WZ.runSeq=(WZ.runSeq||0)+1;WZ.busy=false;wzStopTimer();WZ.advice='대기를 취소했습니다. 다시 제안받으려면 노드의 + 를 누르세요.';wzRender()};
+    b.append(document.createTextNode('✦ '),el('span','wzsec','분석 중 '+WZ.busySec+'초'),cancelBtn);
     box.append(b);
   }
 }
@@ -284,27 +325,28 @@ function wzCard(n,by){
   const ext=(n.after||[]).filter(k=>!by[k]&&T[k]);if(ext.length)c.append(el('small','wzext',esc('← '+ext.map(k=>k+' '+(T[k].name||'')).join(', '))));   // T002-B102
   const w=String(n.why||'').trim();c.title=[n.title,det,w&&w!==det?w:''].filter(Boolean).join('\n');
   if(n.state==='sugg'){
-    const r=el('div','wzact');const pick=el('button','primary','고르기');pick.type='button';pick.onclick=()=>{n.state='chosen';n.fresh=true;wzRender()};
-    const no=el('button','','빼기');no.type='button';no.onclick=()=>{wzSkipNode(n);wzRender()};r.append(pick,no);c.append(r);c.onclick=ev=>{if(ev.target===c){n.state='chosen';wzRender()}};
+    const r=el('div','wzact');const pick=el('button','primary','고르기');pick.type='button';pick.onclick=()=>{wzPushHist();n.state='chosen';n.fresh=true;wzRender()};
+    const no=el('button','','빼기');no.type='button';no.onclick=()=>{wzPushHist();wzSkipNode(n);wzRender()};r.append(pick,no);c.append(r);c.onclick=ev=>{if(ev.target===c){wzPushHist();n.state='chosen';wzRender()}};
   }else{
     const r=el('div','wzact');
     const ed=el('button','icon','✎');ed.type='button';ed.title='이름 · 설명 · 기간 고치기';ed.setAttribute('aria-label',n.title+' 이름 · 설명 · 기간 고치기');ed.onclick=ev=>{ev.stopPropagation();wzEdit(n,c)};
-    const rm=el('button','icon','✕');rm.type='button';rm.title='빼기';rm.onclick=()=>{wzSkipNode(n);wzRender()};
+    const rm=el('button','icon','✕');rm.type='button';rm.title='빼기';rm.onclick=()=>{wzPushHist();wzSkipNode(n);wzRender()};
     r.append(ed,rm,el('span','grow'),wzPlus(n));c.append(r);
   }
   return c;
 }
-function wzPlus(n){const b=el('button','wzplus','+');b.type='button';b.title='이 업무 다음에 올 일 제안받기 · 직접 추가';b.setAttribute('aria-label',n.title+' 다음 업무');
-  b.onclick=ev=>{ev.stopPropagation();wzPlusMenu(n,b)};return b}
+function wzPlus(n){const b=el('button','wzplus','+');b.type='button';b.disabled=!!WZ.busy;b.title=WZ.busy?'AI 분석이 끝난 뒤 사용할 수 있습니다':'이 업무 다음에 올 일 제안받기 · 직접 추가';b.setAttribute('aria-label',n.title+' 다음 업무');
+  b.onclick=ev=>{ev.stopPropagation();if(WZ.busy)return;wzPlusMenu(n,b)};return b}
 function wzPlusMenu(n,anchor){
   document.querySelectorAll('.wzmenu').forEach(x=>x.remove());
   const m=el('div','wzmenu');
-  const a=el('button','','✦ AI에게 다음 업무 제안받기');a.type='button';a.onclick=()=>{m.remove();wzAsk(n.key,true)};
+  const a=el('button','','✦ AI에게 다음 업무 제안받기');a.type='button';a.disabled=!!WZ.busy;a.onclick=()=>{if(WZ.busy)return;m.remove();wzAsk(n.key,true)};
   const box=el('div','wzmenu-add');
   const inp=el('input','wzmenu-title');inp.type='text';inp.maxLength=60;inp.placeholder='직접 추가: 업무 이름 (20자 안내)';inp.setAttribute('aria-label','직접 추가 업무 이름');
   const d=el('input');d.type='number';d.min='0';d.value='5';d.title='근무일 (0이면 핵심 일정)';d.setAttribute('aria-label','근무일 (0이면 핵심 일정)');d.style.flex='none';d.style.width='64px';
   const descInp=el('textarea','wzmenu-desc');descInp.rows=2;descInp.placeholder='설명 (선택: 무엇을 하는지)';descInp.setAttribute('aria-label','직접 추가 업무 설명');
   const add=el('button','','추가');add.type='button';add.onclick=()=>{if(!inp.value.trim()){inp.focus();return}
+    wzPushHist();
     const days=Math.max(0,Math.round(+d.value||0));
     WZ.nodes.push({key:'n'+(++WZ.seq),title:inp.value.trim(),detail:descInp.value.trim(),days:days,milestone:!days,after:n.key==='root'?[]:[n.key],link:'FS',state:'chosen',src:'user',fresh:true,rootChild:n.key==='root'});m.remove();wzRender()};
   const onEnter=ev=>{if(ev.key==='Enter'&&!ev.isComposing&&ev.keyCode!==229&&!(ev.ctrlKey||ev.metaKey)){ev.preventDefault();add.click()}};   // T002-B108: 한글 입력 중 Enter 는 무시
@@ -343,7 +385,7 @@ function wzEdit(n,card){
     if(ev.target&&ev.target.closest&&ev.target.closest('#wz .uiw-save'))return;   // T004 fix1 (V1R1-04): 머리줄 [일정표에 넣기] 는 편집을 먼저 반영 (wzHeadSave), 버리지 않음
     if(!card.contains(ev.target))done(false)};
   const done=save=>{if(over)return;over=true;if(WZ_ED===done)WZ_ED=null;document.removeEventListener('pointerdown',out,true);
-    if(save){n.title=nm.value.trim()||n.title;n.detail=descEl.value.trim();n.days=Math.max(0,Math.round(+dd.value||0));n.milestone=!n.days}wzRender()};
+    if(save){wzPushHist();n.title=nm.value.trim()||n.title;n.detail=descEl.value.trim();n.days=Math.max(0,Math.round(+dd.value||0));n.milestone=!n.days}wzRender()};
   const key=ev=>{if(ev.isComposing||ev.keyCode===229)return;   // 한글 입력 중 Enter 는 무시 (T002-B108)
     if(ev.key==='Enter'&&!(ev.ctrlKey||ev.metaKey)){ev.preventDefault();ev.stopPropagation();done(true)}};
   card.addEventListener('keydown',ev=>{if(ev.isComposing||ev.keyCode===229)return;
@@ -426,10 +468,25 @@ function wzSide(R){
     });
     bb.append(ul);a.append(bb);
   }
-  if(WZ.question){const q=el('div','wzq');q.append(el('b','','확인 질문'),el('div','',esc(WZ.question)));const i=el('input');i.placeholder='답하면 다음 제안에 반영됩니다';i.value=WZ.answer||'';i.oninput=()=>WZ.answer=i.value;q.append(i);a.append(q)}
+  if(WZ.question){
+    const q=el('div','wzq');q.append(el('b','','확인 질문'),el('div','',esc(WZ.question)));
+    const qr=el('div','rowx');
+    const i=el('input');i.style.flex='1';i.placeholder='답을 적고 보내기를 누르세요';i.value=WZ.answer||'';
+    const sendQ=()=>{
+      if(WZ.busy||!String(WZ.answer||'').trim())return;
+      const chosenList=WZ.nodes.filter(x=>x.state==='chosen');
+      const targetKey=chosenList.length?chosenList[chosenList.length-1].key:'root';
+      wzAsk(targetKey,true);
+    };
+    const sb=el('button','primary','답변 보내기');sb.type='button';sb.disabled=WZ.busy||!String(WZ.answer||'').trim();
+    sb.onclick=sendQ;
+    i.oninput=()=>{WZ.answer=i.value;sb.disabled=WZ.busy||!i.value.trim()};
+    i.onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing&&ev.keyCode!==229){ev.preventDefault();sendQ()}};
+    qr.append(i,sb);q.append(qr);a.append(q);
+  }
   if(WZ.cons.length){const cs=el('div','wzcons');cs.append(el('b','','동시에 고려할 것'));
     WZ.cons.forEach(c=>{const l=el('label');const k=el('input');k.type='checkbox';k.checked=!!c.added;k.disabled=!!c.added;
-      k.onchange=()=>{c.added=true;const fp=c.from&&c.from!=='root'?WZ.nodes.find(x=>x.key===c.from&&x.state!=='skip'):null;WZ.nodes.push({key:'n'+(++WZ.seq),title:c.title,detail:String(c.why||'').trim(),days:c.days||(c.asTask?3:0),milestone:!(c.days||c.asTask),after:fp?[c.from]:[],link:'SS',state:'chosen',fresh:true});wzRender()};
+      k.onchange=()=>{wzPushHist();c.added=true;const fp=c.from&&c.from!=='root'?WZ.nodes.find(x=>x.key===c.from&&x.state!=='skip'):null;WZ.nodes.push({key:'n'+(++WZ.seq),title:c.title,detail:String(c.why||'').trim(),days:c.days||(c.asTask?3:0),milestone:!(c.days||c.asTask),after:fp?[c.from]:[],link:'SS',state:'chosen',fresh:true});wzRender()};
       l.append(k,el('span','',' <b>'+esc(c.title)+'</b><br><small class="note">'+esc(c.why||'')+'</small>'));cs.append(l)});
     cs.append(el('small','note','체크하면 업무 노드로 추가됩니다.'));a.append(cs)}
   R.append(a);
@@ -561,6 +618,7 @@ async function wzAsk(key,forceAi){
       if(ct.length)WZ.titles=ct;
     }
     const st=(r&&r.step)||{};
+    if((st.options||[]).length||(st.considerations||[]).length)wzPushHist();
     if(!fromSeed){WZ.calls++;WZ.cost+=Number(r.cost||0)}
     else{WZ.fromSeed=true;WZ.basis=Array.isArray(r.basis)?r.basis.slice():[]}
     WZ.advice=st.advice||'';WZ.question=st.question||'';
@@ -1394,8 +1452,15 @@ function reqInvalidateOnData(){
   if(typeof EXTERNAL!=='undefined'&&EXTERNAL)return;
   if(REQ_CACHE.loaded||(REQ_COUNT&&reqHasAny(REQ_COUNT)))reqRefreshList(true);
 }
-async function reqRefreshList(silent){
+let REQ_PART_USERS=Object.create(null),REQ_LAST_SILENT_AT=0;
+function reqSetPartUsers(map){
+  if(!map||typeof map!=='object')return;
+  REQ_PART_USERS=Object.assign(Object.create(null),map);
+}
+async function reqRefreshList(silent,force){
   if((typeof EXTERNAL!=='undefined'&&EXTERNAL)||(typeof KEY!=='undefined'&&!KEY))return null;
+  if(silent&&!force&&REQ_CACHE.loaded&&Date.now()-REQ_LAST_SILENT_AT<3000)return null;
+  if(silent)REQ_LAST_SILENT_AT=Date.now();
   const seq=++REQ_LIST_SEQ,myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0,tS=performance.now();
   try{
     const r=await api('req_list',{},{flow:silent?'협의 알림 (자동)':'협의 요청 목록',bg:!!silent});
@@ -1404,6 +1469,7 @@ async function reqRefreshList(silent){
     const ms=Math.round(performance.now()-tS);
     if(!silent&&typeof perfFlow==='function')perfFlow('협의 요청 목록',1,ms,ms,'목록 갱신',ms);
     else if(silent&&typeof perfFlow==='function')perfFlow('협의 알림 (자동)',1,0,0,'배경 갱신',ms);
+    if(r.partUsers&&typeof r.partUsers==='object')reqSetPartUsers(r.partUsers);
     REQ_CACHE={
       loaded:true,
       recv:Array.isArray(r.recv)?r.recv:[],
@@ -1415,6 +1481,7 @@ async function reqRefreshList(silent){
     if(REQ_SAVING_IDS.size)reqPatchCacheAck([...REQ_SAVING_IDS],new Date().toISOString());
     if(r.reqCount&&!REQ_SAVING_IDS.size)REQ_COUNT=reqNormCount(r.reqCount);
     reqRenderTopBtn();
+    const rsDlg=$('reqsend');if(rsDlg&&rsDlg.open&&REQ_SEND_STATE&&!REQ_SEND_STATE.sentTalk)reqSendRender();
     if(view==='home'||view==='board')render();
     return r;
   }catch(e){
@@ -1604,13 +1671,16 @@ function openUnblock(projName,taskId,extraOpts){
   unbEnsureProject(p,()=>{
     if(!T[taskId]||isGrp(taskId)){uiNote('선택한 업무를 찾지 못했습니다.');return}
     UNB_AI_SEQ++;
-    const baseOpts=extraOpts&&extraOpts.planOpts||{};
+    const baseOpts=Object.assign({},extraOpts&&extraOpts.planOpts||{});
+    const alt=extraOpts&&extraOpts.altDates||null;
+    if(alt&&alt.e&&alt.taskId===taskId&&!baseOpts.deadline)baseOpts.deadline={newEnd:alt.e};
     const sim=unbGeneratePlans(taskId,T,ORDER,C,TODAY,unbUiPlanOpts(baseOpts,taskId));
     if(!sim||!sim.plans.length){uiNote('이 업무에 대한 조정안을 계산할 수 없습니다.');return}
+    const altPlan=(alt&&alt.taskId===taskId)?sim.plans.find(x=>x.kind==='deadline'):null;
     UNB={
       mode:'single',project:project,taskId:taskId,
       sim:sim,planOpts:Object.assign({},baseOpts),
-      selKey:sim.plans[0].key,
+      selKey:altPlan?altPlan.key:sim.plans[0].key,
       planRev:0,
       partialAppliedKey:'',partialAppliedPlan:null,
       ai:null,aiBusy:false,aiErr:'',aiStale:false,aiAnswer:'',
@@ -1622,7 +1692,14 @@ function openUnblock(projName,taskId,extraOpts){
       isDirty:()=>!!(UNB&&UNB.aiAnswer&&UNB.aiAnswer.trim()),
       onClose:()=>{UNB_AI_SEQ++}
     });
-    if(extraOpts&&extraOpts.bandMsg)ctl.showBand(extraOpts.bandMsg,extraOpts.bandKind||'warn');
+    if(alt&&alt.s&&alt.e){
+      const altTxt='상대방('+(alt.part||'')+(alt.by?' '+alt.by:'')+') 대안 회신 : '+(alt.taskId||'')+' '+alt.s+' ~ '+alt.e+(alt.note?' ("'+alt.note+'")':'')+(alt.taskId===taskId?' · 마감 조정안에 자동 반영했습니다.':'');
+      const altBtns=[];
+      if(alt.taskId&&alt.taskId!==taskId&&T[alt.taskId]&&!isGrp(alt.taskId)){
+        altBtns.push({text:'대안 대상('+alt.taskId+') 바로 풀기',cls:'primary',onClick:()=>openUnblock(project,alt.taskId,{altDates:alt})});
+      }
+      ctl.showBand(altTxt,'warn',altBtns);
+    }else if(extraOpts&&extraOpts.bandMsg)ctl.showBand(extraOpts.bandMsg,extraOpts.bandKind||'warn');
     unbRender();
   });
 }
@@ -1667,32 +1744,62 @@ function unbFillCardHead(ch,p,aiPickKey){
   else if(p.maxMsShift===0)ch.append(el('span','pill done','마일스톤 유지'));
   else ch.append(el('span','pill push',esc('마일스톤 +'+p.maxMsShift+'일')));
 }
+function unbPlanApplyStats(plan){
+  const out={editableCount:0,consultCount:0,editIds:new Set(),consultIds:new Set()};
+  if(!plan||!UNB)return out;
+  const splitTargetBlocked=plan.kind==='split'&&(!T[UNB.taskId]||!canEdit(T[UNB.taskId])||!canPart(T[UNB.taskId].part));
+  (plan.ops||[]).forEach(op=>{
+    if(splitTargetBlocked){
+      if(op.op==='add'){out.consultIds.add(op.id);return}
+      const t=T[op.id];
+      if(op.id===UNB.taskId||(t&&!canEdit(t)))out.consultIds.add(op.id);
+      return;
+    }
+    if(op.op==='add'){
+      if(canPart(op.part))out.editIds.add(op.id);
+      else out.consultIds.add(op.id);
+      return;
+    }
+    const t=T[op.id];if(!t)return;
+    if(canEdit(t))out.editIds.add(op.id);
+    else out.consultIds.add(op.id);
+  });
+  out.editableCount=out.editIds.size;
+  out.consultCount=out.consultIds.size;
+  return out;
+}
 function unbFillCardBody(cb,p,isSel){
   cb.replaceChildren();
+  const stInfo=unbPlanApplyStats(p);
   if(p.changes.length){
     const tab=el('table','unb-tab');
-    tab.innerHTML='<thead><tr><th>업무</th><th>파트</th><th>전 → 후</th><th>변동</th></tr></thead><tbody></tbody>';
+    tab.innerHTML='<thead><tr><th>업무</th><th>파트</th><th>전 → 후</th><th>변동</th><th>처리</th></tr></thead><tbody></tbody>';
     const tb=tab.querySelector('tbody');
     p.changes.slice(0,isSel?10:4).forEach(c=>{
       const tr=el('tr');
       const tag=c.isNew?' (신규)':(c.depChange?' ['+c.depChange+']':'');
+      const canDo=c.isNew?canPart(c.part):(T[c.id]?canEdit(T[c.id]):canPart(c.part));
+      const modeCell=el('td');
+      const needC=stInfo.consultIds.has(c.id)||!canDo;
+      modeCell.append(el('span','pill '+(needC?'push':'done'),needC?'협의 필요':'즉시 반영'));
       tr.append(
         el('td','',esc(c.id+' '+c.name+tag)),
         el('td','',esc(c.part)),
         el('td','mono',esc(c.isNew?('신규 '+unbFmt(c.s1)+'~'+unbFmt(c.e1)):(unbFmt(c.s0)+'~'+unbFmt(c.e0)+' → '+unbFmt(c.s1)+'~'+unbFmt(c.e1)))),
-        el('td','mono',esc(c.isNew?(c.days+'일'):(c.days>0?'+'+c.days+'일':c.days+'일')))
+        el('td','mono',esc(c.isNew?(c.days+'일'):(c.days>0?'+'+c.days+'일':c.days+'일'))),
+        modeCell
       );
       tb.append(tr);
     });
     if(p.changes.length>(isSel?10:4)){
-      const tr=el('tr');tr.innerHTML='<td colspan="4" class="note">외 '+(p.changes.length-(isSel?10:4))+'건</td>';tb.append(tr);
+      const tr=el('tr');tr.innerHTML='<td colspan="5" class="note">외 '+(p.changes.length-(isSel?10:4))+'건</td>';tb.append(tr);
     }
     cb.append(tab);
   }
   const ft=el('div','unb-card-foot');
   ft.append(
     el('span','',esc('마일스톤 영향 : '+(p.maxMsShift>0?'+'+p.maxMsShift+'근무일':'0일'))),
-    el('span','',esc('다른 파트 영향 : '+p.otherParts.length+'개 파트'+(p.otherParts.length?' ('+p.otherParts.map(x=>x.part).join(', ')+')':'')))
+    el('span','',esc('즉시 반영 '+stInfo.editableCount+'건 · 협의 필요 '+stInfo.consultCount+'건'+(p.otherParts.length?' ('+p.otherParts.map(x=>x.part).join(', ')+')':'')))
   );
   cb.append(ft);
 }
@@ -1741,11 +1848,17 @@ function unbOtherSendableTargets(plan,b){
 function unbSyncActs(acts,plan){
   if(!acts||!UNB||!UNB.sim||!plan)return;
   const b=UNB.sim.block;
+  const stInfo=unbPlanApplyStats(plan);
   const apBtn=acts.querySelector('.unb-apply-btn');
   if(apBtn){
     const already=UNB.partialAppliedKey&&UNB.partialAppliedKey===plan.key;
-    apBtn.disabled=!plan.cycleSafe||plan.canApply===false||!!already;
-    apBtn.title=already?'이 안은 이미 내 파트에 반영했습니다. 숫자를 바꾸거나 다른 안을 고르면 다시 적용할 수 있습니다.':(plan.canApply===false?'이 안은 적용할 수 없습니다.':'');
+    const noOps=stInfo.editableCount===0&&stInfo.consultCount===0;
+    apBtn.disabled=!plan.cycleSafe||plan.canApply===false||!!already||noOps;
+    if(stInfo.editableCount>0&&stInfo.consultCount>0)apBtn.textContent='내 파트 '+stInfo.editableCount+'건 적용 (나머지 '+stInfo.consultCount+'건 협의)';
+    else if(stInfo.editableCount===0&&stInfo.consultCount>0)apBtn.textContent='협의 필요 목록 보기 ('+stInfo.consultCount+'건)';
+    else if(stInfo.editableCount>0)apBtn.textContent='이 안으로 적용 ('+stInfo.editableCount+'건)';
+    else apBtn.textContent='이 안으로 적용';
+    apBtn.title=already?'이 안은 이미 내 파트에 반영했습니다. 숫자를 바꾸거나 다른 안을 고르면 다시 적용할 수 있습니다.':(plan.canApply===false?'이 안은 적용할 수 없습니다.':(noOps?'적용할 변경 사항이 없습니다.':''));
   }
   const reqBtn=acts.querySelector('.unb-reqsend-btn');
   if(reqBtn){
@@ -1766,6 +1879,7 @@ function unbSyncDynamicUI(changedKind,fromInput){
     if(!card)return;
     const isSel=!!(plan&&plan.key===p.key);
     card.classList.toggle('sel',isSel);
+    card.setAttribute('aria-pressed',String(isSel));
     const ch=card.querySelector('.unb-card-h');
     if(ch)unbFillCardHead(ch,p,aiPickKey);
     const sm=card.querySelector('.unb-card-sum');
@@ -2154,7 +2268,14 @@ function unbRenderOverview(ctl){
   const extras=[];
   if(PROJECTS.length>1){
     const ps=el('select');ps.setAttribute('aria-label','사업 바꾸기');
-    PROJECTS.forEach(p=>{const o=el('option');o.value=o.textContent=p;ps.append(o)});
+    PROJECTS.forEach(p=>{
+      const o=el('option');o.value=p;
+      const bp=p===project?{T,ORDER}:build(ALL.filter(r=>r.project===p));
+      const rp=computeOf(bp.T,bp.ORDER,TODAY);
+      const cnt=classifyBlocked(p,bp,rp,TODAY).all.length;
+      o.textContent=p+' (막힘 '+cnt+'건)';
+      ps.append(o);
+    });
     ps.value=project;
     ps.onchange=()=>{const to=ps.value;ps.value=project;if(to!==project)openUnblockOverview(to)};
     extras.push(ps);
@@ -2285,13 +2406,21 @@ function unbRender(){
   s.plans.forEach(p=>{
     const isSel=plan&&plan.key===p.key;
     const card=el('div','unb-card'+(isSel?' sel':''));
+    card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-pressed',String(!!isSel));
     card.dataset.planKey=p.key;card.dataset.planKind=p.kind;
-    card.onclick=ev=>{
-      if(ev.target.closest('input,button,select,textarea'))return;
+    const selectCard=()=>{
       if(UNB.selKey!==p.key){
         UNB.selKey=p.key;UNB.consultList=null;UNB.consultPlan=null;UNB.consultAiTalk=null;
         unbSyncDynamicUI(null,false);
       }
+    };
+    card.onclick=ev=>{
+      if(ev.target.closest('input,button,select,textarea'))return;
+      selectCard();
+    };
+    card.onkeydown=ev=>{
+      if(ev.target!==card)return;
+      if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectCard()}
     };
     const ch=el('div','unb-card-h');
     unbFillCardHead(ch,p,aiPickKey);
@@ -2623,7 +2752,8 @@ function reqSendRender(){
   if(st.splitRemNote){
     box.append(el('div','unb-drop','주의 : 업무 나누기의 신규 잔여 업무('+esc(st.splitRemNote)+')는 협의 요청 수락으로 자동 생성되지 않습니다. 상대 파트 담당자가 일정표에 직접 잔여 업무를 추가해야 기간이 유실되지 않습니다.'));
   }
-  st.items.forEach(it=>{
+  if(!Object.keys(REQ_PART_USERS).length)reqRefreshList(true,true);
+  st.items.forEach((it,idx)=>{
     const card=el('div','req-form-item');
     const hd=el('label','rowx');
     const cb=el('input');cb.type='checkbox';cb.checked=it.checked;cb.onchange=()=>{it.checked=cb.checked};
@@ -2632,8 +2762,19 @@ function reqSendRender(){
     const g=el('div','req-form-grid');
     const mk=(lab,node,wide)=>{const l=el('label',wide?'wide':'');l.append(document.createTextNode(lab),node);g.append(l);return node};
     const isMyPart=Array.isArray(PERMS.parts)&&PERMS.parts.indexOf(it.toPart)>=0;
+    const cands=(REQ_PART_USERS[it.toPart]||[]).filter(nm=>nm&&nm!==PERMS.name);
+    const dlId='req-to-list-'+idx;
     const tnLab=isMyPart?'받는 담당 (필수 · 본인도 이 파트 편집 권한 보유)':'받는 담당 (선택 · 비우면 파트 전체)';
-    const tn=mk(tnLab,el('input'));tn.type='text';tn.value=it.toName;tn.placeholder=it.ownerHint?('참고: '+it.ownerHint+' (열쇠 이름과 일치해야 함)'):(isMyPart?'받는 사람 열쇠 이름을 입력하세요':'비우면 파트 전체');
+    const tn=mk(tnLab,el('input'));tn.type='text';tn.value=it.toName;
+    if(cands.length){
+      tn.setAttribute('list',dlId);
+      const dl=el('datalist');dl.id=dlId;
+      cands.forEach(nm=>{const o=el('option');o.value=nm;dl.append(o)});
+      tn.parentNode.append(dl);
+      const hint=el('small','note','선택 가능: '+cands.slice(0,6).join(', ')+(cands.length>6?' 외':''));
+      tn.parentNode.append(hint);
+    }
+    tn.placeholder=cands.length?(isMyPart?'목록에서 고르거나 이름 입력':'비우면 파트 전체 (또는 목록 선택)'):(it.ownerHint?('참고: '+it.ownerHint+' (열쇠 이름과 일치해야 함)'):(isMyPart?'받는 사람 열쇠 이름을 입력하세요':'비우면 파트 전체'));
     tn.oninput=()=>{it.toName=tn.value};
     const du=mk('회신 희망일',el('input'));du.type='date';du.min='2000-01-01';du.max='2099-12-31';du.value=it.due;
     const syncDue=()=>{it.due=du.value;it.dueBad=!!(du.validity&&du.validity.badInput)};
@@ -2680,7 +2821,7 @@ async function reqSendSubmit(){
     if(Array.isArray(r.sent)&&REQ_CACHE.loaded){
       REQ_CACHE.sent=r.sent.concat((REQ_CACHE.sent||[]).filter(o=>!r.sent.some(n=>n.id===o.id)));
     }
-    reqRefreshList(true);
+    reqRefreshList(true,true);
     st.sentTalk=r.talk||'협의 요청을 보냈습니다.';
     reqRenderTopBtn();
     if(view==='home'||view==='board')render();
@@ -2849,7 +2990,7 @@ async function reqDoAck(ids){
   }
   if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
   if(okDone&&REQ_ACK_INFLIGHT===0&&!REQ_SAVING_IDS.size){
-    const ref=await reqRefreshList(true);
+    const ref=await reqRefreshList(true,true);
     if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
     if(!ref&&(view==='home'||view==='board'))render();
   }
@@ -2944,7 +3085,7 @@ async function reqApplyAcceptedToBoard(item){
   if(t.e>baseDue)recordDuePush(t,oldE,t.e);
   unbAppendMemo(t,'협의 수락 ('+item.id+', '+tk.s0+'~'+tk.e0+' → '+tk.s1+'~'+tk.e1+')');
   setRange();
-  msg='협의 요청 '+item.id+'을 반영했습니다 (되돌리기로 취소 가능).';
+  msg='협의 요청 '+item.id+'을 반영해 서버에 저장했습니다 (협의 종결됨).';
   changed();
   await save();
   if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
@@ -2982,11 +3123,26 @@ async function reqDoAnswer(item,kind,extra){
       return;
     }
     if(dirty()){
-      if(ctl)ctl.showBand('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 수락 · 즉시 적용을 진행할 수 없습니다. 먼저 저장하거나 되돌린 뒤 진행해 주세요.','warn');
+      if(ctl)ctl.showBand('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 수락 · 즉시 적용을 진행할 수 없습니다. 먼저 저장하거나 되돌린 뒤 진행해 주세요.','warn',[{text:'해당 사업으로 이동',cls:'primary',onClick:()=>{ctl.close(true);closeUnbIfOpen();showBoard()}}]);
       return;
     }
     if(PROJECTS.indexOf(item.project)<0){
       if(ctl)ctl.showBand('"'+item.project+'" 사업을 찾을 수 없습니다 (이름이 바뀌었거나 삭제되었습니다). 새로 고침해 주세요.','bad');
+      return;
+    }
+  }
+  if(kind==='accept'){
+    const tk=item.task||{};
+    const ok=await uiAsk(
+      item.id+' 협의 요청을 수락할까요?\n\n'
+      +'대상 : '+item.project+' · '+(tk.id||'')+' '+(tk.name||'')+'\n'
+      +'변경 : '+(tk.s0||'?')+' ~ '+(tk.e0||'?')+' → '+(tk.s1||'?')+' ~ '+(tk.e1||'?')+'\n\n'
+      +'수락하면 일정표에 즉시 반영되어 서버 시트에 저장되고, 이 협의 요청은 "적용됨"으로 종결됩니다.',
+      {title:'협의 요청 수락 확인',ok:'수락하고 저장',cancel:'취소'}
+    );
+    if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
+    if(saving||dirty()){
+      if(ctl)ctl.showBand('확인 중 보드 상태가 바뀌었습니다. 저장하거나 되돌린 뒤 다시 시도해 주세요.','warn');
       return;
     }
   }
@@ -3027,7 +3183,7 @@ async function reqDoAnswer(item,kind,extra){
       if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
       if(res.ok){
         st.inline=null;
-        st.msg=res.alreadyDone?(item.id+' 일정이 이미 반영되어 있어 완료 표시했습니다.'):(item.id+' 일정을 적용하고 완료 표시했습니다'+(view!=='board'?' (일정표에서 되돌리기 가능).':' (되돌리기 가능).'));
+        st.msg=res.alreadyDone?(item.id+' 일정이 이미 반영되어 있어 완료 표시했습니다.'):(item.id+' 일정을 적용해 서버에 저장하고 완료 표시했습니다 (협의 종결됨).');
       }
     }else{
       calledApi=true;
@@ -3043,7 +3199,7 @@ async function reqDoAnswer(item,kind,extra){
       if(kind==='accept'){
         const res=await reqApplyAcceptedToBoard(r.item||item);
         if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
-        st.msg=res.ok?(res.alreadyDone?(item.id+' 요청을 수락하고 완료 표시했습니다.'):(item.id+' 요청을 수락하고 일정에 적용했습니다'+(view!=='board'?' (일정표에서 되돌리기 가능).':' (되돌리기 가능).'))):(item.id+' 요청은 수락되었습니다. 일정표 저장 후 [일정 적용 · 완료 표시]를 눌러 주세요.');
+        st.msg=res.ok?(res.alreadyDone?(item.id+' 요청을 수락하고 완료 표시했습니다.'):(item.id+' 요청을 수락하고 일정표에 저장했습니다 (협의 종결됨).')):(item.id+' 요청은 수락되었습니다. 일정표 저장 후 [일정 적용 · 완료 표시]를 눌러 주세요.');
       }else{
         const lab={reject:'거절',alt:'대안 회신',cancel:'취소'}[kind]||kind;
         st.msg=item.id+' 요청을 '+lab+' 처리했습니다.';
@@ -3057,7 +3213,7 @@ async function reqDoAnswer(item,kind,extra){
     st.busy=false;
     if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
     if(calledApi){
-      const ref=await reqRefreshList(true);
+      const ref=await reqRefreshList(true,true);
       if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
       if(!ref&&(view==='home'||view==='board'))render();
     }
@@ -3065,13 +3221,13 @@ async function reqDoAnswer(item,kind,extra){
     reqInboxRender();
   }
 }
-async function reqSyncAndOpenUnblock(it,bid,ctl){
+async function reqSyncAndOpenUnblock(it,bid,ctl,altDates){
   const st=REQ_INBOX_STATE;
   if(st.busy)return;
   if(reqInboxInlineDirty()){if(ctl)ctl.close(false);return}
   if(it.revNow!=null&&Number(REVS[it.project]||0)<Number(it.revNow)){
     if(saving){if(ctl)ctl.showBand('저장이 끝난 뒤 다시 계산해 주세요.','warn');return}
-    if(dirty()){if(ctl)ctl.showBand('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 최신 일정을 불러올 수 없습니다. 먼저 저장하거나 되돌린 뒤 다시 시도해 주세요.','warn');return}
+    if(dirty()){if(ctl)ctl.showBand('현재 열려 있는 "'+project+'"에 저장하지 않은 변경이 있어 최신 일정을 불러올 수 없습니다. 먼저 저장하거나 되돌린 뒤 다시 시도해 주세요.','warn',[{text:'해당 사업으로 이동',cls:'primary',onClick:()=>{ctl.close(true);closeUnbIfOpen();showBoard()}}]);return}
     st.busy=true;if(ctl){ctl.hideBand();ctl.refresh()}reqInboxRender();
     try{
       await load();
@@ -3083,7 +3239,7 @@ async function reqSyncAndOpenUnblock(it,bid,ctl){
   }
   if(ctl)ctl.close(true);
   closeUnbIfOpen();
-  openUnblock(it.project,bid);
+  openUnblock(it.project,bid,altDates?{altDates:altDates}:undefined);
 }
 async function reqApplySenderSide(item){
   if(REQ_INBOX_STATE.busy)return;
@@ -3233,7 +3389,7 @@ function reqInboxRender(){
     mBox.append(document.createTextNode(st.msg));
     if(st.lastApplied&&view!=='board'){
       const la=st.lastApplied;
-      const goBtn=uiBtn('일정표에서 보기 · 되돌리기','',()=>{
+      const goBtn=uiBtn('일정표에서 보기','',()=>{
         if(st.busy)return;
         if(reqInboxInlineDirty()){ctl.close(false);return}
         ctl.close(true);
@@ -3352,7 +3508,8 @@ function reqInboxRender(){
       if((it.state==='수락'||it.state==='적용됨'))acts.append(uiBtn('내 쪽 변경 함께 적용','primary',()=>reqApplySenderSide(it)));
       if(it.state==='대안'&&it.answer&&it.answer.s){
         const bid=reqOriginBlockId(it.group)||tk.id;
-        acts.append(uiBtn('대안으로 다시 풀기','',()=>reqSyncAndOpenUnblock(it,bid,ctl)));
+        const altInfo={s:it.answer.s,e:it.answer.e,by:it.answer.by||'',note:it.answer.note||'',taskId:tk.id||'',taskName:tk.name||'',part:it.toPart||''};
+        acts.append(uiBtn('대안으로 다시 풀기','',()=>reqSyncAndOpenUnblock(it,bid,ctl,altInfo)));
       }
       if(!it.seen&&it.state!=='요청'&&it.state!=='취소')acts.append(uiBtn('답변 확인','',()=>reqDoAck([it.id])));
       if(it.can&&it.can.cancel)acts.append(uiBtn('요청 취소','danger',()=>reqDoAnswer(it,'cancel')));
