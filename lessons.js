@@ -60,7 +60,7 @@ function llGoLegacy(r){
   // T014 2바퀴 V1R2-01 : 응답을 기다리는 동안 사용자가 다른 화면으로 옮겼으면 (화면 · 기록 수 · 기록 화면이 달라짐) 응답이 와도 끌고 가지 않는다.
   //   첫 열기에는 일정표가 이미 # 를 떼어 해시 비교만으로는 못 막으므로 지금 화면 상태를 같이 잡아 둔다
   const gen=LL.gen,h=location.hash,snap=()=>[typeof view==='undefined'?'':view,history.length,history.state&&history.state.v].join('|'),s0=snap();
-  api('ll_sites',{},{flow:'레슨스런드',bg:true}).then(rs=>{
+  api('ll_sites',{},{flow:'Lessons Learned',bg:true}).then(rs=>{
     if(gen!==LL.gen||!llAllowed())return;
     if(!LL.sites){LL.sites=Array.isArray(rs&&rs.sites)?rs.sites:[];if(rs&&rs.mediaMode)LL.mediaMode=rs.mediaMode==='direct'?'direct':'proxy'}
     if(llSiteKnown(r.s)&&location.hash===h&&snap()===s0&&(typeof view==='undefined'||view!=='lessons'))llGo(r,{replace:true});
@@ -153,8 +153,8 @@ async function llLoad(force){
       const sp=force?{fresh:true}:{};if(arch)sp.includeArchived=true;
       const skipList=!force&&!!LL.cases&&LL.idxFresh&&Date.now()-LL.idxAt<120000;LL.idxFresh=false;   // T015 : 부팅 뒤 받은 역색인 목록을 첫 들어오기에 그대로 쓴다 (2분 안)
       const [rs,rl]=await Promise.all([
-        api('ll_sites',sp,{flow:'레슨스런드',bg:hadCases}),
-        skipList?Promise.resolve({same:true,since:LL.since}):api('ll_list',pay,{flow:'레슨스런드',bg:hadCases})]);
+        api('ll_sites',sp,{flow:'Lessons Learned',bg:hadCases}),
+        skipList?Promise.resolve({same:true,since:LL.since}):api('ll_list',pay,{flow:'Lessons Learned',bg:hadCases})]);
       if(gen!==LL.gen)return;
       LL.sites=Array.isArray(rs.sites)?rs.sites:[];
       if(rs.mediaMode)LL.mediaMode=rs.mediaMode==='direct'?'direct':'proxy';
@@ -164,7 +164,7 @@ async function llLoad(force){
       LL.err='';LL.errCode='';llXFill();   // T015 : 목록이 바뀌면 역색인 칩 다시 셈
     }catch(e){
       if(gen!==LL.gen)return;
-      LL.err=(e&&e.message)||'레슨스런드 자료를 불러오지 못했습니다.';
+      LL.err=(e&&e.message)||'Lessons Learned 자료를 불러오지 못했습니다.';
       LL.errCode=(e&&e.code)||'';
       if(e&&e.code==='LL_FORBIDDEN'){LL.feats=[];llSyncTab()}
     }finally{if(gen===LL.gen){LL.loadP=null;if(typeof view!=='undefined'&&view==='lessons')llRender(true)}}
@@ -183,10 +183,10 @@ async function llRunAutoSetup(){
   if(!llAdmin()||LL.setupBusy)return;
   const gen=LL.gen;
   LL.setupBusy=true;
-  LL.err='레슨스런드 저장소와 기초 데이터를 자동으로 준비하는 중입니다...';
+  LL.err='Lessons Learned 저장소와 기초 데이터를 자동으로 준비하는 중입니다...';
   llRender();
   try{
-    const r1=await api('ll_auto_setup',{},{flow:'레슨스런드 자동 준비'});
+    const r1=await api('ll_auto_setup',{},{flow:'Lessons Learned 자동 준비'});
     if(gen!==LL.gen)return;
     if(Array.isArray(LL.feats)&&LL.feats.indexOf('ll')<0)LL.feats.push('ll');
     LL.summary={ready:true,sites:1,cases:(r1&&r1.cases_count)||71,published:(r1&&r1.cases_count)||71};
@@ -197,7 +197,7 @@ async function llRunAutoSetup(){
       let cursor='',tries=0;
       while(tries++<6){
         const pay=cursor?{site_id:'b3cc1',cursor:cursor}:{site_id:'b3cc1'};
-        const mr=await api('ll_map_drive',pay,{flow:'레슨스런드 드라이브 매핑'});
+        const mr=await api('ll_map_drive',pay,{flow:'Lessons Learned 드라이브 매핑'});
         if(gen!==LL.gen)return;
         if(mr&&mr.partial&&mr.nextCursor)cursor=mr.nextCursor;
         else break;
@@ -210,7 +210,7 @@ async function llRunAutoSetup(){
     LL.setupBusy=false;
     await llLoad(true);
     if(gen!==LL.gen)return;
-    llSay(mapWarn?'저장소를 준비했습니다. ('+mapWarn+')':'레슨스런드 저장소 준비와 드라이브 매핑을 마쳤습니다.');
+    llSay(mapWarn?'저장소를 준비했습니다. ('+mapWarn+')':'Lessons Learned 저장소 준비와 드라이브 매핑을 마쳤습니다.');
     llRender(true);
   }catch(e){
     if(gen!==LL.gen)return;
@@ -239,7 +239,7 @@ function llGetCase(c){
   if(have&&llDetailOk(c))return Promise.resolve(have);
   if(LL.detailP[id])return LL.detailP[id];
   const gen=LL.gen,ver=Number(c.version);delete LL.detailErr[id];
-  return LL.detailP[id]=api('ll_get',{case_id:id},{flow:'레슨스런드 사례'}).then(r=>{
+  return LL.detailP[id]=api('ll_get',{case_id:id},{flow:'Lessons Learned 사례'}).then(r=>{
     if(gen!==LL.gen)return null;
     if(!r||!r.item||typeof r.item!=='object'){LL.detailErr[id]='사례를 불러오지 못했습니다.';return null}   // T014 1바퀴 V1R1-01 : 빈 응답도 끝나게 (다시 시도 버튼)
     LL.detail[id]=r.item;LL.detailFor[id]=ver;return r.item;
@@ -337,7 +337,7 @@ function llFlush(){
 async function llMediaReq(ids,sz){
   const gen=LL.gen;LL.inflight++;
   try{
-    const r=await api('ll_media',{ids:ids,size:sz},{flow:'레슨스런드 그림',bg:true});
+    const r=await api('ll_media',{ids:ids,size:sz},{flow:'Lessons Learned 그림',bg:true});
     if(gen!==LL.gen)return;
     const items=r.items||{};
     for(const id of ids){
@@ -369,7 +369,7 @@ function llImgFail(im){im.dataset.llDone='1';im.classList.add('ll-img-err');im.a
 /* ---------- 내려받기 (ll_dl 8MB 조각) ---------- */
 async function llDlBlob(req,onp){
   const gen=LL.gen;
-  const first=await api('ll_dl',Object.assign({},req,{start:0}),{flow:'레슨스런드 내려받기',bg:true});
+  const first=await api('ll_dl',Object.assign({},req,{start:0}),{flow:'Lessons Learned 내려받기',bg:true});
   if(gen!==LL.gen)return null;
   const total=Number(first.total)||0,parts=[];
   const dec=s=>{const bin=atob(s||''),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a};
@@ -379,7 +379,7 @@ async function llDlBlob(req,onp){
     const starts=[];for(let s=step;s<total;s+=step)starts.push(s);
     let i=0;
     const worker=async()=>{while(i<starts.length){const s=starts[i++];
-      const r=await api('ll_dl',Object.assign({},req,{start:s}),{flow:'레슨스런드 내려받기',bg:true});
+      const r=await api('ll_dl',Object.assign({},req,{start:s}),{flow:'Lessons Learned 내려받기',bg:true});
       if(gen!==LL.gen)return;const a=dec(r.data);if(Number(r.start)!==s)throw new Error('파일 조각 순서가 맞지 않습니다. 다시 시도해 주세요.');
       parts.push([s,a]);got+=a.length;if(onp)onp(got,total)}};
     await Promise.all(Array.from({length:Math.min(LL_DL_PAR,starts.length)},worker));
@@ -431,7 +431,7 @@ function llRenderIn(fromLoad){
   llCrumb();
   const key=llRouteKey();
   if(!LL.cases||!LL.sites){
-    root.innerHTML='<div class="ll-wrap"><div class="ll-state'+(LL.err?' ll-err':'')+'" role="status">'+(LL.err?escA(LL.err)+llErrBtns():'레슨스런드 자료를 불러오는 중입니다.')+'</div></div>';
+    root.innerHTML='<div class="ll-wrap"><div class="ll-state'+(LL.err?' ll-err':'')+'" role="status">'+(LL.err?escA(LL.err)+llErrBtns():'Lessons Learned 자료를 불러오는 중입니다.')+'</div></div>';
     return}
   const site=r.s?llSite(r.s):null;
   if(r.s&&!site){root.innerHTML='<div class="ll-wrap"><div class="ll-state ll-err" role="status">현장을 찾을 수 없습니다. <button type="button" class="ll-btn" data-ll-act="home">현장 선택으로</button></div></div>';return}
@@ -496,7 +496,7 @@ function llRenderPick(root){
           +(adm?'<button type="button" class="ll-btn" data-ll-sedit="'+escA(s.site_id)+'">현장 고치기</button>'+(s.status==='archived'?'<span class="ll-b ll-draft">보관된 현장</span>':''):'')+'</div>':'')+'</div>'}).join('')   // T015 : 관리자만 현장 고치기
       +'<div class="ll-site ll-soon">다른 현장 자료가 들어오면<br>여기에 보입니다.</div></div>';
   }
-  root.innerHTML='<div class="ll-wrap"><header class="ll-head"><h1>레슨스런드</h1><p>전 현장 사례를 한 번에 찾거나, 현장을 골라 들어가세요.</p>'
+  root.innerHTML='<div class="ll-wrap"><header class="ll-head"><h1>Lessons Learned</h1><p>전 현장 사례를 한 번에 찾거나, 현장을 골라 들어가세요.</p>'
     +(adm?'<div class="ll-bar"><button type="button" class="ll-btn" data-ll-act="siteadd">현장 추가</button></div>':'')   // T015 : 관리자 전용
     +'<form class="ll-sbox" role="search" data-ll-form="g"><input id="ll-gq" type="search" placeholder="전체 현장 검색 : 예) 방화 충전, 누수, 차음" autocomplete="off" aria-label="전체 현장 사례 검색" value="'+escA(LL.gq)+'"><button type="button" class="ll-clr" data-ll-act="gclr" aria-label="검색어 지우기">×</button></form>'
     +(kws.length?'<div class="ll-bar"><span class="ll-sug">자주 찾는 낱말</span>'+kws.map(k=>'<button type="button" class="ll-kw" data-ll-kw="g">'+escA(k)+'</button>').join('')+'</div>':'')
@@ -720,7 +720,7 @@ function llXSet(b,k,v){
   if(k!==undefined){b.dataset.llxK=k;b.dataset.llxV=v||'';if(!b._llx){b._llx=true;b.addEventListener('click',ev=>{ev.stopPropagation();llXGo(b.dataset.llxK,b.dataset.llxV)})}}
   const n=llAllowed()?llXCases(b.dataset.llxK,b.dataset.llxV).length:0;
   b.hidden=!n;b.style.display=n?'':'none';
-  b.textContent='⇄ 레슨스런드 '+n+'건';b.title=n?'이 '+(b.dataset.llxK==='p'?'사업':'현장')+'에 연결된 레슨스런드 사례 '+n+'건 보기':'';
+  b.textContent='⇄ Lessons Learned '+n+'건';b.title=n?'이 '+(b.dataset.llxK==='p'?'사업':'현장')+'에 연결된 Lessons Learned 사례 '+n+'건 보기':'';
 }
 function llXChip(k,v){if(!llAllowed()||!v)return null;const b=document.createElement('button');b.type='button';b.className='xlink';llXSet(b,k,v);return b}
 function llXFill(){if(typeof document==='undefined')return;document.querySelectorAll('[data-llx-k]').forEach(b=>llXSet(b))}
@@ -733,7 +733,7 @@ function llXGo(k,v){
 function llIdxLoad(){
   if(!llAllowed()||LL.cases||LL.loadP||LL.idxP||LL.idxTried)return;
   const gen=LL.gen;LL.idxTried=true;   // 세션당 1회 (실패해도 다시 부르지 않음 : 탭에 들어오면 llLoad 가 받는다)
-  LL.idxP=api('ll_list',{},{flow:'레슨스런드 연결',bg:true}).then(rl=>{
+  LL.idxP=api('ll_list',{},{flow:'Lessons Learned 연결',bg:true}).then(rl=>{
     if(gen!==LL.gen||LL.cases||!rl||rl.same)return;
     LL.cases=(Array.isArray(rl.cases)?rl.cases:[]).map(llPrep);LL.since=rl.since||'';
     if(rl.mediaMode)LL.mediaMode=rl.mediaMode==='direct'?'direct':'proxy';
@@ -788,7 +788,7 @@ async function llArchive(d,restore){
   if(!ok||!llAdmin())return;
   try{
     let r;
-    try{r=await api('ll_archive',{case_id:id,baseVersion:Number(d.version),restore:!!restore},{flow:'레슨스런드 보관'})}finally{lock(false)}
+    try{r=await api('ll_archive',{case_id:id,baseVersion:Number(d.version),restore:!!restore},{flow:'Lessons Learned 보관'})}finally{lock(false)}
     const st=(r&&r.status)||(restore?'published':'archived'),ver=Number(r&&r.version)||Number(d.version)+1;
     delete LL.detail[id];delete LL.detailFor[id];delete LL.detailErr[id];
     if(LL.cases)LL.cases=LL.cases.map(x=>x.case_id===id?Object.assign({},x,{status:st,version:ver}):x);
@@ -1140,7 +1140,7 @@ async function llUpSmall(ed,u){
   if(ed.caseId)pay.case_id=ed.caseId;
   if(u.ext!=='pdf'){const t=await llThumb(u.file);if(t){pay.width=t.w;pay.height=t.h;if(t.data)pay.thumb_data=t.data}}
   pay.data=await llB64(u.file);
-  const r=await api('ll_upload',pay,{flow:'레슨스런드 첨부 올리기'});
+  const r=await api('ll_upload',pay,{flow:'Lessons Learned 첨부 올리기'});
   return r&&r.attachment;
 }
 /** 8MB 초과 : ll_up_start 뒤 8MB 조각 순차 (마지막 조각 외 정확히 chunk_size). 실패하면 그 자리에서 [다시] (세션이 끊겼으면 처음부터) */
@@ -1148,14 +1148,14 @@ async function llUpBig(ed,u){
   let s=u.sess;
   if(!s){
     const pay={site_id:ed.siteId,target:'attachment',kind:u.ext==='pdf'?'DOC':'PHOTO',caption:'',name:u.name,size:u.size};if(ed.caseId)pay.case_id=ed.caseId;
-    const r=await api('ll_up_start',pay,{flow:'레슨스런드 첨부 올리기'});
+    const r=await api('ll_up_start',pay,{flow:'Lessons Learned 첨부 올리기'});
     if(!r||!r.upload_id)throw new Error('올리기를 시작하지 못했습니다.');
     s=u.sess={id:r.upload_id,cs:Number(r.chunk_size)||LL_SMALL,next:0}}
   while(s.next<u.size){
     if(ed.closed||ed.gen!==LL.gen)throw new Error('창을 닫아 올리기를 멈췄습니다.');
     const end=Math.min(u.size,s.next+s.cs),data=await llB64(u.file.slice(s.next,end));
     let r;
-    try{r=await api('ll_up_chunk',{upload_id:s.id,start:s.next,data:data},{flow:'레슨스런드 첨부 올리기',bg:true})}
+    try{r=await api('ll_up_chunk',{upload_id:s.id,start:s.next,data:data},{flow:'Lessons Learned 첨부 올리기',bg:true})}
     catch(e){if(e&&e.code==='LL_BAD_INPUT'){u.sess=null;if(!(e.resp&&e.resp.field==='data'))e.restart=true}throw e}   // 세션 만료 · 순서 어긋남 = 처음부터. T015 fix2 V1R2-05 : field 'data' (내용 · 조각 크기) 는 다시 올려도 같은 실패라 서버 문구 그대로 · [다시] 없음
     if(r&&r.done){u.sess=null;return r.attachment}
     const nx=Number(r&&r.next);s.next=nx>s.next&&nx<=u.size?nx:end;
@@ -1201,7 +1201,7 @@ async function llEdSave(ed){
   if(!title||title.length>200)return {ok:false,error:'제목을 1~200자로 써 주세요.',field:ed.c.body.querySelector('[data-ll-m="title"]')};
   const pay=llEdPayload(ed);
   let r;
-  try{r=await api('ll_save',pay,{flow:'레슨스런드 저장'})}
+  try{r=await api('ll_save',pay,{flow:'Lessons Learned 저장'})}
   catch(e){
     if(ed.closed)return false;
     if(llIsStale(e)){ed.stale={e:e};llEdStaleBand(ed);return false}
@@ -1222,7 +1222,7 @@ function llEdStaleBand(ed){
 async function llEdRefresh(ed){
   if(!ed.caseId||ed.closed)return;
   let r;
-  try{r=await api('ll_get',{case_id:ed.caseId,fresh:true},{flow:'레슨스런드 사례'})}
+  try{r=await api('ll_get',{case_id:ed.caseId,fresh:true},{flow:'Lessons Learned 사례'})}
   catch(e){if(!ed.closed)ed.c.showBand(((e&&e.message)||'새 판을 받지 못했습니다.')+' 쓰던 내용은 그대로 있습니다.','bad',[{text:'새로 고침',cls:'primary',onClick:()=>llEdRefresh(ed)}]);return}
   if(ed.closed)return;
   const it=r&&r.item;
@@ -1290,7 +1290,7 @@ function llSiteEdit(s){
   function band(){if(!s){c.showBand('같은 코드의 현장이 이미 있습니다. 현장 코드를 바꿔 주세요.','bad');return}   // T015 fix2 V1R2-02 : 신규 창은 받을 새 판이 없다 ([새로 고침] 없음)
     c.showBand(llStaleMsg(st.stale)+' [새로 고침] 을 누르면 새 판을 받고, 내가 고친 칸은 그대로 다시 얹습니다.','bad',[{text:'새로 고침',cls:'primary',onClick:async ev=>{
     const b=ev&&ev.currentTarget;if(b)b.disabled=true;
-    try{const r=await api('ll_sites',{fresh:true,includeArchived:true},{flow:'레슨스런드'});if(st.closed)return;
+    try{const r=await api('ll_sites',{fresh:true,includeArchived:true},{flow:'Lessons Learned'});if(st.closed)return;
       const ns=(Array.isArray(r&&r.sites)?r.sites:[]).find(x=>x.site_id===s.site_id);
       if(!ns){c.showBand('현장을 찾을 수 없습니다.','bad');return}
       // T015 fix1 V1R1-03 : 칸별로 맞춘다. 내가 안 고친 칸 = 새 판 값으로 갈아 끼움, 양쪽 다 고친 칸 = 내 값 유지 + 안내. 그 뒤 처음 값 = 새 판 (판 검사 우회로 남의 값을 덮지 않게)
@@ -1317,13 +1317,13 @@ function llSiteEdit(s){
     const dup={ok:false,error:'같은 코드의 현장이 이미 있습니다. 현장 코드를 바꿔 주세요.',field:fld('site_id')};
     if(isNew){   // T015 fix2 V1R2-02 : LL.sites 에는 보관 현장이 없을 수 있다. 서버는 같은 코드면 기존 현장을 고치므로 저장 직전에 보관 포함 목록으로 확인 (관리자 신규 저장 때만 +1 요청)
       let ex;
-      try{ex=await api('ll_sites',{fresh:true,includeArchived:true},{flow:'레슨스런드 현장'})}
+      try{ex=await api('ll_sites',{fresh:true,includeArchived:true},{flow:'Lessons Learned 현장'})}
       catch(e){if(st.closed)return false;return {ok:false,error:'현장 목록을 확인하지 못했습니다. 잠시 뒤 다시 저장해 주세요.'}}
       if(st.closed)return false;
       if((Array.isArray(ex&&ex.sites)?ex.sites:[]).some(x=>x&&x.site_id===id))return {ok:false,error:'이미 있는 현장 코드입니다. 보관된 현장일 수 있습니다.',field:fld('site_id')};
     }
     let r;
-    try{r=await api('ll_site_save',pay,{flow:'레슨스런드 현장'})}
+    try{r=await api('ll_site_save',pay,{flow:'Lessons Learned 현장'})}
     catch(e){if(st.closed)return false;if(llIsStale(e)){if(isNew)return dup;st.stale=e;band();return false}return {ok:false,error:(e&&e.message)||'저장하지 못했습니다.'}}   // T015 fix2 V1R2-02 : 신규 창은 [새로 고침] 대신 코드 바꾸기 안내
     const ns=r&&r.site;
     if(ns&&ns.site_id){const list=(LL.sites||[]).slice(),i=list.findIndex(x=>x.site_id===ns.site_id);

@@ -1,6 +1,6 @@
 {
   "schema": "brd-revisions/1",
-  "generatedAt": "2026-12-22T17:04:57+07:00",
+  "generatedAt": "2026-12-23T08:29:00+07:00",
   "releases": [
     {
       "tag": "R00",
@@ -125,15 +125,15 @@
     {
       "tag": "R03",
       "status": "deployed",
-      "deployedAt": "2026-12-22T17:04:57+07:00",
-      "server": 50,
+      "deployedAt": "2026-12-23T08:29:00+07:00",
+      "server": 51,
       "front": null,
-      "cache": "12221704",
-      "title": "레슨스런드 · 리비전 로그 · 스크롤 분리 · 프로젝트 박스 이동 · AI Opus 고정",
+      "cache": "12230829",
+      "title": "Lessons Learned · 리비전 로그 · 스크롤 분리 · 프로젝트 박스 이동 · AI Opus 고정",
       "changes": [
         {
           "type": "feat",
-          "text": "레슨스런드 (Lessons Learned) 대분류 탭 신설 : 사례 조회 · 필터 · #case-## 딥링크 · 등록 · 드라이브 첨부 · 보드 양방향 연결",
+          "text": "Lessons Learned 대분류 탭 신설 : 사례 조회 · 필터 · #case-## 딥링크 · 등록 · 드라이브 첨부 · 보드 양방향 연결",
           "ref": "T167 · T014 · T015"
         },
         {
@@ -163,8 +163,16 @@
         },
         {
           "type": "sec",
-          "text": "레슨스런드 사례 설계도서 연결 항목 열람자 현장 접근 권한 기준으로 제한",
+          "text": "Lessons Learned 사례 설계도서 연결 항목 열람자 현장 접근 권한 기준으로 제한",
           "ref": "2-A · T169 · T018"
+        }
+      ],
+      "redeploys": [
+        {
+          "deployedAt": "2026-12-22T17:04:57+07:00",
+          "server": 50,
+          "front": "dea7b36",
+          "cache": "12221704"
         }
       ],
       "source": "deploy"

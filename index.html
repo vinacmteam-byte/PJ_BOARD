@@ -361,14 +361,14 @@ body.picking #pickbar{display:inline-flex}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
 </style>
-<link rel="stylesheet" href="design.css?v=12221704">
-<link rel="stylesheet" href="lessons.css?v=12221704">
+<link rel="stylesheet" href="design.css?v=12230829">
+<link rel="stylesheet" href="lessons.css?v=12230829">
 </head>
 <body class="home">
 <div class="top">
   <div class="bar1">
     <h1><span class="h1go">DECV 프로젝트 관리</span></h1>
-    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트</button><button id="tabDS" type="button" aria-pressed="false">설계도서</button><button id="tabLL" type="button" aria-pressed="false" hidden title="현장 실패 · 우수 사례 검색 (사내 전용)">레슨스런드</button></nav>
+    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트</button><button id="tabDS" type="button" aria-pressed="false">설계도서</button><button id="tabLL" type="button" aria-pressed="false" hidden title="현장 실패 · 우수 사례 검색 (사내 전용)">Lessons Learned</button></nav>
     <span class="grow"></span>
     <span id="save" role="status">불러오는 중</span>
     <span id="syncind" class="cache-sync" role="status" hidden>새로 확인 중</span>
@@ -1427,7 +1427,7 @@ function openProject(scrollToday,noRender){   // T001-U01/U02: noRender = 바로
   updPmLink();if(view==='board')navPush();
   boardBandSync();   // T007 fix1 (V1R1-02): 띠는 지금 사업의 거절 · 다시 적용 대기만 보인다
 }
-function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'레슨스런드':'프로젝트';updPmLink();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
+function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'Lessons Learned':'프로젝트';updPmLink();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
 /* 일정표 ↔ 설계도서 연결 칩: 같은 자리, 같은 모양 */
 function updPmLink(){const b=$('pmlink');const site=project&&siteOf(project);const ok=site&&DREADY()&&DS.recs.some(r=>r.id===site);b.hidden=!ok;if(ok){b.textContent='⇄ 설계도서 '+site;b.title='설계도서 관리에서 '+site+' 열기 (마지막에 보던 탭)';b.onclick=()=>openSite(site)}
   if(typeof llXSet==='function')llXSet($('pmll'),'p',project||'')}   // T015: 이 사업에 연결된 레슨스런드 사례 칩 (0건 · 외부면 숨김)
@@ -3526,8 +3526,8 @@ window.addEventListener('beforeunload',ev=>{if(dirty()||saving||hasDirtyWin()||h
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12221704"></script>
-<script src="wizard.js?v=12221704"></script>
-<script src="lessons.js?v=12221704"></script>
+<script src="design.js?v=12230829"></script>
+<script src="wizard.js?v=12230829"></script>
+<script src="lessons.js?v=12230829"></script>
 </body>
 </html>
