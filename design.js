@@ -678,7 +678,7 @@ async function showDesign(){
   if(DS.recs&&typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since&&!(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.revalidating))dSyncSince('탭 이동');
 }
 /** 관리자 화면 (오른쪽 위 관리자 메뉴에서 연다) */
-const D_ADMIN={keys:'열쇠 관리',access:'접속 기록',aiuse:'AI 사용량'};
+const D_ADMIN={keys:(typeof IS_JWT!=='undefined'&&IS_JWT?'계정 관리':'열쇠 관리'),access:'접속 기록',aiuse:'AI 사용량'};
 function showAdmin(page){
   if(!dP().all)return;
   if(!D_ADMIN[DS.page]){DS.back={view:view,page:DS.page||'list'};DS.keysAt=0;DS.keysP=null}   // T001-V1-03 · T001-V1R3-02 (받는 중 요청도 버림): 바깥에서 새로 들어오면 열쇠 목록을 새로 받는다
@@ -4210,7 +4210,7 @@ function dAiJobsBox(box,s){
 function dKeysGet(){if(DS.keys&&Date.now()-(DS.keysAt||0)<60000)return Promise.resolve(DS.keys);
   if(DS.keysP)return DS.keysP;   // T001-V1R3-02
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
-  const p=api('d_keys').then(K=>{if(DS.keysP===p&&!(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))){DS.keys=K;DS.keysAt=Date.now();DS.keysP=null}return K},
+  const p=api('d_keys').then(K=>{if(DS.keysP===p&&!(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!(typeof hasAuth==='function'?hasAuth():KEY)))){DS.keys=K;DS.keysAt=Date.now();DS.keysP=null}return K},
     e=>{if(DS.keysP===p)DS.keysP=null;throw e});   // T001-V1R3-02
   DS.keysP=p;return p}
 async function dAccessPage(box){
@@ -4219,8 +4219,10 @@ async function dAccessPage(box){
   wrap.innerHTML='';const today=K.today||dToday(),dd=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
   const ks=K.keys.slice().sort((a,b)=>(b.last||'')<(a.last||'')?-1:(b.last||'')>(a.last||'')?1:0);
   const ext=k=>D_ROLES_EX.indexOf(k.role)>=0;
-  const state=k=>k.status==='중지'?['중지','warn']:k.expiry&&k.expiry<today?['만료','warn']:k.expiry&&dd(k.expiry,today)<=30?['만료 '+dd(k.expiry,today)+'일 전','chk']:!k.last?['접속 없음','chk']:['사용 중','ok'];
-  const matchF=(k,f)=>f==='all'||(f==='n30'?!!(k.last&&dd(today,k.last.slice(0,10))<=30):f==='soon'?!!(k.status!=='중지'&&k.expiry&&k.expiry>=today&&dd(k.expiry,today)<=30):f==='never'?!!(!k.last&&k.status!=='중지'):f==='dead'?!!(k.status==='중지'||(k.expiry&&k.expiry<today)):true);
+  const accMode=(typeof IS_JWT!=='undefined'&&IS_JWT)||!!(K.keys&&K.keys.length&&K.keys[0].uid&&!K.keys[0].key);
+  const state=k=>k.status==='중지'?['중지','warn']:k.locked?['로그인 잠금','warn']:k.expiry&&k.expiry<today?['만료','warn']:accMode&&k.migrated===false?['미전환','chk']:k.expiry&&dd(k.expiry,today)<=30?['만료 '+dd(k.expiry,today)+'일 전','chk']:!(k.last||k.lastSeen)?['접속 없음','chk']:['사용 중','ok'];
+  const lastOf=k=>String(k.last||k.lastSeen||'').slice(0,16).replace('T',' ');
+  const matchF=(k,f)=>f==='all'||(f==='n30'?!!(lastOf(k)&&dd(today,lastOf(k).slice(0,10))<=30):f==='soon'?!!(k.status!=='중지'&&k.expiry&&k.expiry>=today&&dd(k.expiry,today)<=30):f==='never'?!!(!lastOf(k)&&k.status!=='중지'):f==='dead'?!!(k.status==='중지'||k.locked||(k.expiry&&k.expiry<today)):true);
   const n30=ks.filter(k=>matchF(k,'n30')).length,soon=ks.filter(k=>matchF(k,'soon')).length,never=ks.filter(k=>matchF(k,'never')).length,dead=ks.filter(k=>matchF(k,'dead')).length;
   const st=DS.af||(DS.af={q:'',f:'all'});
   const kpiWrap=el('div');wrap.append(kpiWrap);
@@ -4241,12 +4243,14 @@ async function dAccessPage(box){
     [...kpis.querySelectorAll('button.kpi')].forEach((b,idx)=>{b.setAttribute('aria-pressed',String(st.f===kKeys[idx]))});
     kpiWrap.replaceChildren(kpis);
     tw.innerHTML='';const qq=st.q.trim().toLowerCase();
-    const L=ks.filter(k=>matchF(k,st.f)&&(!qq||[k.name,k.org,k.sites,k.role].join(' ').toLowerCase().includes(qq)));
-    if(!L.length){const em=el('div','dbox note','조건에 맞는 열쇠가 없습니다. ');if(st.q||st.f!=='all')em.append(dBtn('필터 초기화','icon',()=>{st.q='';st.f='all';qi.value='';draw()}));tw.append(em);return}
+    const L=ks.filter(k=>matchF(k,st.f)&&(!qq||[k.name,k.loginId,k.org,Array.isArray(k.sites)?k.sites.join(','):k.sites,k.role].join(' ').toLowerCase().includes(qq)));
+    if(!L.length){const em=el('div','dbox note','조건에 맞는 '+(accMode?'계정':'열쇠')+'이 없습니다. ');if(st.q||st.f!=='all')em.append(dBtn('필터 초기화','icon',()=>{st.q='';st.f='all';qi.value='';draw()}));tw.append(em);return}
     tw.append(dTable(['이름','역할 · 소속','현장','최근 접속','만료일','상태'],L.map(k=>{const st0=state(k);
-      const ago=k.last?dd(today,k.last.slice(0,10)):null;
+      const lStr=lastOf(k),ago=lStr?dd(today,lStr.slice(0,10)):null;
       const agoTxt=ago==null?'':ago<=0?'오늘':ago+'일 전';
-      return {rec:k,cells:[[k.name,k.key.slice(0,4)+'…'],[k.role,k.org||(ext(k)?'외부':'사내')],[k.sites==='*'||k.role==='관리자'?'전체':k.sites||'-'],[k.last||'기록 없음',agoTxt],[k.expiry||'없음'],[dTag(st0[0],st0[1])]]}}),k=>dKeyForm(k,ext(k))));
+      const subId=k.loginId||(k.key?k.key.slice(0,4)+'…':'미전환');
+      const sitesTxt=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');
+      return {rec:k,cells:[[k.name,subId],[k.role,k.org||(ext(k)?'외부':'사내')],[sitesTxt==='*'||k.role==='관리자'?'전체':sitesTxt||'-'],[lStr||'기록 없음',agoTxt],[k.expiry||'없음'],[dTag(st0[0],st0[1])]]}}),k=>dKeyForm(k,ext(k))));
   };
   qi.oninput=()=>{st.q=qi.value;draw()};draw();
 }
@@ -4603,48 +4607,90 @@ const D_ROLE_HELP={'관리자':'모든 화면 편집, 열쇠 관리, 데이터 �
   '사내 담당':'설계도서 열람과 오류·의견 등록. 프로젝트 관리는 고른 파트만 편집','견적팀':'사내 담당과 같음 (적산 담당 표시용)',
   '외부 설계사':'고른 현장만: 도면 등록·파일 올리기, 제출도서, 의견 회신과 상태(설계사 확인·수정 예정·부분반영)','외부 협력사':'고른 현장만: 열람, 파일 받기, 의견 회신'};
 async function dCopy(text,okMsg){try{await navigator.clipboard.writeText(text)}catch(e){const t=el('textarea');t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}setSave(okMsg||'복사했습니다.')}
-const dKeyState=(k,today)=>k.status==='중지'?'중지':k.expiry&&k.expiry<today?'만료':'사용';
+const dKeyState=(k,today)=>k.status==='중지'?'중지':k.locked?'잠금':k.expiry&&k.expiry<today?'만료':'사용';
+const dIsAccMode=K=>(typeof IS_JWT!=='undefined'&&IS_JWT)||!!(K&&K.keys&&K.keys.length&&K.keys[0].uid&&!K.keys[0].key);
+const dBoardBaseUrl=()=>{try{return location.origin+location.pathname}catch(e){return ''}};
+const dAccMsg=(k,tempPw)=>{const u=dBoardBaseUrl();const lines=['[DECV 프로젝트 관리] '+k.name+'님 로그인 안내입니다.','접속 주소: '+u,'아이디: '+(k.loginId||'(미설정)')];if(tempPw)lines.push('임시 비밀번호: '+tempPw,'첫 로그인 후 비밀번호를 바로 변경해 주세요.');if(k.expiry)lines.push('사용 기간: '+k.expiry+'까지');const st=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');if(st&&st!=='전체'&&st!=='*')lines.push('볼 수 있는 현장: '+st);return lines.join('\n')};
 const dKeyMsg=(k,url)=>'[DECV 설계도서] '+k.name+'님 접속 주소입니다.\n'+url+'\n\n이 주소가 곧 열쇠이니 다른 사람과 공유하지 마세요.'+(k.expiry?'\n사용 기간: '+k.expiry+'까지':'')+((k.sites&&k.sites!=='전체')?'\n볼 수 있는 현장: '+k.sites:'');
 async function dKeysPage(box){
-  const head=el('div','dbox dban');head.append(el('b','','열쇠 = 접속 주소입니다. 사람마다 하나씩 발급하고, 외부는 현장과 만료일을 꼭 정합니다.'),
-    el('div','note','중지하거나 만료일이 지나면 바로 접속이 막힙니다. 주소가 새어 나갔으면 "열쇠 교체"로 새 주소를 만들면 이전 주소는 즉시 무효가 됩니다.'));box.append(head);
-  const wrap=el('div');wrap.textContent='열쇠 목록을 불러오는 중';box.append(wrap);
+  const jwtUi=typeof IS_JWT!=='undefined'&&IS_JWT;
+  const head=el('div','dbox dban');
+  head.append(el('b','',jwtUi?'사내 · 외부 계정을 아이디와 비밀번호로 관리합니다. 외부는 현장과 만료일을 꼭 정합니다.':'열쇠 = 접속 주소입니다. 사람마다 하나씩 발급하고, 외부는 현장과 만료일을 꼭 정합니다.'),
+    el('div','note',jwtUi?'계정 중지 · 만료 시 즉시 차단됩니다. 비밀번호를 잊었거나 잠겼으면 "비밀번호 초기화"로 1회용 임시 비밀번호를 발급하세요.':'중지하거나 만료일이 지나면 바로 접속이 막힙니다. 주소가 새어 나갔으면 "열쇠 교체"로 새 주소를 만들면 이전 주소는 즉시 무효가 됩니다.'));
+  box.append(head);
+  const wrap=el('div');wrap.textContent=(jwtUi?'계정':'열쇠')+' 목록을 불러오는 중';box.append(wrap);
   let K;try{K=await dKeysGet()}catch(e){wrap.textContent=e.message;return}   // T001-U03
   /* T001-V1R4-01: DS.keys 는 dKeysGet 이 지금 요청 성공 때만 채운다. 여기서 다시 쓰면 버린 요청의 늦은 옛 응답이 캐시를 덮는다 */
+  const accMode=dIsAccMode(K);const today=K.today||dToday();
   wrap.innerHTML='';
-  if(!K.boardUrl)wrap.append(el('div','why','화면 주소가 등록되지 않아 접속 주소를 만들 수 없습니다. 구글 시트 메뉴 "2. 화면 주소 등록"을 먼저 실행하세요.'));
+  if(!accMode&&!K.boardUrl)wrap.append(el('div','why','화면 주소가 등록되지 않아 접속 주소를 만들 수 없습니다. 구글 시트 메뉴 "2. 화면 주소 등록"을 먼저 실행하세요.'));
   const fb=el('div','dfilter');const st=DS.kf||(DS.kf={q:'',f:'전체'});
-  const q=el('input');q.type='search';q.placeholder='이름·소속·현장 검색';q.value=st.q;q.setAttribute('aria-label','열쇠 검색');
-  const sel=el('select');sel.setAttribute('aria-label','열쇠 필터');['전체','외부','사내','사용','만료 임박','중지·만료'].forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;
-  fb.append(q,sel,el('span','grow'),dBtn('+ 사내 열쇠 발급','',()=>dKeyForm(null,false)),dBtn('+ 외부 열쇠 발급','primary',()=>dKeyForm(null,true)));wrap.append(fb);
+  const q=el('input');q.type='search';q.placeholder=accMode?'이름·아이디·소속·현장 검색':'이름·소속·현장 검색';q.value=st.q;q.setAttribute('aria-label',accMode?'계정 검색':'열쇠 검색');
+  const sel=el('select');sel.setAttribute('aria-label',accMode?'계정 필터':'열쇠 필터');
+  (accMode?['전체','외부','사내','사용','잠금','미전환','만료 임박','중지·만료']:['전체','외부','사내','사용','만료 임박','중지·만료']).forEach(v=>{const o=el('option');o.value=v;o.textContent=v;sel.append(o)});sel.value=st.f;
+  fb.append(q,sel,el('span','grow'),dBtn(accMode?'+ 사내 계정 발급':'+ 사내 열쇠 발급','',()=>dKeyForm(null,false)),dBtn(accMode?'+ 외부 계정 발급':'+ 외부 열쇠 발급','primary',()=>dKeyForm(null,true)));wrap.append(fb);
   const tw=el('div');wrap.append(tw);
   const ddK=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
   const draw=()=>{tw.innerHTML='';const qq=st.q.trim().toLowerCase();
-    const L=K.keys.filter(k=>{const ext=k.role.indexOf('외부')===0,ks=dKeyState(k,K.today),soon=k.status!=='중지'&&k.expiry&&k.expiry>=K.today&&ddK(k.expiry,K.today)<=30;
-      if(st.f==='외부'&&!ext||st.f==='사내'&&ext||st.f==='사용'&&ks!=='사용'||st.f==='만료 임박'&&!soon||st.f==='중지·만료'&&ks==='사용')return false;
-      return !qq||[k.name,k.org,k.sites,k.role,k.parts].join(' ').toLowerCase().includes(qq)})
-      .sort((a,b)=>(a.role.indexOf('외부')===0)-(b.role.indexOf('외부')===0)||(a.name<b.name?-1:1));
-    if(!L.length){tw.append(el('div','dbox note','조건에 맞는 열쇠가 없습니다.'));return}
-    tw.append(dTable(['이름 / 소속','역할','도서 현장','편집 파트 (프로젝트 관리)','만료일','상태','최근 접속',''],L.map(k=>{const ks=dKeyState(k,K.today);
-      const act=el('div','rowx');act.append(dBtn('주소 복사','icon',e=>{e.stopPropagation();dCopy(dKeyMsg(k,k.url),k.name+'님 안내 문구와 주소를 복사했습니다.')}));
-      return {rec:k,cells:[[k.name+(k.me?' (나)':''),k.org||(k.role.indexOf('외부')===0?'외부':'사내')],[k.role],[k.sites||(k.role.indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':k.parts||'-'],
-        [k.expiry||'-'],[dTag(ks,ks==='사용'?'ok':'warn')],[k.last||'접속 기록 없음'],[act]]}}),k=>dKeyForm(k,k.role.indexOf('외부')===0)));
-    tw.append(el('div','note dfoot','줄을 누르면 수정·중지·열쇠 교체를 할 수 있습니다. "주소 복사"는 상대에게 보낼 안내 문구까지 함께 복사합니다.'))};
+    const L=K.keys.filter(k=>{const ext=String(k.role||'').indexOf('외부')===0,ks=dKeyState(k,today),soon=k.status!=='중지'&&k.expiry&&k.expiry>=today&&ddK(k.expiry,today)<=30;
+      if(st.f==='외부'&&!ext||st.f==='사내'&&ext||st.f==='사용'&&ks!=='사용'||st.f==='잠금'&&!k.locked||st.f==='미전환'&&k.migrated!==false||st.f==='만료 임박'&&!soon||st.f==='중지·만료'&&ks==='사용')return false;
+      const sitesStr=Array.isArray(k.sites)?k.sites.join(','):String(k.sites||'');
+      const partsStr=Array.isArray(k.parts)?k.parts.join(','):String(k.parts||'');
+      return !qq||[k.name,k.loginId,k.org,sitesStr,k.role,partsStr].join(' ').toLowerCase().includes(qq)})
+      .sort((a,b)=>(String(a.role||'').indexOf('외부')===0)-(String(b.role||'').indexOf('외부')===0)||(a.name<b.name?-1:1));
+    if(!L.length){tw.append(el('div','dbox note','조건에 맞는 '+(accMode?'계정':'열쇠')+'이 없습니다.'));return}
+    const cols=accMode?['이름 / 아이디','역할 · 소속','도서 현장','편집 파트','만료일','상태','최근 접속','']:['이름 / 소속','역할','도서 현장','편집 파트 (프로젝트 관리)','만료일','상태','최근 접속',''];
+    tw.append(dTable(cols,L.map(k=>{const ks=dKeyState(k,today);
+      const sitesStr=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');
+      const partsStr=Array.isArray(k.parts)?k.parts.join(', '):String(k.parts||'');
+      const lastStr=String(k.last||k.lastSeen||'').slice(0,16).replace('T',' ');
+      const act=el('div','rowx');
+      if(accMode)act.append(dBtn('접속 안내 복사','icon',e=>{e.stopPropagation();dCopy(dAccMsg(k,''),k.name+'님 접속 주소와 아이디 안내를 복사했습니다.')}));
+      else act.append(dBtn('주소 복사','icon',e=>{e.stopPropagation();dCopy(dKeyMsg(k,k.url),k.name+'님 안내 문구와 주소를 복사했습니다.')}));
+      if(accMode){
+        const stLab=k.migrated===false?'미전환':k.mustChangePw?'임시비번':ks;
+        const stCls=stLab==='사용'?'ok':(stLab==='미전환'||stLab==='임시비번')?'chk':'warn';
+        return {rec:k,cells:[[k.name+(k.me||(PERMS&&k.uid===PERMS.uid)?' (나)':''),k.loginId||'(미전환)'],[k.role,k.org||(String(k.role||'').indexOf('외부')===0?'외부':'사내')],[sitesStr||(String(k.role||'').indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':partsStr||'-'],[k.expiry||'-'],[dTag(stLab,stCls)],[lastStr||'접속 기록 없음'],[act]]};
+      }
+      return {rec:k,cells:[[k.name+(k.me?' (나)':''),k.org||(k.role.indexOf('외부')===0?'외부':'사내')],[k.role],[sitesStr||(k.role.indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':partsStr||'-'],
+        [k.expiry||'-'],[dTag(ks,ks==='사용'?'ok':'warn')],[lastStr||'접속 기록 없음'],[act]]}}),k=>dKeyForm(k,String(k.role||'').indexOf('외부')===0)));
+    tw.append(el('div','note dfoot',accMode?'줄을 누르면 권한 수정 · 비밀번호 초기화 · 강제 로그아웃을 할 수 있습니다.':'줄을 누르면 수정·중지·열쇠 교체를 할 수 있습니다. "주소 복사"는 상대에게 보낼 안내 문구까지 함께 복사합니다.'))};
   q.oninput=()=>{st.q=q.value;draw()};sel.onchange=()=>{st.f=sel.value;draw()};draw();
 }
 function dKeyForm(k,ext){
   if(dWinBusy())return;
   const gen=++D_WIN.gen;let renewing=false,f0='',mode=k?'read':'edit',issued=false,f=null;
-  const K=DS.keys,today=K.today,me=k&&k.me;
-  let nm=null,og=null,rl=null,ex=null,sb=null,ss=null,F={},pw=null,out=el('div');
-  /* T004 · T013(C-13 · C-14): 공통 창 틀. 기존 열쇠(k)는 읽기 보기 먼저 -> 머리줄 [고치기]. 발급 뒤 입력칸 전부 잠금(안내 문구 복사는 유지) */
-  const ctl=uiWin({id:'dform',title:k?'열쇠 · '+k.name:(ext?'외부 열쇠 발급':'사내 열쇠 발급'),cls:'uiw-narrow',ro:mode==='read',saveText:k?'저장':'발급',onSave:()=>save(),
+  const K=DS.keys||{keys:[]},today=K.today||dToday(),accMode=dIsAccMode(K),me=k&&(k.me||(typeof PERMS!=='undefined'&&PERMS&&k.uid&&k.uid===PERMS.uid));
+  let nm=null,lid=null,og=null,rl=null,ex=null,sb=null,ss=null,F={},pw=null,out=el('div');
+  /* T004 · T013(C-13 · C-14): 공통 창 틀. 기존 항목(k)는 읽기 보기 먼저 -> 머리줄 [고치기]. 발급 뒤 입력칸 전부 잠금(안내 문구 복사는 유지) */
+  const ctl=uiWin({id:'dform',title:k?(accMode?'계정 · ':'열쇠 · ')+k.name:(ext?(accMode?'외부 계정 발급':'외부 열쇠 발급'):(accMode?'사내 계정 발급':'사내 열쇠 발급')),cls:'uiw-narrow',ro:mode==='read',saveText:k?'저장':'발급',onSave:()=>save(),
     isDirty:()=>mode==='edit'&&!issued&&!!f&&uiSnap(f)!==f0,lock:()=>renewing,onClose:dWinClosed});ctl._gen=gen;ctl._h.title='';
   const dlg=ctl.body,live=()=>ctl._gen===gen&&ctl.dlg.open;
-  const showUrl=(item,url,title)=>{out.innerHTML='';const b=el('div','dbox dkeyout');b.append(el('b','',esc(title)));const ta=el('textarea');ta.rows=5;ta.readOnly=true;ta.value=dKeyMsg(item,url);ta.setAttribute('aria-label','보낼 안내 문구');b.append(ta);
-    b.append(dBtn('안내 문구 복사','primary',()=>dCopy(ta.value,'안내 문구와 주소를 복사했습니다. 메일이나 메신저로 보내세요.')));out.append(b)};
-  const keySec=()=>{const sec=el('section','dgrp');const hd=el('div','dgrph');const h=el('h3','');h.textContent='주소 · 열쇠';hd.append(h);sec.append(hd);
-    const ar=el('div','dacts');ar.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
+  const showUrl=(item,url,title,tempPw)=>{out.innerHTML='';const b=el('div','dbox dkeyout');b.append(el('b','',esc(title)));const ta=el('textarea');ta.rows=5;ta.readOnly=true;ta.value=accMode?dAccMsg(item,tempPw):dKeyMsg(item,url);ta.setAttribute('aria-label','보낼 안내 문구');b.append(ta);
+    b.append(dBtn('안내 문구 복사','primary',()=>dCopy(ta.value,'안내 문구를 복사했습니다. 메일이나 메신저로 보내세요.')));out.append(b)};
+  const keySec=()=>{const sec=el('section','dgrp');const hd=el('div','dgrph');const h=el('h3','');h.textContent=accMode?'보안 · 비밀번호':'주소 · 열쇠';hd.append(h);sec.append(hd);
+    const ar=el('div','dacts');
+    if(accMode){
+      ar.append(dBtn('접속 안내 복사','',()=>dCopy(dAccMsg(k,''),'접속 주소와 아이디 안내를 복사했습니다.')));
+      const rb=dBtn('비밀번호 초기화','danger',async()=>{if(rb.disabled||renewing)return;
+        if(!await uiAsk(k.name+'님의 비밀번호를 초기화하고 1회용 임시 비밀번호를 발급합니다.\n기존 로그인 세션은 즉시 해제되며 로그인 잠금도 함께 풀립니다.\n계속할까요?',{ok:'비밀번호 초기화',danger:true}))return;
+        if(!live()||renewing||ctl._saving)return;
+        rb.disabled=true;renewing=true;ctl.refresh();ctl.hideBand();
+        try{const r=await api('d_key_reset_pw',{uid:k.uid},{flow:'비밀번호 초기화'});DS.keysAt=0;DS.keysP=null;
+          if(live())showUrl(k,'','1회용 임시 비밀번호를 발급했습니다. 아래 문구를 '+k.name+'님께 안전하게 전달하세요.',r.tempPassword);
+          setSave(k.name+'님 비밀번호를 초기화했습니다.');DS.formRender=true}
+        catch(e){DS.keysAt=0;DS.keysP=null;if(live())ctl.showBand(e.message,'bad')}
+        finally{renewing=false;rb.disabled=false;if(ctl._gen===gen)ctl.refresh()}});
+      const rv=dBtn('강제 로그아웃','',async()=>{if(rv.disabled||renewing)return;
+        if(!await uiAsk(k.name+'님의 모든 PC · 모바일 로그인 세션을 즉시 해제할까요?',{ok:'강제 로그아웃',danger:true}))return;
+        if(!live()||renewing||ctl._saving)return;
+        rv.disabled=true;renewing=true;ctl.refresh();ctl.hideBand();
+        try{await api('d_key_revoke',{uid:k.uid},{flow:'강제 로그아웃'});DS.keysAt=0;DS.keysP=null;setSave(k.name+'님의 모든 기기 세션을 해제했습니다.');DS.formRender=true}
+        catch(e){if(live())ctl.showBand(e.message,'bad')}
+        finally{renewing=false;rv.disabled=false;if(ctl._gen===gen)ctl.refresh()}});
+      ar.append(rb,rv);sec.append(ar,out);return sec;
+    }
+    ar.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
     const kb=dBtn('열쇠 교체','danger',async()=>{if(kb.disabled||renewing)return;
       if(!await uiAsk(k.name+'님의 열쇠를 새로 만듭니다.\n지금 주소는 바로 막히고, 새 주소를 다시 보내야 합니다.'+(me?'\n\n지금 쓰고 있는 열쇠라 교체 후 새 주소로 다시 열립니다.':'')+'\n계속할까요?',{ok:'열쇠 교체',danger:true}))return;   // T004: confirm 대신 창
       if(!live()||renewing||ctl._saving)return;   // 답하는 동안 창이 닫혔거나 다른 일이 시작됐으면 하지 않는다
@@ -4658,22 +4704,25 @@ function dKeyForm(k,ext){
     sec.append(ar,out);return sec};
   function drawKey(){
     dlg.replaceChildren();ctl.hideBand();
-    if(me)dlg.append(el('div','dbox note','지금 쓰고 있는 관리자 열쇠입니다. 역할·상태·만료일은 바꿀 수 없고, 이름 수정과 열쇠 교체만 됩니다.'));
+    if(me)dlg.append(el('div','dbox note',accMode?'지금 쓰고 있는 관리자 계정입니다. 역할·상태·만료일은 바꿀 수 없습니다.':'지금 쓰고 있는 관리자 열쇠입니다. 역할·상태·만료일은 바꿀 수 없고, 이름 수정과 열쇠 교체만 됩니다.'));
     if(mode==='read'&&k){
       f=null;f0='';
       const wrap=el('div','dfw dfread');
-      const sec=el('section','dgrp dgrp-full');const hd=el('div','dgrph');const h=el('h3','');h.textContent='열쇠 정보';hd.append(h);sec.append(hd);
+      const sec=el('section','dgrp dgrp-full');const hd=el('div','dgrph');const h=el('h3','');h.textContent=accMode?'계정 정보':'열쇠 정보';hd.append(h);sec.append(hd);
       const grid=el('div','drd');
       const ks=dKeyState(k,today);
-      const rows=[
-        ['name','이름',k.name+(me?' (나)':'')],
-        ['org','소속',k.org||(ext?'외부':'사내')],
+      const sitesStr=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');
+      const partsStr=Array.isArray(k.parts)?k.parts.join(', '):String(k.parts||'');
+      const lastStr=String(k.last||k.lastSeen||'').slice(0,16).replace('T',' ');
+      const rows=[['name','이름',k.name+(me?' (나)':'')]];
+      if(accMode)rows.push(['loginId','로그인 ID',k.loginId||'(미전환)']);
+      rows.push(['org','소속',k.org||(ext?'외부':'사내')],
         ['role','역할',k.role+(D_ROLE_HELP[k.role]?' ('+D_ROLE_HELP[k.role]+')':'')],
         ['expiry','만료일',k.expiry||'기한 없음'],
-        ['sites','도서 현장',k.sites||(ext?'지정 필요':'전체'),true]];
-      if(!ext&&k.role!=='관리자')rows.push(['parts','편집 파트 (프로젝트 관리)',k.parts||'-',true]);
+        ['sites','도서 현장',sitesStr||(ext?'지정 필요':'전체'),true]);
+      if(!ext&&k.role!=='관리자')rows.push(['parts','편집 파트 (프로젝트 관리)',partsStr||'-',true]);
       rows.push(['status','상태',k.status+(ks&&ks!==k.status?' ('+ks+')':'')]);
-      rows.push(['last','최근 접속',k.last||'접속 기록 없음']);
+      rows.push(['last','최근 접속',lastStr||'접속 기록 없음']);
       rows.forEach(([key,lab,val,wide])=>grid.append(dReadField({k:key,l:lab,wide:!!wide},val)));
       sec.append(grid);wrap.append(sec,keySec());dlg.append(wrap);
       const eb=dBtn('고치기','',()=>{mode='edit';drawKey();if(nm&&nm.focus)nm.focus()});
@@ -4681,27 +4730,31 @@ function dKeyForm(k,ext){
     f=el('div','dfm');F={};
     const fld=(key,l,node,wide,help)=>{const w=el('label','dff'+(wide?' wide':''));w.append(el('span','dfl',l),node);if(help){const hh=el('small','note');hh.textContent=help;w.append(hh)}f.append(w);F[key]=node;return w};
     nm=el('input');nm.value=k?k.name:'';fld('name','이름 <i>*</i>',nm);
+    if(accMode){
+      lid=el('input');lid.value=k?(k.loginId||''):'';lid.placeholder='영문 소문자·숫자 3~40자 (예: seoho.lee)';lid.autocapitalize='none';lid.spellcheck=false;lid.disabled=!!k;
+      fld('loginId','로그인 ID <i>*</i>',lid,false,k?'로그인 ID는 생성 후 바꿀 수 없습니다.':'첫 발급 시 1회용 임시 비밀번호가 자동 생성됩니다.');
+    }
     og=el('input');og.value=k?k.org:'';og.placeholder=ext?'예: A건축':'예: CM팀';fld('org','소속',og);
     rl=el('select');(ext?D_ROLES_EX:D_ROLES_IN).forEach(r=>{const o=el('option');o.value=o.textContent=r;rl.append(o)});rl.value=k?k.role:(ext?'외부 설계사':'사내 담당');rl.disabled=!!me;
     const rh=fld('role','역할 <i>*</i>',rl,false,D_ROLE_HELP[rl.value]);rl.onchange=()=>{rh.querySelector('small').textContent=D_ROLE_HELP[rl.value];if(pw)pw.style.display=rl.value==='관리자'?'none':''};
     ex=el('input');ex.type='date';ex.disabled=!!me;
-    if(k)ex.value=k.expiry;else if(ext){const d=new Date(day(today)*864e5);d.setUTCMonth(d.getUTCMonth()+6);ex.value=d.toISOString().slice(0,10)}
+    if(k)ex.value=k.expiry||'';else if(ext){const d=new Date(day(today)*864e5);d.setUTCMonth(d.getUTCMonth()+6);ex.value=d.toISOString().slice(0,10)}
     fld('expiry','만료일'+(ext?' <i>*</i>':''),ex,false,ext?'기본 6개월. 계약 기간에 맞추세요.':'비우면 기한 없음');
     // 현장
-    const cur=new Set(String(k?k.sites:'').split(',').map(x=>x.trim()).filter(Boolean));
+    const cur=new Set((Array.isArray(k&&k.sites)?k.sites:String(k?k.sites:'').split(',')).map(x=>String(x).trim()).filter(Boolean));
     sb=el('div','dchk dsitechk');const sites=dSites();
-    if(!ext){const l=el('label');const c=el('input');c.type='checkbox';c.value='전체';c.checked=!k||!cur.size||cur.has('전체');l.append(c,document.createTextNode(' 전체 현장'));sb.append(l);
+    if(!ext){const l=el('label');const c=el('input');c.type='checkbox';c.value='전체';c.checked=!k||!cur.size||cur.has('전체')||cur.has('*');l.append(c,document.createTextNode(' 전체 현장'));sb.append(l);
       c.onchange=()=>sb.querySelectorAll('input:not([value="전체"])').forEach(x=>{x.disabled=c.checked})}
     sites.forEach(r=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=r.id;c.checked=cur.has(r.id);l.append(c,document.createTextNode(' '+r.id+' · '+(r.data.name||'')));sb.append(l)});
-    if(!ext&&(!k||!cur.size||cur.has('전체')))sb.querySelectorAll('input:not([value="전체"])').forEach(x=>{x.disabled=true});
+    if(!ext&&(!k||!cur.size||cur.has('전체')||cur.has('*')))sb.querySelectorAll('input:not([value="전체"])').forEach(x=>{x.disabled=true});
     fld('sites','도서 현장'+(ext?' <i>*</i>':''),sb,true,ext?'이 사람이 볼 수 있는 현장만 고릅니다.':'설계도서 탭에서 볼 현장');
     // 프로젝트 관리 편집 파트 (사내)
     pw=el('span');
-    if(!ext){const pb=el('div','dchk');const curP=new Set(String(k?k.parts:'').split(',').map(x=>x.trim()).filter(Boolean));
+    if(!ext){const pb=el('div','dchk');const curP=new Set((Array.isArray(k&&k.parts)?k.parts:String(k?k.parts:'').split(',')).map(x=>String(x).trim()).filter(Boolean));
       (typeof PARTDEF!=='undefined'?PARTDEF:[]).forEach(p=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=p.name;c.checked=curP.has(p.name);l.append(c,document.createTextNode(' '+p.name));pb.append(l)});
       if(!pb.children.length)pb.append(el('small','note','등록된 파트가 없습니다.'));
       pw=fld('parts','편집 파트 (프로젝트 관리)',pb,true,'고른 파트의 업무만 고칠 수 있고, 나머지는 보기만 합니다.');if(rl.value==='관리자')pw.style.display='none'}
-    ss=el('select');['사용','중지'].forEach(v=>{const o=el('option');o.value=o.textContent=v;ss.append(o)});ss.value=k?k.status:'사용';ss.disabled=!!me;fld('status','상태',ss);
+    ss=el('select');(accMode?['활성','중지']:['사용','중지']).forEach(v=>{const o=el('option');o.value=o.textContent=v;ss.append(o)});ss.value=k?(accMode?(k.status==='중지'?'중지':'활성'):k.status):(accMode?'활성':'사용');ss.disabled=!!me;fld('status','상태',ss);
     dlg.append(f);f0=uiSnap(f);
     if(k)dlg.append(keySec());
     else dlg.append(out);
@@ -4710,21 +4763,25 @@ function dKeyForm(k,ext){
   async function save(){
     if(mode!=='edit'||issued)return false;
     let sites=[...sb.querySelectorAll('input:checked')].map(x=>x.value);if(sites.indexOf('전체')>=0)sites=['전체'];
-    const parts=F.parts?[...F.parts.querySelectorAll('input:checked')].map(x=>x.value).join(', '):'';
-    const item={row:k?k.row:0,key:k?k.key:'',name:nm.value.trim(),org:og.value.trim(),role:rl.value,expiry:ex.value,status:ss.value,sites:sites,parts:parts};
+    const partsArr=F.parts?[...F.parts.querySelectorAll('input:checked')].map(x=>x.value):[];
+    const parts=partsArr.join(', ');
+    const loginIdVal=lid?lid.value.trim().toLowerCase():'';
+    const item={row:k?k.row:0,key:k?k.key:'',uid:k?k.uid:'',loginId:loginIdVal,name:nm.value.trim(),org:og.value.trim(),role:rl.value,expiry:ex.value,status:ss.value,sites:sites,parts:parts};
     if(!item.name)return {ok:false,error:'이름을 입력하세요.',field:nm};
+    if(accMode&&!k&&!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(loginIdVal))return {ok:false,error:'로그인 ID는 영문 소문자 · 숫자로 시작하고 3~40자여야 합니다.',field:lid};
     if(ext&&!sites.length)return {ok:false,error:'볼 수 있는 현장을 하나 이상 고르세요.',field:sb.querySelector('input')};
     if(ext&&!item.expiry)return {ok:false,error:'만료일을 정하세요.',field:ex};
-    try{const tKs=performance.now();const r=await api('d_key_save',{item:item},{flow:'응답 대기 작업 (열쇠 저장)'});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
-      if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tKs);perfFlow('응답 대기 작업 (열쇠 저장)',1,ms,ms,item.name,ms)}
+    const pay=accMode?{uid:k?k.uid:'',loginId:loginIdVal,name:item.name,org:item.org,role:item.role,expiry:item.expiry,status:item.status,sites:sites,parts:partsArr}:{item:item};
+    try{const tKs=performance.now();const r=await api('d_key_save',pay,{flow:'응답 대기 작업 ('+(accMode?'계정':'열쇠')+' 저장)'});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
+      if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tKs);perfFlow('응답 대기 작업 ('+(accMode?'계정':'열쇠')+' 저장)',1,ms,ms,item.name,ms)}
       DS.formRender=true;
-      if(r.created){issued=true;if(live()){
+      if(r.created||r.tempPassword){issued=true;if(live()){
         if(f){f.querySelectorAll('input,select,textarea,button').forEach(x=>{if(x.tagName==='INPUT'&&(x.type==='text'||x.type==='date'||x.type==='url'))x.readOnly=true;x.disabled=true});f.classList.add('dkey-locked');f0=uiSnap(f)}
-        showUrl(view,r.url,'발급했습니다. 아래 문구를 '+item.name+'님께 보내세요.');ctl.setExtra([]);ctl.setRo(true)}
-        setSave(item.name+'님 열쇠를 발급했습니다.')}   // T013(C-14): 발급 뒤 입력칸 전부 잠금 + 안내 문구 복사 유지
-      else{setSave(item.name+'님 열쇠 정보를 저장했습니다.');if(live())ctl.close(true)}
+        showUrl(view,r.url||'',accMode?'계정을 발급했습니다. 1회용 임시 비밀번호를 '+item.name+'님께 안전하게 보내세요.':'발급했습니다. 아래 문구를 '+item.name+'님께 보내세요.',r.tempPassword||'');ctl.setExtra([]);ctl.setRo(true)}
+        setSave(item.name+'님 '+(accMode?'계정':'열쇠')+'을 발급했습니다.')}
+      else{setSave(item.name+'님 '+(accMode?'계정':'열쇠')+' 정보를 저장했습니다.');if(live())ctl.close(true)}
       return true}
-    catch(e){DS.keysAt=0;DS.keysP=null;throw e}   // T001-V1-02 · T001-V1R3-02
+    catch(e){DS.keysAt=0;DS.keysP=null;throw e}
   }
   drawKey();
 }

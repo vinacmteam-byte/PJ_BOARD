@@ -870,8 +870,10 @@ function llCopySummary(site,d){
     for(let j=0;j<b.length&&bodyLines.length<3;j++){const t=String(b[j]||'').replace(/\s+/g,' ').trim();if(t)bodyLines.push(t)}
   }
   if(bodyLines.length)lines.push('핵심 : '+bodyLines.join(' / ').slice(0,220));
-  lines.push('경로 : #lessons/'+(d.site_id||(site&&site.site_id)||'')+'/case-'+pad2(d.case_no));
-  llCopyText(lines.join('\n'),'공유용 요약을 복사했습니다 (개인 열쇠 제외).');
+  const hashPath='#lessons/'+(d.site_id||(site&&site.site_id)||'')+'/case-'+pad2(d.case_no);
+  const cleanUrl=(typeof IS_JWT!=='undefined'&&IS_JWT&&typeof location!=='undefined'&&location.origin&&location.origin.indexOf('http')===0)?(location.origin+location.pathname+hashPath):'';
+  lines.push(cleanUrl?'링크 : '+cleanUrl:'경로 : '+hashPath);
+  llCopyText(lines.join('\n'),cleanUrl?'공유용 요약과 링크를 복사했습니다.':'공유용 요약을 복사했습니다 (개인 열쇠 제외).');
 }
 function llCsvCell(v){
   let s=String(v==null?'':v).replace(/\r?\n/g,' ').trim();

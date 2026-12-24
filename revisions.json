@@ -1,6 +1,6 @@
 {
   "schema": "brd-revisions/1",
-  "generatedAt": "2026-12-23T10:55:04+07:00",
+  "generatedAt": "2026-12-24T10:38:00+07:00",
   "releases": [
     {
       "tag": "R00",
@@ -124,11 +124,11 @@
     },
     {
       "tag": "R03",
-      "status": "deployed",
-      "deployedAt": "2026-12-23T10:55:04+07:00",
-      "server": 53,
-      "front": null,
-      "cache": "12231055",
+      "status": "planned",
+      "deployedAt": null,
+      "server": null,
+      "front": "bcc4cba",
+      "cache": null,
       "title": "Lessons Learned · 리비전 로그 · 스크롤 분리 · 프로젝트 박스 이동 · AI Opus 고정 · 사용성 개선",
       "changes": [
         {
@@ -175,24 +175,28 @@
           "text": "실사용 중심 워크플로우 전환 : 홈 오늘 내 할 일 1클릭 완료/메모/수락(task_quick_update), 홈 · 일정표 · 설계도서 · Lessons Learned UI 다이어트(핵심 5탭+더보기 · 요약 1줄 · 30초 퀵 등록), 주간보고/RFI/사례 요약 1클릭 복사 · CSV 내보내기, 업무 · 도면 검토 중 관련 Lessons Learned 자동 추천"
         }
       ],
-      "redeploys": [
+      "source": "seed"
+    },
+    {
+      "tag": "R05",
+      "status": "deployed",
+      "deployedAt": "2026-12-24T10:38:00+07:00",
+      "server": "CloudRun-R05",
+      "front": null,
+      "cache": "12241038",
+      "title": "Cloud Run + Supabase PostgreSQL 백엔드 이전 및 정식 아이디/비밀번호 로그인",
+      "changes": [
         {
-          "deployedAt": "2026-12-22T17:04:57+07:00",
-          "server": 50,
-          "front": "dea7b36",
-          "cache": "12221704"
+          "type": "perf",
+          "text": "백엔드 · DB 전면 이전 : Google Apps Script + Sheets -> Cloud Run(싱가포르 asia-southeast1) + Supabase PostgreSQL(싱가포르 ap-southeast-1) 17테이블 + RLS 적용 (부트/조회 ~0.2~0.5초)"
         },
         {
-          "deployedAt": "2026-12-23T08:29:00+07:00",
-          "server": 51,
-          "front": "37e4be5",
-          "cache": "12230829"
+          "type": "sec",
+          "text": "정식 아이디/비밀번호 로그인 도입 : scrypt+pepper 해시 · HMAC-SHA256 세션 토큰 · 5회 실패 잠금 · 공용 PC 4시간 만료 · 세션 만료 시 인플레이스 재인증 모달"
         },
         {
-          "deployedAt": "2026-12-23T10:17:04+07:00",
-          "server": 52,
-          "front": "d8bd670",
-          "cache": "12231017"
+          "type": "feat",
+          "text": "1단계 무중단 셀프 전환 및 관리자 계정 관리 : 기존 ?k= 주소 접속 시 1회 ID/비밀번호 설정 전환 · 관리자 임시 비밀번호 발급 · 세션 강제 종료"
         }
       ],
       "source": "deploy"

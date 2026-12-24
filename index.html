@@ -428,9 +428,26 @@ body.picking #pickbar{display:inline-flex}
 .psec{margin:14px 0 2px;font-weight:600;font-size:13px}
 .prow.lib{grid-template-columns:1fr auto}
 .prow .cnt{grid-column:1/-1;font-size:12px;color:var(--muted)}
+.auth-gate{position:fixed;inset:0;z-index:900;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+.auth-gate[hidden]{display:none}
+.auth-card{width:100%;max-width:420px;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:14px;padding:26px 24px;box-shadow:0 16px 40px rgba(0,0,0,.16)}
+.auth-brand{font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--accent);margin-bottom:6px}
+.auth-head h2{margin:0 0 6px;font-size:20px;line-height:1.3}
+.auth-head p{margin:0 0 16px;font-size:13px;color:var(--muted)}
+.auth-banner{background:var(--accent-soft);color:var(--ink);border:1px solid var(--accent);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;margin-bottom:14px}
+.auth-fld{display:flex;flex-direction:column;gap:5px;margin-bottom:12px;font-size:13px;font-weight:600}
+.auth-fld[hidden],.auth-chk[hidden],.auth-banner[hidden],.auth-err[hidden]{display:none}
+.auth-fld input{width:100%;box-sizing:border-box;padding:9px 11px;font-size:14px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink)}
+.auth-pwrow{display:flex;gap:6px;align-items:center}
+.auth-pwrow input{flex:1;min-width:0}
+.auth-chk{display:flex;align-items:flex-start;gap:8px;font-size:13px;color:var(--muted);margin:10px 0 14px;cursor:pointer;line-height:1.4}
+.auth-chk input{margin-top:2px;flex:none}
+.auth-err{background:var(--late-soft,rgba(220,38,38,.12));color:var(--late);border:1px solid var(--late);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:12px}
+.auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
+.auth-foot{margin-top:12px;text-align:center}
 </style>
-<link rel="stylesheet" href="design.css?v=12231055">
-<link rel="stylesheet" href="lessons.css?v=12231055">
+<link rel="stylesheet" href="design.css?v=12241038">
+<link rel="stylesheet" href="lessons.css?v=12241038">
 </head>
 <body class="home">
 <div class="top">
@@ -455,6 +472,7 @@ body.picking #pickbar{display:inline-flex}
         <button id="admrev" type="button" role="menuitem" title="차수별 배포 기록, 화면·서버 버전 정합, 운영 메모">리비전 로그</button>
       </div>
     </div>
+    <button id="pwbtn" type="button" hidden title="내 비밀번호 변경">비밀번호</button>
     <button id="logoutbtn" type="button" hidden title="공용 PC: 열쇠와 브라우저 보관 데이터를 지웁니다">열쇠 지우기</button>
   </div>
   <nav class="crumb" id="crumbbar" aria-label="현재 위치">
@@ -541,10 +559,68 @@ body.picking #pickbar{display:inline-flex}
   <div class="scroll" id="scroll"><div class="board" id="board"></div><div id="board-recent"></div></div>
   <aside id="panel"></aside>
 </div>
+<div id="auth-gate" class="auth-gate" hidden role="dialog" aria-modal="true" aria-labelledby="auth-title">
+  <div class="auth-card">
+    <div class="auth-head">
+      <div class="auth-brand">DECV 프로젝트 관리</div>
+      <h2 id="auth-title">아이디 로그인</h2>
+      <p id="auth-sub" class="note">사내 · 외부 계정 아이디와 비밀번호로 로그인하세요.</p>
+    </div>
+    <div id="auth-banner" class="auth-banner" hidden role="status"></div>
+    <form id="auth-form" autocomplete="on" novalidate>
+      <label class="auth-fld" id="auth-id-wrap">
+        <span>아이디</span>
+        <input id="auth-id" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="영문 소문자 · 숫자 (예: seoho.lee)" required>
+      </label>
+      <label class="auth-fld" id="auth-pw-wrap">
+        <span id="auth-pw-label">비밀번호</span>
+        <div class="auth-pwrow">
+          <input id="auth-pw" name="password" type="password" autocomplete="current-password" placeholder="비밀번호 입력" required>
+          <button id="auth-pw-eye" type="button" class="icon" aria-label="비밀번호 보기">보기</button>
+        </div>
+      </label>
+      <label class="auth-fld" id="auth-pw2-wrap" hidden>
+        <span id="auth-pw2-label">새 비밀번호 확인</span>
+        <input id="auth-pw2" name="new-password-confirm" type="password" autocomplete="new-password" placeholder="새 비밀번호 한 번 더 입력">
+      </label>
+      <label class="auth-chk" id="auth-pub-wrap">
+        <input id="auth-pub" type="checkbox">
+        <span>공용 PC (창을 닫으면 자동 로그아웃 · 브라우저에 자료 보관 안 함)</span>
+      </label>
+      <div id="auth-err" class="auth-err" hidden role="alert"></div>
+      <button id="auth-submit" type="submit" class="primary auth-submit">로그인</button>
+      <div class="auth-foot">
+        <button id="auth-mode-toggle" type="button" class="clink" hidden></button>
+      </div>
+    </form>
+  </div>
+</div>
 <script src="config.js"></script>
 <script>
 const API=(window.DECV_API||'').trim();
+const AUTH_MODE=(window.DECV_AUTH_MODE||(/\.run\.app\/api\b/i.test(API)?'jwt':'legacy')).toLowerCase();
+const IS_JWT=AUTH_MODE==='jwt';
 let KEY=new URLSearchParams(location.search).get('k')||'';
+const AUTH_TK='decv_auth_token',AUTH_UK='decv_auth_uid',AUTH_PK='decv_auth_pub',AUTH_RET='decv_return_to';
+function authIsPublicPc(){try{return sessionStorage.getItem(AUTH_PK)==='1'}catch(e){return false}}
+function authReadToken(){if(!IS_JWT)return '';try{return sessionStorage.getItem(AUTH_TK)||localStorage.getItem(AUTH_TK)||''}catch(e){return ''}}
+function authReadUid(){if(!IS_JWT)return '';try{return sessionStorage.getItem(AUTH_UK)||localStorage.getItem(AUTH_UK)||''}catch(e){return ''}}
+let AUTH_TOKEN=authReadToken(),AUTH_UID=authReadUid(),AUTH_REAUTH_P=null,AUTH_PREBOOT=null,AUTH_GATE_MODE='login';
+function authSetSession(tok,uid,remember){
+  AUTH_TOKEN=String(tok||'');AUTH_UID=String(uid||'');
+  try{
+    sessionStorage.removeItem(AUTH_TK);sessionStorage.removeItem(AUTH_UK);sessionStorage.removeItem(AUTH_PK);
+    localStorage.removeItem(AUTH_TK);localStorage.removeItem(AUTH_UK);
+    if(AUTH_TOKEN){
+      if(remember===false){sessionStorage.setItem(AUTH_TK,AUTH_TOKEN);if(AUTH_UID)sessionStorage.setItem(AUTH_UK,AUTH_UID);sessionStorage.setItem(AUTH_PK,'1')}
+      else{localStorage.setItem(AUTH_TK,AUTH_TOKEN);if(AUTH_UID)localStorage.setItem(AUTH_UK,AUTH_UID)}
+    }
+  }catch(e){}
+}
+function authClearTokens(){AUTH_TOKEN='';AUTH_UID='';AUTH_PREBOOT=null;try{sessionStorage.removeItem(AUTH_TK);sessionStorage.removeItem(AUTH_UK);sessionStorage.removeItem(AUTH_PK);localStorage.removeItem(AUTH_TK);localStorage.removeItem(AUTH_UK)}catch(e){}}
+function hasAuth(){return IS_JWT?!!AUTH_TOKEN:!!KEY}
+function authSaveReturnTo(){try{if(location.hash&&location.hash.length>1)sessionStorage.setItem(AUTH_RET,location.hash)}catch(e){}}
+function authConsumeReturnTo(){try{const h=sessionStorage.getItem(AUTH_RET)||'';if(h){sessionStorage.removeItem(AUTH_RET);if(h&&location.hash!==h)history.replaceState(null,'',location.pathname+h);return h}}catch(e){}return ''}
 let PX=11;const ROW=36, LANEH=30, HEADH=46, LEFT_MIN=180, LEFT_MAX=720;
 let LEFT=(()=>{try{const v=+localStorage.getItem('decv-left');return v>=LEFT_MIN&&v<=LEFT_MAX?v:250}catch(e){return 250}})();
 const day=s=>{const a=String(s).split('-').map(Number);return Date.UTC(a[0],a[1]-1,a[2])/864e5};
@@ -701,9 +777,10 @@ function brdKeyHash(s){
   for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13}
   return ('0000000'+(a>>>0).toString(16)).slice(-8)+('0000000'+(b>>>0).toString(16)).slice(-8);
 }
-function brdCacheKey(kind,keyStr){const k=keyStr!=null?keyStr:KEY;return k?'decv_cache_'+kind+'_'+brdKeyHash(k):''}
+function brdCacheKey(kind,keyStr){const k=keyStr!=null?keyStr:(IS_JWT?(AUTH_UID||(PERMS&&PERMS.uid)||''):KEY);return k?'decv_cache_'+kind+'_'+brdKeyHash(k):''}
 function brdCacheAllowed(perm){
-  if(!KEY)return false;
+  if(!hasAuth())return false;
+  if(IS_JWT&&authIsPublicPc())return false;
   if(typeof EXTERNAL!=='undefined'&&EXTERNAL)return false;
   if(PERMS&&PERMS.external)return false;
   if(perm&&perm.external)return false;
@@ -837,7 +914,7 @@ function brdClearSession(title,detail,saveMsg,isErr){
   Object.keys(PREFETCH_BUILD).forEach(k=>{delete PREFETCH_BUILD[k]});
   Object.keys(PREFETCH_AT).forEach(k=>{delete PREFETCH_AT[k]});
   PREFETCH_NET_AT=0;ADD_DRAFT=null;
-  KEY='';SRV_T162=false;BRD_FEATS=null;PM_VER='';PM_VER_STALE=false;busy=false;LOADED_PROJS.clear();
+  KEY='';if(IS_JWT)authClearTokens();SRV_T162=false;BRD_FEATS=null;PM_VER='';PM_VER_STALE=false;busy=false;LOADED_PROJS.clear();
   CACHE_STATE.pmStale=false;CACHE_STATE.dsStale=false;CACHE_STATE.fromCache=false;CACHE_STATE.revalidating=false;CACHE_STATE.bootPromise=null;CACHE_STATE.pmCachedRevs=Object.create(null);CACHE_STATE.pmCachedVer='';
   ALL=[];PROJECTS=[];PARTDEF=[];PPARTS={};REVS={};PSITE={};T={};ORDER=[];PARTS=[];NODATE=[];NDAFTER={};sel=null;project=null;
   PERMS={name:'',all:false,parts:[]};REQ_COUNT=null;REQ_CACHE={loaded:false,recv:[],sent:[],others:[],at:0};
@@ -857,6 +934,7 @@ function brdClearSession(title,detail,saveMsg,isErr){
   perfReset();
   setSyncInd(false);topBandHide();
   if($('logoutbtn'))$('logoutbtn').hidden=true;
+  if($('pwbtn'))$('pwbtn').hidden=true;
   if($('admwrap'))$('admwrap').hidden=true;
   if($('reqbtn'))$('reqbtn').hidden=true;
   if($('perfbar')){$('perfbar').hidden=true;$('perfbar').open=false;if($('perfbody'))$('perfbody').replaceChildren()}
@@ -881,6 +959,18 @@ function isMobilePrefetch(){
 }
 async function brdLogout(){
   const hasPend=dirty()||saving||hasAnyOptPending()||(typeof dOptHasPending==='function'&&dOptHasPending());
+  if(IS_JWT){
+    const msg=hasPend?'저장하지 않았거나 저장 중인 변경이 있습니다. 로그아웃하면 브라우저 보관 데이터도 지워집니다.':'로그아웃하시겠습니까? 브라우저 보관 데이터도 함께 정리합니다.';
+    const ok=await uiAsk(msg,{title:'로그아웃',ok:'로그아웃',danger:!!hasPend});
+    if(!ok)return;
+    const oldUid=AUTH_UID||(PERMS&&PERMS.uid)||'';
+    try{if(AUTH_TOKEN)await api('auth_logout',{allDevices:false},{flow:'로그아웃',bg:true,noReauth:true})}catch(e){}
+    brdCacheClearAll();
+    try{const lk=brdCacheKey('logout',oldUid);if(lk){localStorage.setItem(lk,String(Date.now()));localStorage.removeItem(lk)}}catch(e){}
+    brdClearSession('로그아웃했습니다','다시 사용하려면 아이디와 비밀번호로 로그인하세요.','로그아웃했습니다.',false);
+    authShowGate('login');
+    return;
+  }
   if(hasPend){
     const ok=await uiAsk('저장하지 않았거나 저장 중인 변경이 있습니다. 열쇠와 브라우저 보관 데이터를 지울까요?',{title:'열쇠 지우기 (로그아웃)',ok:'지우기',danger:true});
     if(!ok)return;
@@ -891,10 +981,11 @@ async function brdLogout(){
   brdClearSession('열쇠를 지웠습니다','공용 PC 보호를 위해 접속 열쇠와 보관 데이터를 지웠습니다. 다시 사용하려면 전달받은 접속 주소(?k=...)로 여세요.','열쇠와 브라우저 보관 데이터를 지웠습니다. 다시 사용하려면 접속 주소(?k=...)로 들어오세요.',false);
 }
 window.addEventListener('storage',ev=>{
-  if(!KEY||!ev||!ev.key)return;
+  if(!hasAuth()||!ev||!ev.key)return;
   const lKey=brdCacheKey('logout');
   if(ev.key===lKey&&ev.newValue){
     brdCacheDropKey();
+    if(IS_JWT){brdClearSession('다른 탭에서 로그아웃했습니다','보안을 위해 이 탭도 함께 로그아웃했습니다.','다른 탭에서 로그아웃했습니다.',true);authShowGate('login');return}
     brdClearSession('다른 탭에서 열쇠를 지웠습니다','공용 PC 보호를 위해 이 탭의 접속 열쇠와 보관 데이터도 함께 지웠습니다. 다시 사용하려면 전달받은 접속 주소(?k=...)로 여세요.','다른 탭에서 열쇠를 지워 이 탭도 로그아웃했습니다.',true);
     return;
   }
@@ -937,19 +1028,111 @@ window.addEventListener('storage',ev=>{
   }
 });
 
+function authShowGate(mode,bannerMsg){
+  const g=$('auth-gate');if(!g)return;
+  AUTH_GATE_MODE=mode||'login';
+  const t=$('auth-title'),sub=$('auth-sub'),bn=$('auth-banner'),idW=$('auth-id-wrap'),pwL=$('auth-pw-label'),pw=$('auth-pw'),pw2W=$('auth-pw2-wrap'),pw2=$('auth-pw2'),pubW=$('auth-pub-wrap'),btn=$('auth-submit'),tog=$('auth-mode-toggle'),err=$('auth-err');
+  if(err){err.hidden=true;err.textContent=''}
+  if(pw)pw.value='';if(pw2)pw2.value='';
+  if(AUTH_GATE_MODE==='claim'){
+    t.textContent='아이디 · 비밀번호 처음 설정';
+    sub.textContent='기존 접속 주소(?k=)에서 정식 아이디 로그인으로 전환합니다. 한 번만 설정하면 됩니다.';
+    bn.hidden=false;bn.textContent=bannerMsg||'기존 접속 주소가 확인되었습니다. 앞으로 사용할 아이디와 비밀번호(8자 이상, 영문·숫자·특수문자 중 2종)를 정해 주세요.';
+    idW.hidden=false;pwL.textContent='새 비밀번호';pw.autocomplete='new-password';pw2W.hidden=false;pubW.hidden=false;btn.textContent='아이디 등록하고 시작하기';
+    tog.hidden=false;tog.textContent='이미 아이디를 만드셨나요? 로그인으로';
+  }else if(AUTH_GATE_MODE==='changepw'){
+    t.textContent='임시 비밀번호 변경';
+    sub.textContent='보안을 위해 첫 로그인 시 새 비밀번호로 변경해야 합니다.';
+    bn.hidden=false;bn.textContent=bannerMsg||'8자 이상, 영문 · 숫자 · 특수문자 중 2가지 이상을 조합해 주세요.';
+    idW.hidden=true;pwL.textContent='현재(임시) 비밀번호';pw.autocomplete='current-password';pw2W.hidden=false;
+    $('auth-pw2-label').textContent='새 비밀번호';pw2.placeholder='새 비밀번호 (8자 이상, 2종 이상 조합)';
+    pubW.hidden=true;btn.textContent='비밀번호 변경 후 시작하기';tog.hidden=true;
+  }else{
+    t.textContent='아이디 로그인';
+    sub.textContent='사내 · 외부 계정 아이디와 비밀번호로 로그인하세요.';
+    bn.hidden=!bannerMsg;if(bannerMsg)bn.textContent=bannerMsg;
+    idW.hidden=false;pwL.textContent='비밀번호';pw.autocomplete='current-password';pw2W.hidden=true;
+    $('auth-pw2-label').textContent='새 비밀번호 확인';pw2.placeholder='새 비밀번호 한 번 더 입력';
+    pubW.hidden=false;btn.textContent='로그인';
+    tog.hidden=!KEY;if(KEY)tog.textContent='기존 접속 주소(?k=)로 아이디 처음 설정하기';
+  }
+  g.hidden=false;
+  setTimeout(()=>{const f=(AUTH_GATE_MODE==='changepw'?pw:$('auth-id'));if(f&&f.focus)f.focus()},30);
+}
+function authHideGate(){const g=$('auth-gate');if(g)g.hidden=true}
+function authPromptReauth(errMsg){
+  if(AUTH_REAUTH_P)return AUTH_REAUTH_P;
+  AUTH_REAUTH_P=new Promise(resolve=>{
+    const loginId=(PERMS&&PERMS.loginId)||'';
+    let done=false;
+    const finish=ok=>{if(done)return;done=true;AUTH_REAUTH_P=null;resolve(ok)};
+    const ctl=uiWin({id:'auth-reauth',title:'로그인 세션 만료 · 다시 로그인',cls:'uiw-narrow',saveText:'다시 로그인',
+      onSave:async()=>{
+        const idv=(idIn.value||'').trim(),pwv=pwIn.value||'';
+        if(!idv||!pwv)return {ok:false,error:'아이디와 비밀번호를 입력해 주세요.',field:!idv?idIn:pwIn};
+        const r=await api('auth_login',{loginId:idv,password:pwv,remember:!authIsPublicPc()},{flow:'세션 재인증',noReauth:true});
+        authSetSession(r.token,r.perm&&r.perm.uid,!authIsPublicPc());
+        if(r.perm)PERMS=Object.assign({},PERMS,r.perm);
+        setSave('다시 로그인했습니다. 작업을 이어서 처리합니다.');
+        ctl.close(true);finish(true);return true;
+      },
+      onClose:()=>finish(false)});
+    const note=el('div','dbox note',(errMsg||'세션이 만료되었습니다.')+' 지금 작성 중인 화면 내용은 그대로 유지됩니다. 비밀번호를 입력하면 멈춘 저장을 이어서 처리합니다.');
+    const f=el('div','dfm');
+    const idIn=el('input');idIn.type='text';idIn.value=loginId;idIn.autocomplete='username';idIn.readOnly=!!loginId;
+    const pwIn=el('input');pwIn.type='password';pwIn.autocomplete='current-password';pwIn.placeholder='비밀번호 입력';
+    const w1=el('label','dff');w1.append(el('span','dfl','아이디'),idIn);
+    const w2=el('label','dff');w2.append(el('span','dfl','비밀번호'),pwIn);
+    f.append(w1,w2);ctl.body.append(note,f);
+    setTimeout(()=>{if(pwIn.focus)pwIn.focus()},30);
+  });
+  return AUTH_REAUTH_P;
+}
+function openChangePwModal(){
+  if(!IS_JWT||!AUTH_TOKEN)return;
+  const ctl=uiWin({id:'auth-chpw',title:'내 비밀번호 변경',cls:'uiw-narrow',saveText:'비밀번호 변경',
+    onSave:async()=>{
+      const cur=curIn.value||'',nw=nwIn.value||'',nw2=nw2In.value||'';
+      if(!cur)return {ok:false,error:'현재 비밀번호를 입력해 주세요.',field:curIn};
+      if(nw.length<8)return {ok:false,error:'새 비밀번호는 8자 이상으로 입력해 주세요.',field:nwIn};
+      if(nw!==nw2)return {ok:false,error:'새 비밀번호가 서로 일치하지 않습니다.',field:nw2In};
+      const r=await api('auth_change_pw',{currentPw:cur,newPw:nw,remember:!authIsPublicPc()},{flow:'비밀번호 변경'});
+      if(r.token)authSetSession(r.token,(r.perm&&r.perm.uid)||AUTH_UID,!authIsPublicPc());
+      setSave('비밀번호를 변경했습니다. 다른 기기 세션은 자동으로 로그아웃되었습니다.');
+      ctl.close(true);return true;
+    }});
+  const f=el('div','dfm');
+  const curIn=el('input');curIn.type='password';curIn.autocomplete='current-password';
+  const nwIn=el('input');nwIn.type='password';nwIn.autocomplete='new-password';nwIn.placeholder='8자 이상, 영문·숫자·특수문자 중 2종 이상';
+  const nw2In=el('input');nw2In.type='password';nw2In.autocomplete='new-password';
+  const row=(l,n)=>{const w=el('label','dff wide');w.append(el('span','dfl',l),n);return w};
+  f.append(row('현재 비밀번호',curIn),row('새 비밀번호',nwIn),row('새 비밀번호 확인',nw2In));
+  ctl.body.append(el('div','note','비밀번호를 바꾸면 다른 PC · 모바일에 열려 있던 기존 로그인 세션은 즉시 해제됩니다.'),f);
+  setTimeout(()=>{if(curIn.focus)curIn.focus()},30);
+}
 async function api(action,payload,opt){
-  if(API.indexOf('http')!==0)throw new Error('config.js 파일에 구글 웹 앱 주소가 없습니다.');
-  const body=JSON.stringify(Object.assign({action:action,k:KEY},payload||{}));
+  if(API.indexOf('http')!==0)throw new Error('config.js 파일에 서버 주소가 없습니다.');
+  const sendBody=IS_JWT?Object.assign({action:action},payload||{}):Object.assign({action:action,k:KEY},payload||{});
+  if(IS_JWT&&!AUTH_TOKEN&&KEY&&action!=='auth_login'&&action!=='auth_claim')sendBody.k=KEY;
+  const body=JSON.stringify(sendBody);
+  const headers=IS_JWT?{'Content-Type':'application/json'}:{'Content-Type':'text/plain;charset=utf-8'};
+  if(IS_JWT&&AUTH_TOKEN)headers['Authorization']='Bearer '+AUTH_TOKEN;
   const t0=performance.now(),bg=!!(opt&&opt.bg),flow=(opt&&opt.flow)||action,apiGen=BRD_SESSION_GEN;
-  const recPerf=(ms,wMs,resB,ok)=>{if(apiGen===BRD_SESSION_GEN&&KEY)perfRecApi(action,ms,wMs,body.length,resB,ok,flow)};
+  const recPerf=(ms,wMs,resB,ok)=>{if(apiGen===BRD_SESSION_GEN&&hasAuth())perfRecApi(action,ms,wMs,body.length,resB,ok,flow)};
   let res;
   for(let t=0;;t++){
-    try{res=await fetch(API,{method:'POST',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=utf-8'},body:body});break}
-    catch(e){if(API_READ.indexOf(action)<0||t>=2){const ms=performance.now()-t0;recPerf(ms,bg?0:ms,0,false);throw new Error('서버(구글 Apps Script)에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로 고침 하세요. 계속되면 광고 차단 앱이나 보안 DNS가 script.google.com을 막는지 확인하세요.')}
+    try{res=await fetch(API,{method:'POST',credentials:'omit',redirect:'follow',headers:headers,body:body});break}
+    catch(e){if(API_READ.indexOf(action)<0||t>=2){const ms=performance.now()-t0;recPerf(ms,bg?0:ms,0,false);throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 새로 고침 하세요.')}
       await new Promise(z=>setTimeout(z,1200*(t+1)))}}
-  let raw='',j;try{raw=await res.text();j=JSON.parse(raw)}catch(e){const ms=performance.now()-t0;recPerf(ms,bg?0:ms,raw.length,false);throw new Error('서버 응답을 읽지 못했습니다 ('+res.status+'). Apps Script 배포 상태를 확인하세요.')}
+  let raw='',j;try{raw=await res.text();j=JSON.parse(raw)}catch(e){const ms=performance.now()-t0;recPerf(ms,bg?0:ms,raw.length,false);throw new Error('서버 응답을 읽지 못했습니다 ('+res.status+'). 서버 배포 상태를 확인하세요.')}
   const ms=performance.now()-t0;
-  if(!j.ok){recPerf(ms,bg?0:ms,raw.length,false);const e=new Error(j.error||'요청이 실패했습니다.');if(j.code)e.code=j.code;e.resp=j;throw e}   // T007 · T008: 오류 응답 (code · retry · retryAfter · split · by · at 등) 을 함께 넘긴다
+  if(!j.ok){
+    if(IS_JWT&&j.code==='AUTH_EXPIRED'&&!(opt&&opt.noReauth)&&action!=='auth_login'&&action!=='auth_claim'&&action!=='auth_logout'){
+      const reok=await authPromptReauth(j.error);
+      if(reok)return api(action,payload,Object.assign({},opt,{noReauth:true}));
+    }
+    recPerf(ms,bg?0:ms,raw.length,false);const e=new Error(j.error||'요청이 실패했습니다.');if(j.code)e.code=j.code;e.resp=j;throw e;
+  }
   recPerf(ms,bg?0:ms,raw.length,true);
   return j;
 }
@@ -1086,7 +1269,24 @@ const dirty=()=>lastSnap!==savedSnap;
 
 let loading=false;   // T001-U08: 불러오는 중에 새로 고침을 또 눌러도 요청을 한 번만 보낸다
 async function load(opt){
-  if(!KEY){if($('logoutbtn'))$('logoutbtn').hidden=true;setSave('주소에 접속 열쇠(?k=...)가 없습니다. 전달받은 주소로 들어오세요.',true);renderPanelEmpty('접속 열쇠가 필요합니다','전달받은 주소 전체를 그대로 여세요.',true);return}
+  if(IS_JWT){
+    if($('admkeys')){$('admkeys').textContent='계정 관리';$('admkeys').title='사내·외부 계정 발급, 권한, 만료, 비밀번호 초기화'}
+    if($('logoutbtn')){$('logoutbtn').textContent='로그아웃';$('logoutbtn').title='로그아웃 및 브라우저 보관 데이터 정리'}
+    if(!AUTH_TOKEN){
+      authSaveReturnTo();
+      if($('logoutbtn'))$('logoutbtn').hidden=true;
+      if($('pwbtn'))$('pwbtn').hidden=true;
+      setSave('로그인이 필요합니다.',false);
+      authShowGate(KEY?'claim':'login');
+      return;
+    }
+    authHideGate();
+  }else if(!KEY){
+    if($('logoutbtn'))$('logoutbtn').hidden=true;
+    setSave('주소에 접속 열쇠(?k=...)가 없습니다. 전달받은 주소로 들어오세요.',true);
+    renderPanelEmpty('접속 열쇠가 필요합니다','전달받은 주소 전체를 그대로 여세요.',true);
+    return;
+  }
   if(loading)return;loading=true;try{await load0(opt)}finally{loading=false}
 }
 function pmApplyDeltaOrFull(d,opt){
@@ -1227,7 +1427,8 @@ function pmSyncHeader(forceSwitch){
   if(!project||(PROJECTS.indexOf(project)<0&&(forceSwitch||!dirty())))project=PROJECTS[0]||null;
   fillProjSelect();
   $('admwrap').hidden=!PERMS.all;
-  if($('logoutbtn'))$('logoutbtn').hidden=!KEY;
+  if($('logoutbtn'))$('logoutbtn').hidden=!hasAuth();
+  if($('pwbtn'))$('pwbtn').hidden=!(IS_JWT&&AUTH_TOKEN);
   if(typeof llSyncTab==='function')llSyncTab();   // T014: 레슨스런드 탭 (사내만)
   $('who').textContent=PERMS.name+' · 편집: '+(PERMS.all?'전체':(PERMS.parts.length?PERMS.parts.join(', '):'없음'));
   $('who2').textContent=$('who').textContent;
@@ -1235,7 +1436,7 @@ function pmSyncHeader(forceSwitch){
 }
 async function syncBoardSince(reason,opt){
   opt=opt||{};
-  if(!KEY||!SRV_T162||!PM_VER||loading||saving||EXTERNAL)return {skipped:true};
+  if(!hasAuth()||!SRV_T162||!PM_VER||loading||saving||EXTERNAL)return {skipped:true};
   // T010 (V1R4A-01): 사업 구조 · 현장 낙관 저장 진행 중이면 since 를 건너뛴다 (낙관 이름 · 순서가 delta 로 되돌려지지 않게). 저장 완료 응답이 최신 상태를 준다
   if(hasAnyOptPending())return {skipped:true,optPending:true};
   if(PM_SYNC_P)return PM_SYNC_P;
@@ -1243,7 +1444,7 @@ async function syncBoardSince(reason,opt){
   PM_SYNC_P=(async()=>{
     try{
       const d=await api('data',{since:{ver:PM_VER,revs:loadedRevs()}},{flow:reason||'탭 이동',bg:true});
-      if(myGen!==BRD_SESSION_GEN||!KEY)return {aborted:true};
+      if(myGen!==BRD_SESSION_GEN||!hasAuth())return {aborted:true};
       const srvMs=Math.round(performance.now()-t0);
       if(d.external)return {external:true};
       const res=pmApplyDeltaOrFull(d,{fromCache:true});
@@ -1266,12 +1467,12 @@ function cancelPrefetch(p){
   PREFETCH_P='';
 }
 function schedulePrefetch(p){
-  if(!p||isMobilePrefetch()||EXTERNAL||loading||saving||!KEY)return;
+  if(!p||isMobilePrefetch()||EXTERNAL||loading||saving||!hasAuth())return;
   cancelPrefetch();
   PREFETCH_P=p;
   PREFETCH_TIMER=setTimeout(()=>{
     PREFETCH_TIMER=null;const target=PREFETCH_P;PREFETCH_P='';
-    if(!target||view!=='home'||EXTERNAL||!KEY)return;
+    if(!target||view!=='home'||EXTERNAL||!hasAuth())return;
     const t0=performance.now();
     // 메모리 사전 계산 캐시
     if(!PREFETCH_BUILD[target]||PREFETCH_BUILD[target].rev!==(REVS[target]||0)||PREFETCH_BUILD[target].ver!==PM_VER){
@@ -1291,7 +1492,8 @@ function schedulePrefetch(p){
 async function load0(opt){
   opt=opt||{};const isFresh=!!opt.fresh,isBoot=!PM_BOOTED_ONCE&&!isFresh;PM_BOOTED_ONCE=true;
   const tBoot=performance.now(),myGen=BRD_SESSION_GEN;
-  if($('logoutbtn'))$('logoutbtn').hidden=!KEY;
+  if($('logoutbtn'))$('logoutbtn').hidden=!hasAuth();
+  if($('pwbtn'))$('pwbtn').hidden=!(IS_JWT&&AUTH_TOKEN);
   // 1. 지난 화면 바로 띄우기 (첫 접속 + 사내 보관본 존재 시 즉시 그림 + "새로 확인 중")
   let fromCache=false;
   if(isBoot){
@@ -1320,10 +1522,10 @@ async function load0(opt){
     try{
       if(!isBoot){
         if(typeof dOptFlushNow==='function')await dOptFlushNow();
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         const tS=performance.now();
         const d=await api('data',SRV_T162?{fresh:true,tok:true}:{},{flow:'새로 고침'});
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         const srvMs=Math.round(performance.now()-tS);
         if(d.external){brdEnterExternal(d.perm);setSave('');showDesign();return}
         pmApplyDeltaOrFull(d,{fromCache:false});
@@ -1339,12 +1541,15 @@ async function load0(opt){
       const tS=performance.now();
       let bootRes=null,bootErr=null;
       try{
-        const bPay={project:project||'',tasks:'all',design:'full'};
-        if(fromCache&&PM_VER)bPay.since={ver:PM_VER,revs:loadedRevs()};
-        if(typeof DS!=='undefined'&&DS.since)bPay.dsince=DS.since;
-        bootRes=await api('boot',bPay,{flow:'첫 접속 (boot)',bg:fromCache});
+        if(IS_JWT&&AUTH_PREBOOT){bootRes=AUTH_PREBOOT;AUTH_PREBOOT=null}
+        else{
+          const bPay={project:project||'',tasks:'all',design:'full'};
+          if(fromCache&&PM_VER)bPay.since={ver:PM_VER,revs:loadedRevs()};
+          if(typeof DS!=='undefined'&&DS.since)bPay.dsince=DS.since;
+          bootRes=await api('boot',bPay,{flow:'첫 접속 (boot)',bg:fromCache,noReauth:true});
+        }
       }catch(e){bootErr=e}
-      if(myGen!==BRD_SESSION_GEN||!KEY)return;
+      if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
       if(bootRes&&bootRes.boot===true&&Number(bootRes.api)>=162){
         SRV_T162=true;
         if(bootRes.partUsers&&typeof reqSetPartUsers==='function')reqSetPartUsers(bootRes.partUsers);
@@ -1380,12 +1585,14 @@ async function load0(opt){
           updPmLink();
         }
         brdCacheSavePm();brdCacheSaveDs();
+        if(IS_JWT){const rh=authConsumeReturnTo();if(rh&&!bootRes.external&&rh.indexOf('#lessons')===0&&typeof llFromHash==='function'){llFromHash()}}
         perfFlow('첫 접속 (boot)',1,fromCache?0:srvMs,Math.round(performance.now()-tBoot),fromCache?(pmR.changed||dsChg?'보관본 갱신':'보관본 변동 없음'):'1요청 완료',srvMs);
         return;
       }
-      // 열쇠 자체 오류는 폴백하지 않고 캐시 · 메모리 · DOM 모두 비움 (API_SPEED.md 1절)
-      if(bootErr&&isKeyAuthErr(bootErr)){
+      // 열쇠/세션 자체 오류는 폴백하지 않고 캐시 · 메모리 · DOM 모두 비움
+      if(bootErr&&(isKeyAuthErr(bootErr)||(IS_JWT&&(bootErr.code==='AUTH_EXPIRED'||bootErr.code==='AUTH_REQUIRED'||bootErr.code==='AUTH_INVALID'||bootErr.code==='AUTH_DISABLED')))){
         brdCacheDropKey();
+        if(IS_JWT){brdClearSession('다시 로그인해 주세요',bootErr.message,'로그인이 필요합니다.',true);authShowGate('login',bootErr.message);return}
         brdClearSession('접속할 수 없는 열쇠입니다',bootErr.message,'불러오지 못했습니다: '+bootErr.message,true);
         return;
       }
@@ -1431,7 +1638,7 @@ async function load0(opt){
   await runFetch;
   if(CACHE_STATE.bootPromise===runFetch)CACHE_STATE.bootPromise=null;
   if(!fromCache)busy=false;
-  if(myGen===BRD_SESSION_GEN&&KEY&&!EXTERNAL)updateTools();
+  if(myGen===BRD_SESSION_GEN&&hasAuth()&&!EXTERNAL)updateTools();
 }
 /* ---------- 설계도서 연결: 사업 ↔ 현장 ---------- */
 const DREADY=()=>typeof DS!=='undefined'&&Array.isArray(DS.recs);
@@ -4088,7 +4295,40 @@ $('gotoday').onclick=goToday;
 $('homebtn').onclick=showHome;
 $('reload2').onclick=async()=>{if(dirty()&&!await uiAsk('저장하지 않은 변경을 버리고 새로 불러올까요?',{ok:'버리고 불러오기'}))return;load({fresh:true})};   // T004 · T010 fresh:true
 if($('logoutbtn'))$('logoutbtn').onclick=brdLogout;
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&KEY&&SRV_T162&&!EXTERNAL&&!loading&&!saving){const now=Date.now();if(now-LAST_VIS_SYNC_AT<3000)return;LAST_VIS_SYNC_AT=now;if(view==='design'&&typeof dSyncSince==='function')dSyncSince('화면 복귀');else syncBoardSince('화면 복귀')}});
+if($('pwbtn'))$('pwbtn').onclick=openChangePwModal;
+if($('auth-pw-eye'))$('auth-pw-eye').onclick=()=>{const p=$('auth-pw');if(!p)return;const show=p.type==='password';p.type=show?'text':'password';$('auth-pw-eye').textContent=show?'숨김':'보기'};
+if($('auth-mode-toggle'))$('auth-mode-toggle').onclick=()=>{authShowGate(AUTH_GATE_MODE==='claim'?'login':'claim')};
+if($('auth-form'))$('auth-form').onsubmit=async ev=>{
+  ev.preventDefault();
+  const err=$('auth-err'),btn=$('auth-submit'),idv=($('auth-id')?$('auth-id').value:'').trim(),pwv=($('auth-pw')?$('auth-pw').value:''),pw2v=($('auth-pw2')?$('auth-pw2').value:''),remember=!($('auth-pub')&&$('auth-pub').checked);
+  const showErr=m=>{if(err){err.textContent=m;err.hidden=false}};
+  if(err){err.hidden=true;err.textContent=''}
+  btn.disabled=true;
+  try{
+    if(AUTH_GATE_MODE==='changepw'){
+      if(!pwv||pw2v.length<8){showErr('현재 비밀번호와 새 비밀번호(8자 이상)를 입력해 주세요.');return}
+      const r=await api('auth_change_pw',{currentPw:pwv,newPw:pw2v,remember:remember},{flow:'첫 비밀번호 변경',noReauth:true});
+      if(r.token)authSetSession(r.token,(r.perm&&r.perm.uid)||AUTH_UID,remember);
+      authHideGate();PM_BOOTED_ONCE=false;await load();return;
+    }
+    if(!idv||!pwv){showErr('아이디와 비밀번호를 입력해 주세요.');return}
+    if(AUTH_GATE_MODE==='claim'){
+      if(pwv!==pw2v){showErr('비밀번호 확인이 일치하지 않습니다.');return}
+      const r=await api('auth_claim',{legacyKey:KEY,loginId:idv,password:pwv,remember:remember,boot:{tasks:'all',design:'full'}},{flow:'계정 전환',noReauth:true});
+      authSetSession(r.token,r.perm&&r.perm.uid,remember);KEY='';
+      try{const u=new URL(location.href);u.searchParams.delete('k');history.replaceState(null,'',u.toString())}catch(e){}
+      if(r.boot)AUTH_PREBOOT=r.boot;
+      authHideGate();PM_BOOTED_ONCE=false;await load();return;
+    }
+    const r=await api('auth_login',{loginId:idv,password:pwv,remember:remember,boot:{tasks:'all',design:'full'}},{flow:'로그인',noReauth:true});
+    authSetSession(r.token,r.perm&&r.perm.uid,remember);
+    if(r.mustChangePw){authShowGate('changepw');return}
+    if(r.boot)AUTH_PREBOOT=r.boot;
+    authHideGate();PM_BOOTED_ONCE=false;await load();
+  }catch(e){showErr((e&&e.message)||'로그인에 실패했습니다.')}
+  finally{btn.disabled=false}
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&hasAuth()&&SRV_T162&&!EXTERNAL&&!loading&&!saving){const now=Date.now();if(now-LAST_VIS_SYNC_AT<3000)return;LAST_VIS_SYNC_AT=now;if(view==='design'&&typeof dSyncSince==='function')dSyncSince('화면 복귀');else syncBoardSince('화면 복귀')}});
 $('zoom').onchange=ev=>{const sc=$('scroll'),L=effectiveLeft();const center=START+(sc.scrollLeft+sc.clientWidth/2-L)/PX;PX=parseFloat(ev.target.value);W=(END-START+1)*PX;render();sc.scrollLeft=Math.max(0,(center-START)*PX-sc.clientWidth/2+L)};
 let _resT=0;window.addEventListener('resize',()=>{clearTimeout(_resT);_resT=setTimeout(()=>{if(view!=='board')return;const b=$('board');if(!b)return;const L=effectiveLeft();b.style.setProperty('--left',L+'px');b.style.width=(L+W)+'px'},120)});
 window.addEventListener('keydown',ev=>{
@@ -4127,8 +4367,8 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12231055"></script>
-<script src="wizard.js?v=12231055"></script>
-<script src="lessons.js?v=12231055"></script>
+<script src="design.js?v=12241038"></script>
+<script src="wizard.js?v=12241038"></script>
+<script src="lessons.js?v=12241038"></script>
 </body>
 </html>
