@@ -446,8 +446,8 @@ body.picking #pickbar{display:inline-flex}
 .auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
 .auth-foot{margin-top:12px;text-align:center}
 </style>
-<link rel="stylesheet" href="design.css?v=12241038">
-<link rel="stylesheet" href="lessons.css?v=12241038">
+<link rel="stylesheet" href="design.css?v=12241055">
+<link rel="stylesheet" href="lessons.css?v=12241055">
 </head>
 <body class="home">
 <div class="top">
@@ -1037,15 +1037,15 @@ function authShowGate(mode,bannerMsg){
   if(AUTH_GATE_MODE==='claim'){
     t.textContent='아이디 · 비밀번호 처음 설정';
     sub.textContent='기존 접속 주소(?k=)에서 정식 아이디 로그인으로 전환합니다. 한 번만 설정하면 됩니다.';
-    bn.hidden=false;bn.textContent=bannerMsg||'기존 접속 주소가 확인되었습니다. 앞으로 사용할 아이디와 비밀번호(8자 이상, 영문·숫자·특수문자 중 2종)를 정해 주세요.';
+    bn.hidden=false;bn.textContent=bannerMsg||'기존 접속 주소가 확인되었습니다. 앞으로 사용할 아이디와 비밀번호를 정해 주세요.';
     idW.hidden=false;pwL.textContent='새 비밀번호';pw.autocomplete='new-password';pw2W.hidden=false;pubW.hidden=false;btn.textContent='아이디 등록하고 시작하기';
     tog.hidden=false;tog.textContent='이미 아이디를 만드셨나요? 로그인으로';
   }else if(AUTH_GATE_MODE==='changepw'){
     t.textContent='임시 비밀번호 변경';
     sub.textContent='보안을 위해 첫 로그인 시 새 비밀번호로 변경해야 합니다.';
-    bn.hidden=false;bn.textContent=bannerMsg||'8자 이상, 영문 · 숫자 · 특수문자 중 2가지 이상을 조합해 주세요.';
+    bn.hidden=false;bn.textContent=bannerMsg||'앞으로 사용할 새 비밀번호를 입력해 주세요.';
     idW.hidden=true;pwL.textContent='현재(임시) 비밀번호';pw.autocomplete='current-password';pw2W.hidden=false;
-    $('auth-pw2-label').textContent='새 비밀번호';pw2.placeholder='새 비밀번호 (8자 이상, 2종 이상 조합)';
+    $('auth-pw2-label').textContent='새 비밀번호';pw2.placeholder='새 비밀번호 입력';
     pubW.hidden=true;btn.textContent='비밀번호 변경 후 시작하기';tog.hidden=true;
   }else{
     t.textContent='아이디 로그인';
@@ -1094,7 +1094,7 @@ function openChangePwModal(){
     onSave:async()=>{
       const cur=curIn.value||'',nw=nwIn.value||'',nw2=nw2In.value||'';
       if(!cur)return {ok:false,error:'현재 비밀번호를 입력해 주세요.',field:curIn};
-      if(nw.length<8)return {ok:false,error:'새 비밀번호는 8자 이상으로 입력해 주세요.',field:nwIn};
+      if(!nw)return {ok:false,error:'새 비밀번호를 입력해 주세요.',field:nwIn};
       if(nw!==nw2)return {ok:false,error:'새 비밀번호가 서로 일치하지 않습니다.',field:nw2In};
       const r=await api('auth_change_pw',{currentPw:cur,newPw:nw,remember:!authIsPublicPc()},{flow:'비밀번호 변경'});
       if(r.token)authSetSession(r.token,(r.perm&&r.perm.uid)||AUTH_UID,!authIsPublicPc());
@@ -1103,7 +1103,7 @@ function openChangePwModal(){
     }});
   const f=el('div','dfm');
   const curIn=el('input');curIn.type='password';curIn.autocomplete='current-password';
-  const nwIn=el('input');nwIn.type='password';nwIn.autocomplete='new-password';nwIn.placeholder='8자 이상, 영문·숫자·특수문자 중 2종 이상';
+  const nwIn=el('input');nwIn.type='password';nwIn.autocomplete='new-password';nwIn.placeholder='새 비밀번호 입력';
   const nw2In=el('input');nw2In.type='password';nw2In.autocomplete='new-password';
   const row=(l,n)=>{const w=el('label','dff wide');w.append(el('span','dfl',l),n);return w};
   f.append(row('현재 비밀번호',curIn),row('새 비밀번호',nwIn),row('새 비밀번호 확인',nw2In));
@@ -4306,7 +4306,7 @@ if($('auth-form'))$('auth-form').onsubmit=async ev=>{
   btn.disabled=true;
   try{
     if(AUTH_GATE_MODE==='changepw'){
-      if(!pwv||pw2v.length<8){showErr('현재 비밀번호와 새 비밀번호(8자 이상)를 입력해 주세요.');return}
+      if(!pwv||!pw2v){showErr('현재 비밀번호와 새 비밀번호를 입력해 주세요.');return}
       const r=await api('auth_change_pw',{currentPw:pwv,newPw:pw2v,remember:remember},{flow:'첫 비밀번호 변경',noReauth:true});
       if(r.token)authSetSession(r.token,(r.perm&&r.perm.uid)||AUTH_UID,remember);
       authHideGate();PM_BOOTED_ONCE=false;await load();return;
@@ -4367,8 +4367,8 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12241038"></script>
-<script src="wizard.js?v=12241038"></script>
-<script src="lessons.js?v=12241038"></script>
+<script src="design.js?v=12241055"></script>
+<script src="wizard.js?v=12241055"></script>
+<script src="lessons.js?v=12241055"></script>
 </body>
 </html>
