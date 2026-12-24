@@ -4217,7 +4217,7 @@ async function dAccessPage(box){
   const wrap=el('div');wrap.textContent='불러오는 중';box.append(wrap);
   let K;try{K=await dKeysGet()}catch(e){wrap.textContent=e.message;return}
   wrap.innerHTML='';const today=K.today||dToday(),dd=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
-  const ks=K.keys.slice().sort((a,b)=>(b.last||'')<(a.last||'')?-1:(b.last||'')>(a.last||'')?1:0);
+  const ks=K.keys.slice().sort((a,b)=>(b.last||b.lastSeen||'')<(a.last||a.lastSeen||'')?-1:(b.last||b.lastSeen||'')>(a.last||a.lastSeen||'')?1:0);
   const ext=k=>D_ROLES_EX.indexOf(k.role)>=0;
   const accMode=(typeof IS_JWT!=='undefined'&&IS_JWT)||!!(K.keys&&K.keys.length&&K.keys[0].uid&&!K.keys[0].key);
   const state=k=>k.status==='중지'?['중지','warn']:k.locked?['로그인 잠금','warn']:k.expiry&&k.expiry<today?['만료','warn']:accMode&&k.migrated===false?['미전환','chk']:k.expiry&&dd(k.expiry,today)<=30?['만료 '+dd(k.expiry,today)+'일 전','chk']:!(k.last||k.lastSeen)?['접속 없음','chk']:['사용 중','ok'];
@@ -4227,13 +4227,13 @@ async function dAccessPage(box){
   const st=DS.af||(DS.af={q:'',f:'all'});
   const kpiWrap=el('div');wrap.append(kpiWrap);
   const fb=el('div','dfilter');
-  const qi=el('input');qi.type='search';qi.placeholder='이름·소속·현장 검색';qi.value=st.q;qi.setAttribute('aria-label','접속 기록 검색');
+  const qi=el('input');qi.type='search';qi.placeholder=accMode?'이름·아이디·소속·현장 검색':'이름·소속·현장 검색';qi.value=st.q;qi.setAttribute('aria-label','접속 기록 검색');
   fb.append(qi,el('span','grow'));wrap.append(fb);
-  wrap.append(el('div','note','최근 접속은 한 시간에 한 번만 기록됩니다. 줄을 누르면 해당 열쇠 설정 창이 바로 열립니다.'));
+  wrap.append(el('div','note','최근 접속은 한 시간에 한 번만 기록됩니다. 줄을 누르면 해당 '+(accMode?'계정':'열쇠')+' 설정 창이 바로 열립니다.'));
   const tw=el('div');wrap.append(tw);
   const draw=()=>{
     const kpis=dKpis([
-      ['전체 열쇠',ks.length,'', '', ()=>{st.f='all';draw()}],
+      [accMode?'전체 계정':'전체 열쇠',ks.length,'', '', ()=>{st.f='all';draw()}],
       ['30일 안 접속',n30,'클릭 필터','',()=>{st.f=st.f==='n30'?'all':'n30';draw()}],
       ['만료 30일 이내',soon,'클릭 필터',soon?'warn':'',()=>{st.f=st.f==='soon'?'all':'soon';draw()}],
       ['한 번도 안 씀',never,'클릭 필터','',()=>{st.f=st.f==='never'?'all':'never';draw()}],
@@ -4286,7 +4286,7 @@ async function dAiUsagePage(box){
   const f1=el('i');f1.style.width=Math.min(100,pctSpent)+'%';if(pctTot>=80)f1.className='hi';bar.append(f1);
   if(pctRes>0){const f2=el('i','res');f2.style.width=Math.min(Math.max(0,100-Math.min(100,pctSpent)),pctRes)+'%';f2.title='진행 · 미수거 예약 $'+resAmt;bar.append(f2)}
   wrap.append(bar,
-    el('div','note','한도를 넘으면 새 신청이 막힙니다 (이번 달 사용액 + 배치 미수거 예약 + 즉시 진행 예약 합산 기준). 월 기본 한도는 $'+D_AI_LIMIT_DEF+'이며, Apps Script 스크립트 속성 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. AI 모델은 Opus 단일 기준 (배치는 50% 할인, 즉시 검토는 정가) 추정치입니다.'));
+    el('div','note','한도를 넘으면 새 신청이 막힙니다 (이번 달 사용액 + 배치 미수거 예약 + 즉시 진행 예약 합산 기준). 월 기본 한도는 $'+D_AI_LIMIT_DEF+'이며, 서버 환경변수 CLAUDE_MONTHLY_LIMIT_USD에서 바꿉니다. AI 모델은 Opus 단일 기준 (배치는 50% 할인, 즉시 검토는 정가) 추정치입니다.'));
   // 현재 한도 예약 목록 및 [예약 풀기] (K21 · UX-01)
   const sec=(t,c,sub)=>{const b=el('section','dbox');const hd=el('div','dsec');hd.append(el('h3','',t));if(sub)hd.append(el('span','note',esc(sub)));b.append(hd,c);return b};
   if(H&&Array.isArray(H.holds)&&H.holds.length){
@@ -4637,7 +4637,7 @@ async function dKeysPage(box){
       const sitesStr=Array.isArray(k.sites)?k.sites.join(','):String(k.sites||'');
       const partsStr=Array.isArray(k.parts)?k.parts.join(','):String(k.parts||'');
       return !qq||[k.name,k.loginId,k.org,sitesStr,k.role,partsStr].join(' ').toLowerCase().includes(qq)})
-      .sort((a,b)=>(String(a.role||'').indexOf('외부')===0)-(String(b.role||'').indexOf('외부')===0)||(a.name<b.name?-1:1));
+      .sort((a,b)=>((b.all||b.me)?1:0)-((a.all||a.me)?1:0)||(String(a.role||'').indexOf('외부')===0)-(String(b.role||'').indexOf('외부')===0)||(a.name<b.name?-1:1));
     if(!L.length){tw.append(el('div','dbox note','조건에 맞는 '+(accMode?'계정':'열쇠')+'이 없습니다.'));return}
     const cols=accMode?['이름 / 아이디','역할 · 소속','도서 현장','편집 파트','만료일','상태','최근 접속','']:['이름 / 소속','역할','도서 현장','편집 파트 (프로젝트 관리)','만료일','상태','최근 접속',''];
     tw.append(dTable(cols,L.map(k=>{const ks=dKeyState(k,today);
@@ -4648,9 +4648,10 @@ async function dKeysPage(box){
       if(accMode)act.append(dBtn('접속 안내 복사','icon',e=>{e.stopPropagation();dCopy(dAccMsg(k,''),k.name+'님 접속 주소와 아이디 안내를 복사했습니다.')}));
       else act.append(dBtn('주소 복사','icon',e=>{e.stopPropagation();dCopy(dKeyMsg(k,k.url),k.name+'님 안내 문구와 주소를 복사했습니다.')}));
       if(accMode){
-        const stLab=k.migrated===false?'미전환':k.mustChangePw?'임시비번':ks;
+        const stLab=ks!=='사용'?ks:(k.migrated===false?'미전환':k.mustChangePw?'임시비번':'사용');
         const stCls=stLab==='사용'?'ok':(stLab==='미전환'||stLab==='임시비번')?'chk':'warn';
-        return {rec:k,cells:[[k.name+(k.me||(PERMS&&k.uid===PERMS.uid)?' (나)':''),k.loginId||'(미전환)'],[k.role,k.org||(String(k.role||'').indexOf('외부')===0?'외부':'사내')],[sitesStr||(String(k.role||'').indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':partsStr||'-'],[k.expiry||'-'],[dTag(stLab,stCls)],[lastStr||'접속 기록 없음'],[act]]};
+        const roleDisp=k.role||(k.all?'관리자':(k.external?'외부 열람':'사내 담당'));
+        return {rec:k,cells:[[k.name+(k.me||(PERMS&&k.uid===PERMS.uid)?' (나)':''),k.loginId||'(미전환)'],[roleDisp,k.org||(String(roleDisp).indexOf('외부')===0?'외부':'사내')],[sitesStr||(String(roleDisp).indexOf('외부')===0?'지정 필요':'전체')],[k.all||roleDisp==='관리자'?'전체':partsStr||'-'],[k.expiry||'-'],[dTag(stLab,stCls)],[lastStr||'접속 기록 없음'],[act]]};
       }
       return {rec:k,cells:[[k.name+(k.me?' (나)':''),k.org||(k.role.indexOf('외부')===0?'외부':'사내')],[k.role],[sitesStr||(k.role.indexOf('외부')===0?'지정 필요':'전체')],[k.role==='관리자'?'전체':partsStr||'-'],
         [k.expiry||'-'],[dTag(ks,ks==='사용'?'ok':'warn')],[lastStr||'접속 기록 없음'],[act]]}}),k=>dKeyForm(k,String(k.role||'').indexOf('외부')===0)));
@@ -4688,7 +4689,18 @@ function dKeyForm(k,ext){
         try{await api('d_key_revoke',{uid:k.uid},{flow:'강제 로그아웃'});DS.keysAt=0;DS.keysP=null;setSave(k.name+'님의 모든 기기 세션을 해제했습니다.');DS.formRender=true}
         catch(e){if(live())ctl.showBand(e.message,'bad')}
         finally{renewing=false;rv.disabled=false;if(ctl._gen===gen)ctl.refresh()}});
-      ar.append(rb,rv);sec.append(ar,out);return sec;
+      ar.append(rb,rv);
+      if(!me){
+        const db=dBtn('계정 삭제','danger',async()=>{if(db.disabled||renewing)return;
+          if(!await uiAsk(k.name+'('+(k.loginId||'미전환')+') 계정을 영구 삭제할까요?\n삭제 후에는 복구할 수 없으며, 로그인 세션도 즉시 차단됩니다.',{title:'계정 삭제',ok:'영구 삭제',danger:true}))return;
+          if(!live()||renewing||ctl._saving)return;
+          db.disabled=true;renewing=true;ctl.refresh();ctl.hideBand();
+          try{await api('d_key_delete',{uid:k.uid},{flow:'계정 삭제'});DS.keysAt=0;DS.keysP=null;setSave(k.name+'님 계정을 삭제했습니다.');DS.formRender=true;if(live())ctl.close(true)}
+          catch(e){if(live())ctl.showBand(e.message,'bad')}
+          finally{renewing=false;db.disabled=false;if(ctl._gen===gen)ctl.refresh()}});
+        ar.append(db);
+      }
+      sec.append(ar,out);return sec;
     }
     ar.append(dBtn('주소 복사','',()=>dCopy(dKeyMsg(k,k.url),'주소를 복사했습니다.')));
     const kb=dBtn('열쇠 교체','danger',async()=>{if(kb.disabled||renewing)return;
