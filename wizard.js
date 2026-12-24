@@ -25,8 +25,9 @@ function wzStartTimer(){
   },1000);
 }
 
-function openWizard(){
+function openWizard(defaultPart){
   if(typeof EXTERNAL!=='undefined'&&EXTERNAL)return;
+  if(defaultPart&&!WZ.nodes.length){WZ.part=String(defaultPart)}
   /* T004 · T008: 공통 창 틀 (uiWin).
      T004 fix2 (V1R2-02) · fix3 (V1R3-02): 고친 것 = 처음 화면 입력 (연 때 값과 다름), 또는 만들어 둔 노드 (일정표에 아직 안 넣음). 있으면 Esc · ✕ · 창 밖 누름에 띠.
      띠는 2단추 : [저장하고 닫기] (= 일정표에 넣기) 는 두지 않는다 (닫기 길에서 일정표에 업무가 들어가면 놀라움이 큼).

@@ -242,6 +242,8 @@ body.bar2-detail .bar2 .stats-slim{display:none}
 .viewpop .legend2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px;color:var(--muted)}
 :root body .menu-pop .wzbtn{background:transparent!important;border:0!important;color:var(--accent)!important;font-weight:600;border-radius:5px;padding:8px 10px}
 :root body .menu-pop .wzbtn:hover:not(:disabled){background:var(--bg)!important}
+.part-ai-btn{font-size:11px;padding:1px 6px;margin-left:4px;border-color:rgba(124,58,237,.35);color:var(--accent);background:var(--accent-soft);font-weight:600;line-height:1.35}
+.part-ai-btn:hover:not(:disabled){border-color:var(--accent);background:var(--accent);color:var(--surface)}
 @media (max-width:1280px){.top{padding:6px 12px;gap:5px}body .top #perfbar{margin-left:-12px;margin-right:-12px;padding-left:12px;padding-right:12px}.bar1,.bar2,.bar3{gap:5px 8px}.crumb{margin:0 -12px;padding:5px 12px 0}.bar2 .stats{gap:5px}.bar2 .kpi{padding:4px 8px;min-width:auto;flex-direction:row;align-items:baseline;gap:5px;font-size:11px;border-radius:6px}.bar2 .kpi b{font-size:15px}.bar2 .kpi.big,.bar2 .kpi.wide{flex:0 1 auto}.bar2 .kpi.big b{font-size:16px}.bar2 .kpi .v,.bar2 .kpi .d{font-size:12px}}
 .hbox.myact{flex:1 1 100%;margin-bottom:14px;overflow:hidden}
 .myact-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:9px 16px;border-bottom:1px solid var(--rule)}
@@ -447,8 +449,8 @@ body.picking #pickbar{display:inline-flex}
 .auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
 .auth-foot{margin-top:12px;text-align:center}
 </style>
-<link rel="stylesheet" href="design.css?v=12241130">
-<link rel="stylesheet" href="lessons.css?v=12241130">
+<link rel="stylesheet" href="design.css?v=12241135">
+<link rel="stylesheet" href="lessons.css?v=12241135">
 </head>
 <body class="home">
 <div class="top">
@@ -4031,7 +4033,7 @@ function renderBoard(R,blk){
     ll.append(el('span','',(partFolded?'▸ ':'▾ ')+esc(part)));
     {const mb=typeof reqPartMailEl==='function'?reqPartMailEl(part,project):null;if(mb)ll.append(mb)}
     ll.append(el('span','ow',esc(owners.join(', '))+' · '+all.filter(i=>!isGrp(i)).length+'건'));
-    if(canPart(part)){const ab=el('button','icon','+');ab.title=part+'에 업무 추가';ab.setAttribute('aria-label',part+'에 업무 추가');ab.onclick=ev=>{ev.stopPropagation();addTask(part)};ll.append(ab)}
+    if(canPart(part)){const ab=el('button','icon','+');ab.title=part+'에 업무 추가';ab.setAttribute('aria-label',part+'에 업무 추가');ab.onclick=ev=>{ev.stopPropagation();addTask(part)};const aib=el('button','icon part-ai-btn','✦ AI');aib.title=part+' 파트 업무를 AI로 만들기';aib.setAttribute('aria-label',part+' 파트 AI 업무 마법사');aib.onclick=ev=>{ev.stopPropagation();if(typeof openWizard==='function')openWizard(part)};ll.append(ab,aib)}
     else ll.append(el('span','ro','보기 전용'));
     if(picking&&canPart(part)&&all.length){const cb=el('input','pk');cb.type='checkbox';const n=all.filter(i=>multi.has(i)).length;cb.checked=n===all.length;cb.indeterminate=n>0&&n<all.length;
       cb.setAttribute('aria-label',part+' 업무 모두 선택');cb.onclick=ev=>{ev.stopPropagation();pickPart(part,n<all.length)};ll.prepend(cb)}
@@ -4372,8 +4374,8 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12241130"></script>
-<script src="wizard.js?v=12241130"></script>
-<script src="lessons.js?v=12241130"></script>
+<script src="design.js?v=12241135"></script>
+<script src="wizard.js?v=12241135"></script>
+<script src="lessons.js?v=12241135"></script>
 </body>
 </html>

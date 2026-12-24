@@ -1940,7 +1940,7 @@ async function dDeleteMany(ids,done){
   if(all.blocked.length)await uiNote('삭제하지 못한 항목\n\n'+all.blocked.slice(0,15).map(b=>{const x=dRec(b.id);return '· '+(x?dRecName(x.kind,x.data):b.id)+': '+b.reason}).join('\n')+(all.blocked.length>15?'\n외 '+(all.blocked.length-15)+'건':''));
   if(all.deleted.length)done&&done();
 }
-const dErrMsg=e=>/알 수 없는 설계도서 요청/.test(e.message)&&!/서버 버전/.test(e.message)?'서버(Apps Script)가 이 기능이 없는 이전 버전입니다. 배포 관리 → 연필 → 새 버전 → 배포를 확인하세요.':e.message;
+const dErrMsg=e=>/알 수 없는 설계도서 요청/.test(e.message)&&!/서버 버전/.test(e.message)?'서버가 이 기능이 없는 이전 버전입니다. 잠시 뒤 새로 고침하거나 관리자에게 문의하세요.':e.message;
 
 /* ---------- 공용 목록 화면 ---------- */
 function dListTab(box,s,c){
