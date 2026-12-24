@@ -1,6 +1,6 @@
 {
   "schema": "brd-revisions/1",
-  "generatedAt": "2026-12-24T10:38:00+07:00",
+  "generatedAt": "2026-12-24T11:38:00+07:00",
   "releases": [
     {
       "tag": "R00",
@@ -180,10 +180,10 @@
     {
       "tag": "R05",
       "status": "deployed",
-      "deployedAt": "2026-12-24T10:38:00+07:00",
+      "deployedAt": "2026-12-24T11:38:00+07:00",
       "server": "CloudRun-R05",
       "front": null,
-      "cache": "12241038",
+      "cache": "12241138",
       "title": "Cloud Run + Supabase PostgreSQL 백엔드 이전 및 정식 아이디/비밀번호 로그인",
       "changes": [
         {

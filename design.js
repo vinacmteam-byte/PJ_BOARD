@@ -4336,7 +4336,7 @@ const RV_LIST_WAIT_MSG='서버 메모를 불러오지 못했습니다 : 응답�
 function rvBusyAny(){return Object.keys(RV.cards).some(t=>RV.cards[t].busy)}
 function rvBusy(k,on){k.busy=!!on;const c=RV.c;if(!c||!c.dlg.open)return;if(on)c.hideBand();c.refresh();   // T017 fix2 (V1R2-01): 잠글 때 미리 떠 있던 띠 (메모 버리고 닫기) 를 숨김 (c.save · 열쇠 갱신 · 마법사와 같게)
   c.setStatus(rvBusyAny()?'메모 저장 중...':'')}
-function rvIsAdmin(){return !!(KEY&&PERMS&&PERMS.all&&!PERMS.external&&!(typeof EXTERNAL!=='undefined'&&EXTERNAL))}
+function rvIsAdmin(){const authed=typeof hasAuth==='function'?hasAuth():(typeof KEY!=='undefined'&&!!KEY);return !!(authed&&PERMS&&PERMS.all&&!PERMS.external&&!(typeof EXTERNAL!=='undefined'&&EXTERNAL))}
 function rvTx(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=String(text);return n}
 function rvTagKey(t){const m=/^R(\d{2})(?:\.(\d{1,2}))?$/.exec(String(t||''));return m?[+m[1],m[2]==null?-1:+m[2]]:null}
 function rvTagCmp(a,b){const x=rvTagKey(a),y=rvTagKey(b);if(!x||!y)return x?-1:y?1:String(a)<String(b)?-1:String(a)>String(b)?1:0;return x[0]-y[0]||x[1]-y[1]}
@@ -4368,7 +4368,7 @@ async function rvLoadRel(){
 /* 이 브라우저 임시 보관 (서버 미응답 때만) : {tag:{note, base, at}} */
 /* T017 fix2 (V1R2-04): 키 = decv_revnote_<열쇠 해시>. 예전 키 (decv_cache_revnote_, 개발 중에만 생김) 에 남은 글은 창을 열 때 옮긴다 */
 const RV_DRAFT_PRE='decv_revnote_';
-function rvDraftKey(){return KEY&&typeof brdKeyHash==='function'?RV_DRAFT_PRE+brdKeyHash(KEY):''}
+function rvDraftKey(){const k=typeof IS_JWT!=='undefined'&&IS_JWT?(typeof AUTH_UID!=='undefined'&&AUTH_UID||(PERMS&&PERMS.uid)||''):(typeof KEY!=='undefined'?KEY:'');return k&&typeof brdKeyHash==='function'?RV_DRAFT_PRE+brdKeyHash(k):''}
 function rvDraftMove(){const k=rvDraftKey(),o=typeof brdCacheKey==='function'?brdCacheKey('revnote'):'';if(!k||!o)return;
   try{const v=localStorage.getItem(o);if(v==null)return;let a={};try{a=JSON.parse(v)}catch(e){}
     if(a&&typeof a==='object'&&!Array.isArray(a)){const m=Object.assign(a,rvDrafts());if(Object.keys(m).length)localStorage.setItem(k,JSON.stringify(m))}   // 새 키의 글이 있으면 그것이 우선
