@@ -382,10 +382,11 @@ button.kpi{cursor:pointer;color:var(--muted)}
 .menu{position:relative}
 .admmenu>button{border-color:#b45309;color:#92400e;font-weight:700}
 body.admin #tabPM,body.admin #tabDS{opacity:.85}
-.menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column;min-width:200px}
+.menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.14);padding:6px;display:flex;flex-direction:column;min-width:200px}
 .menu-pop[hidden]{display:none}
-.menu-pop button{border:0;text-align:left;padding:8px 10px;border-radius:5px}
-.menu-pop button:hover:not(:disabled){background:var(--bg)}
+.menu-pop button,body.home .top .menu-pop button{border:0;text-align:left;padding:8px 10px;border-radius:5px;color:var(--ink);background:transparent}
+.menu-pop button:hover:not(:disabled),body.home .top .menu-pop button:hover:not(:disabled){background:var(--bg);color:var(--ink);border-color:transparent}
+.menu-pop button.danger,body.home .top .menu-pop button.danger{color:var(--late)}
 .menu-pop hr{border:0;border-top:1px solid var(--rule);margin:4px 2px}
 #proj.projsel{font-weight:600;font-size:15px;padding:5px 8px}
 body.nopanel aside{display:none}
@@ -446,8 +447,8 @@ body.picking #pickbar{display:inline-flex}
 .auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
 .auth-foot{margin-top:12px;text-align:center}
 </style>
-<link rel="stylesheet" href="design.css?v=12241055">
-<link rel="stylesheet" href="lessons.css?v=12241055">
+<link rel="stylesheet" href="design.css?v=12241105">
+<link rel="stylesheet" href="lessons.css?v=12241105">
 </head>
 <body class="home">
 <div class="top">
@@ -1379,12 +1380,12 @@ async function pmEnsureFreshBeforeWrite(opt){
   if(wasStale){
     setSave('최신 판을 확인하는 중');
     if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
-    if(myGen!==BRD_SESSION_GEN||!KEY){const e=new Error('로그아웃되어 작업을 중단했습니다.');e._aborted=true;throw e}
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()){const e=new Error('로그아웃되어 작업을 중단했습니다.');e._aborted=true;throw e}
     if(CACHE_STATE.pmStale){
       const revsForChk=opt.sinceRevs||loadedRevs();
       const chkPay=SRV_T162&&PM_VER?{since:{ver:PM_VER,revs:revsForChk}}:{};
       const chk=await api('data',chkPay,{flow:'보관본 판 확인'});
-      if(myGen!==BRD_SESSION_GEN||!KEY){const e=new Error('로그아웃되어 작업을 중단했습니다.');e._aborted=true;throw e}
+      if(myGen!==BRD_SESSION_GEN||!hasAuth()){const e=new Error('로그아웃되어 작업을 중단했습니다.');e._aborted=true;throw e}
       if(chk&&chk.same===true){
         if(chk.ver){PM_VER=chk.ver;PM_VER_STALE=false}
         if(chk.reqCount!==undefined&&typeof reqUpdateCount==='function')reqUpdateCount(chk.reqCount,true);
@@ -1606,7 +1607,7 @@ async function load0(opt){
       SRV_T162=false;
       const dPre=typeof loadDesign==='function'&&(!DS.recs||fromCache)?loadDesign({bg:fromCache}):null;
       const d=await api('data',{},{flow:'첫 접속 (폴백)',bg:fromCache});
-      if(myGen!==BRD_SESSION_GEN||!KEY)return;
+      if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
       const srvMs=Math.round(performance.now()-tS);
       CACHE_STATE.pmStale=false;CACHE_STATE.revalidating=false;if(!CACHE_STATE.dsStale)setSyncInd(false);
       if(d.external){brdEnterExternal(d.perm);setSave('');showDesign();return}
@@ -1622,7 +1623,7 @@ async function load0(opt){
       brdCacheSavePm();
       perfFlow('첫 접속 (옛 서버 폴백)',2,fromCache?0:srvMs,Math.round(performance.now()-tBoot),fromCache?'보관본 확인 완료':'data+d_data',srvMs);
       if(typeof loadDesign==='function')(dPre||(DS.recs?Promise.resolve(true):loadDesign({bg:fromCache}))||Promise.resolve(true)).then(ok=>{
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         if(ok===true){CACHE_STATE.dsStale=false;if(!CACHE_STATE.pmStale)setSyncInd(false);brdCacheSaveDs()}
         updPmLink();
         if(view==='design')renderDesign();else if(!fromCache||pmR.changed)render();
@@ -1676,7 +1677,7 @@ function siteSelect(){
       const uiMs=Math.round(performance.now()-t0);
       const prevP=OPT_SITE_P[proj]||Promise.resolve();
       const job=prevP.catch(()=>{}).then(async()=>{
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         if(OPT_SITE_SEQ[proj]!==useSeq)return;
         const tS=performance.now();
         try{
@@ -1688,7 +1689,7 @@ function siteSelect(){
             applyVal(val);
           }
           const r=await api('project_site',{name:proj,site:val},{flow:'현장 연결',bg:true});
-          if(myGen!==BRD_SESSION_GEN||!KEY)return;
+          if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
           // 선행 성공 시 서버 확정값을 롤백 기준선(BASE)으로 전진시켜 후속 실패 시 과잉 롤백 방지
           if(r&&r.ver){PM_VER=r.ver;PM_VER_STALE=false}else PM_VER_STALE=true;
           if(OPT_SITE_SEQ[proj]!==useSeq){OPT_SITE_BASE[proj]=val;return}
@@ -1697,7 +1698,7 @@ function siteSelect(){
           setSave('설계도서 현장 연결을 바꿨습니다.');render();
           perfFlow('현장 연결',1,0,uiMs,'먼저 보여 주기',Math.round(performance.now()-tS));
         }catch(e){
-          if(myGen!==BRD_SESSION_GEN||!KEY||e._aborted)return;
+          if(myGen!==BRD_SESSION_GEN||!hasAuth()||e._aborted)return;
           if(OPT_SITE_SEQ[proj]!==useSeq)return;
           const rb=Object.prototype.hasOwnProperty.call(OPT_SITE_BASE,proj)?OPT_SITE_BASE[proj]:baseVal;
           delete OPT_SITE_SAVING[proj];delete OPT_SITE_BASE[proj];
@@ -2060,7 +2061,7 @@ function moveProject(p,dir){
   const enqueueOrd=(useSeq,ord)=>{
     const prevP=PROJ_ORD_P||Promise.resolve();
     const job=prevP.catch(()=>{}).then(async()=>{
-      if(myGen!==BRD_SESSION_GEN||!KEY)return;
+      if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
       if(PROJ_ORD_SEQ!==useSeq)return;
       const tS=performance.now();
       try{
@@ -2071,7 +2072,7 @@ function moveProject(p,dir){
         }
         const pay=SRV_T162&&PM_VER?{order:ord,since:{ver:PM_VER,revs:loadedRevs()}}:{order:ord};
         const r=await api('project_order',pay,{flow:'사업 순서',bg:true});
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         // 선행 성공 시 서버 확정 순서와 PM_VER 를 전진시켜 후속 실패 시 과잉 롤백 방지
         if(PROJ_ORD_SEQ!==useSeq){
           PROJ_ORD_BASE=Array.isArray(r&&r.projects)?r.projects.slice():ord.slice();
@@ -2084,7 +2085,7 @@ function moveProject(p,dir){
         brdCacheSavePm();setSave('사업 순서를 저장했습니다');if(view==='home')renderHome();
         perfFlow('사업 순서',1,0,uiMs,'먼저 보여 주기',Math.round(performance.now()-tS));
       }catch(e){
-        if(myGen!==BRD_SESSION_GEN||!KEY||e._aborted)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth()||e._aborted)return;
         if(PROJ_ORD_SEQ!==useSeq)return;
         const rb=PROJ_ORD_BASE||before;PROJ_ORD_BASE=null;
         Object.keys(OPT_PROJ_SAVING).forEach(x=>{if(OPT_PROJ_SAVING[x]==='order')delete OPT_PROJ_SAVING[x]});
@@ -2126,7 +2127,7 @@ function ownerMatchesMe(ownerStr){
   return raw.split(/[,/·\s]+/).some(tok=>tok===me);
 }
 async function quickUpdateTask(p,id,patch){
-  if(!KEY||EXTERNAL)return;
+  if(!hasAuth()||EXTERNAL)return;
   if(saving){setSave('다른 저장이 끝난 뒤 다시 시도해 주세요.',true);return}
   if(dirty()&&p===project){dirtyBlockNotice('"'+p+'"에 저장하지 않은 변경이 있습니다. 일정표에서 저장하거나 되돌린 뒤 처리해 주세요.');return}
   const qk=p+'\x00'+id;
@@ -2137,7 +2138,7 @@ async function quickUpdateTask(p,id,patch){
   setSave('"'+id+'" 반영하는 중');
   try{
     const r=await api('task_quick_update',{project:p,id:id,rev:Number(REVS[p])||0,patch:patch},{flow:'홈 빠른 처리'});
-    if(myGen!==BRD_SESSION_GEN||!KEY)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
     if(r&&r.task){
       const idx=ALL.findIndex(x=>x.project===p&&String(x.id||'').toUpperCase()===String(id).toUpperCase());
       if(idx>=0)ALL[idx]=r.task;
@@ -2154,7 +2155,7 @@ async function quickUpdateTask(p,id,patch){
       setSave(doneMsg);srAnnounce(doneMsg);
     }
   }catch(e){
-    if(myGen!==BRD_SESSION_GEN||!KEY)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
     if(isStale(e)){
       const em='다른 사람이 "'+p+'" 일정을 먼저 고쳤습니다. 새로 고친 뒤 다시 시도해 주세요.';
       setSave(em,true);
@@ -2164,7 +2165,7 @@ async function quickUpdateTask(p,id,patch){
     }
   }finally{
     QUICK_BUSY.delete(qk);
-    if(myGen===BRD_SESSION_GEN&&KEY){if(view==='home')renderHome();else render()}
+    if(myGen===BRD_SESSION_GEN&&hasAuth()){if(view==='home')renderHome();else render()}
   }
 }
 function renderMyActions(S){
@@ -2510,11 +2511,11 @@ function addCard(){
         }
         const pay=Object.assign({name:draft.name,from:draft.from,start:draft.start,parts:draft.parts},SRV_T162&&PM_VER?{since:{ver:PM_VER,revs:loadedRevs()}}:{});
         const d=await api('project_add',pay,{flow:'사업 추가',bg:true});
-        if(myGen!==BRD_SESSION_GEN||!KEY)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
         delete OPT_PROJ_SAVING[name];pmMergeBgData(d);setSave('"'+name+'" 사업을 만들었습니다');
         perfFlow('사업 추가',1,0,uiMs,'먼저 보여 주기',Math.round(performance.now()-tS));
       }catch(e){
-        if(myGen!==BRD_SESSION_GEN||!KEY||e._aborted)return;
+        if(myGen!==BRD_SESSION_GEN||!hasAuth()||e._aborted)return;
         delete OPT_PROJ_SAVING[name];
         if(!isStale(e)){
           PROJECTS=PROJECTS.filter(x=>x!==name);delete PPARTS[name];delete REVS[name];LOADED_PROJS.delete(name);
@@ -2546,7 +2547,7 @@ async function deleteProject(p,count){
     if(CACHE_STATE.pmStale)await pmEnsureFreshBeforeWrite({proj:p,baseRev:baseRev,baseVer:baseVer,checkMeta:true,snapFn:()=>JSON.stringify(PROJECTS)!==prevProjStr});
     const pay=SRV_T162&&PM_VER?{name:p,since:{ver:PM_VER,revs:loadedRevs()}}:{name:p};
     const d=await api('project_delete',pay,{flow:'응답 대기 작업 (사업 삭제)'});
-    if(myGen!==BRD_SESSION_GEN||!KEY)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
     applyData(d);setSave('"'+p+'" 사업을 삭제했습니다');showHome();
     const ms=Math.round(performance.now()-tS);perfFlow('응답 대기 작업 (사업 삭제)',1,ms,ms,'영구 삭제',ms);
   }
@@ -2595,11 +2596,11 @@ async function renameProject(p,prefill){
     }
     const pay=SRV_T162&&PM_VER?{name:p,to:to,since:{ver:PM_VER,revs:sendRevs}}:{name:p,to:to};
     const d=await api('project_rename',pay,{flow:'사업 이름 변경',bg:true});
-    if(myGen!==BRD_SESSION_GEN||!KEY)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
     delete OPT_PROJ_SAVING[to];if(project===p)project=to;pmMergeBgData(d,to);setSave('이름을 "'+to+'"(으)로 바꿨습니다');
     perfFlow('사업 이름 변경',1,0,uiMs,'먼저 보여 주기',Math.round(performance.now()-tS));
   }catch(e){
-    if(myGen!==BRD_SESSION_GEN||!KEY||e._aborted)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()||e._aborted)return;
     delete OPT_PROJ_SAVING[to];
     if(!isStale(e))revertRename();
     fillProjSelect();if(view==='home')renderHome();else if(view==='board')render();
@@ -2796,7 +2797,7 @@ async function save(){
     const needFullOpt=sentRows.some(s=>s&&canPart(s.part)&&B_OPT_KEYS.some(k=>hasOptVal(k,s[k])&&!srvHasOpt(k)));
     const savePay=SRV_T162&&!needFullOpt?{project:proj,tasks:sentRows,rev:REVS[proj]||0,ret:'diff'}:{project:proj,tasks:sentRows,rev:REVS[proj]||0};
     const r=await api('save',savePay,{flow:'일정 저장',bg:true});
-    if(myGen!==BRD_SESSION_GEN||!KEY)return;
+    if(myGen!==BRD_SESSION_GEN||!hasAuth())return;
     REVS[proj]=r.rev;
     let hasRespTasks=Array.isArray(r.tasks),respTasks=null;
     if(r.light===true&&Array.isArray(r.order)&&Array.isArray(r.changed)){
@@ -2861,7 +2862,7 @@ async function loadBaseline(){
   const tS=performance.now(),myGen=BRD_SESSION_GEN;
   try{
     const r=await api('baseline_get',{project:project},{flow:'초기 상태 불러오기'});
-    if(myGen!==BRD_SESSION_GEN||!KEY){busy=false;return}
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()){busy=false;return}
     const ms=Math.round(performance.now()-tS);perfFlow('초기 상태 불러오기',1,ms,ms,project,ms);
     if(!r.tasks.length)msg='이 프로젝트에는 지정된 초기 상태가 없습니다.';
     else{const mine=r.tasks.filter(t=>canPart(t.part));
@@ -2882,7 +2883,7 @@ async function setBaseline(){
   try{
     if(CACHE_STATE.pmStale)await pmEnsureFreshBeforeWrite({proj:targetProj,baseRev:baseRev,baseVer:baseVer});
     const tS=performance.now();const r=await api('baseline_set',{project:targetProj},{flow:'응답 대기 작업 (초기 상태 지정)'});
-    if(myGen!==BRD_SESSION_GEN||!KEY){busy=false;return}
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()){busy=false;return}
     setSave('초기 상태로 지정했습니다 ('+r.count+'건)');const ms=Math.round(performance.now()-tS);perfFlow('응답 대기 작업 (초기 상태 지정)',1,ms,ms,'영구 덮어쓰기',ms)}
   catch(e){if(myGen!==BRD_SESSION_GEN||e._aborted){busy=false;return}setSave('지정하지 못했습니다: '+e.message,true)}
   busy=false;updateTools();
@@ -2932,7 +2933,7 @@ async function partCall(action,payload,done,opt){
     if(CACHE_STATE.pmStale)await pmEnsureFreshBeforeWrite({baseVer:baseVer,checkMeta:true,snapFn:()=>JSON.stringify([PARTDEF,PPARTS])!==prevPartsStr});
     const pay=SRV_T162&&PM_VER?Object.assign({},payload,{since:{ver:PM_VER,revs:loadedRevs()}}):payload;
     const d=await api(action,pay,{flow:'파트 관리'});
-    if(myGen!==BRD_SESSION_GEN||!KEY){busy=false;return}
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()){busy=false;return}
     const keep=project;applyData(d);project=keep;
     if(action==='part_rename'||action==='part_remove'||action==='part_delete')delete partDraft.rows[payload.name];
     if(action==='part_add'&&opt&&opt.fromAdd){partDraft.addName='';partDraft.addPre=''}
@@ -3045,7 +3046,7 @@ async function calSave(){
     if(CACHE_STATE.pmStale)await pmEnsureFreshBeforeWrite({baseVer:baseVer,checkMeta:true,snapFn:()=>JSON.stringify(CAL)!==prevCalStr});
     const pay=SRV_T162&&PM_VER?{workdays:calDraft.workdays,holidays:calDraft.holidays,since:{ver:PM_VER,revs:loadedRevs()}}:{workdays:calDraft.workdays,holidays:calDraft.holidays};
     const d=await api('cal_save',pay,{flow:'휴일 관리'});
-    if(myGen!==BRD_SESSION_GEN||!KEY){busy=false;return {ok:false,error:''}}
+    if(myGen!==BRD_SESSION_GEN||!hasAuth()){busy=false;return {ok:false,error:''}}
     const keep=project;applyData(d);project=keep;calErr='';calAddReset();busy=false;$('cal')._uiw.close(true);setSave('휴일을 저장했습니다. 모든 사업의 근무일 계산에 반영됩니다.');updateTools();
     const ms=Math.round(performance.now()-tS);perfFlow('휴일 관리',1,ms,ms,'저장 완료',ms);
     return {ok:true}}
@@ -4367,8 +4368,8 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12241055"></script>
-<script src="wizard.js?v=12241055"></script>
-<script src="lessons.js?v=12241055"></script>
+<script src="design.js?v=12241105"></script>
+<script src="wizard.js?v=12241105"></script>
+<script src="lessons.js?v=12241105"></script>
 </body>
 </html>

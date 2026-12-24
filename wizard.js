@@ -1458,13 +1458,13 @@ function reqSetPartUsers(map){
   REQ_PART_USERS=Object.assign(Object.create(null),map);
 }
 async function reqRefreshList(silent,force){
-  if((typeof EXTERNAL!=='undefined'&&EXTERNAL)||(typeof KEY!=='undefined'&&!KEY))return null;
+  if((typeof EXTERNAL!=='undefined'&&EXTERNAL)||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))return null;
   if(silent&&!force&&REQ_CACHE.loaded&&Date.now()-REQ_LAST_SILENT_AT<3000)return null;
   if(silent)REQ_LAST_SILENT_AT=Date.now();
   const seq=++REQ_LIST_SEQ,myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0,tS=performance.now();
   try{
     const r=await api('req_list',{},{flow:silent?'협의 알림 (자동)':'협의 요청 목록',bg:!!silent});
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return null;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return null;
     if(seq!==REQ_LIST_SEQ)return null;
     const ms=Math.round(performance.now()-tS);
     if(!silent&&typeof perfFlow==='function')perfFlow('협의 요청 목록',1,ms,ms,'목록 갱신',ms);
@@ -2648,15 +2648,15 @@ async function reqBgAck(ids){
     for(let i=0;i<ids.length;i+=100){
       const chunk=ids.slice(i,i+100);
       const r=await api('req_ack',{ids:chunk},{flow:'협의 확인 (자동)',bg:true});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(r.reqCount&&!REQ_SAVING_IDS.size&&!REQ_ACK_INFLIGHT)REQ_COUNT=reqNormCount(r.reqCount);
       reqPatchCacheAck(Array.isArray(r.acked)?r.acked:chunk,r.at);
       reqRenderTopBtn();
     }
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(!REQ_INBOX_STATE.busy){
       const ref=await reqRefreshList(true);
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(!ref&&(view==='home'||view==='board'))render();
       const d=$('reqbox');
       if(d&&d.open&&!REQ_INBOX_STATE.busy)reqInboxRender();
@@ -2809,7 +2809,7 @@ async function reqSendSubmit(){
   try{
     const tRs=performance.now();
     const r=await api('req_send',payload,{flow:'협의 요청 발송'});
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)){st.busy=false;return {ok:false,error:''}}
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))){st.busy=false;return {ok:false,error:''}}
     if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tRs);perfFlow('협의 요청 발송',1,ms,ms,chosen.length+'건',ms)}
     st.busy=false;
     const chosenIds=new Set(chosen.map(x=>x.taskId));
@@ -2829,7 +2829,7 @@ async function reqSendSubmit(){
     return {ok:true};
   }catch(e){
     st.busy=false;
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,error:''};
     if(e&&e.code==='REQ_STALE'){
       const m=e.message||'대상 업무 날짜가 바뀌었습니다.';
       return {ok:false,error:m.indexOf('새로 고침')>=0?m:(m+' 새로 고침 뒤 다시 보내 주세요.')};
@@ -2955,7 +2955,7 @@ async function reqDoAck(ids){
     for(let i=0;i<targetIds.length;i+=100){
       const chunk=targetIds.slice(i,i+100);
       const r=await api('req_ack',{ids:chunk},{flow:'협의 확인',bg:true});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(r.reqCount&&REQ_ACK_INFLIGHT<=1)REQ_COUNT=reqNormCount(r.reqCount);
       reqPatchCacheAck(Array.isArray(r.acked)?r.acked:chunk,r.at);
       reqRenderTopBtn();
@@ -2968,7 +2968,7 @@ async function reqDoAck(ids){
     if(typeof perfFlow==='function')perfFlow('협의 확인',Math.ceil(targetIds.length/100),0,uiMs,'먼저 보여 주기',Math.round(performance.now()-tS));
   }catch(e){
     targetIds.forEach(id=>REQ_SAVING_IDS.delete(id));
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     // 이 호출에서 차감한 건수만 되돌려 동시 진행 중인 다른 확인 완료 건을 건드리지 않는다
     if(REQ_COUNT){
       REQ_COUNT.unread=(REQ_COUNT.unread||0)+decUnread;
@@ -2988,10 +2988,10 @@ async function reqDoAck(ids){
   }finally{
     REQ_ACK_INFLIGHT=Math.max(0,REQ_ACK_INFLIGHT-1);
   }
-  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
   if(okDone&&REQ_ACK_INFLIGHT===0&&!REQ_SAVING_IDS.size){
     const ref=await reqRefreshList(true,true);
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(!ref&&(view==='home'||view==='board'))render();
   }
   if(ctl)ctl.refresh();
@@ -3043,7 +3043,7 @@ async function reqApplyAcceptedToBoard(item){
   }
   if(item.revNow!=null&&Number(REVS[item.project]||0)<Number(item.revNow)){
     await load();
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
     if(PROJECTS.indexOf(item.project)<0){
       if(ctl)ctl.showBand('"'+item.project+'" 사업을 찾을 수 없습니다 (이름이 바뀌었거나 삭제되었습니다).','bad');
       return {ok:false,alreadyDone:false};
@@ -3068,14 +3068,14 @@ async function reqApplyAcceptedToBoard(item){
   if(tk.done===true||(t.s===ns&&t.e===targetE&&!dirty())){
     try{
       const r2=await api('req_answer',{id:item.id,kind:'applied'});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
       if(r2.reqCount)REQ_COUNT=reqNormCount(r2.reqCount);
       if(r2.item)reqPatchCacheItem(r2.item);
       reqRenderTopBtn();
       if(t.s!==ns||t.e!==targetE)await load();
       return {ok:true,alreadyDone:true};
     }catch(e){
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
       if(ctl)ctl.showBand('적용 완료 표시가 실패했습니다: '+((e&&e.message)||''),'warn');
       return {ok:false,alreadyDone:false};
     }
@@ -3088,21 +3088,21 @@ async function reqApplyAcceptedToBoard(item){
   msg='협의 요청 '+item.id+'을 반영해 서버에 저장했습니다 (협의 종결됨).';
   changed();
   await save();
-  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
   if(dirty()||STALE_M[project]||SAVE_ERR[project]){
     if(ctl)ctl.showBand('일정표에는 반영했으나 서버 저장이 완료되지 않았습니다. 저장 완료 뒤 [일정 적용 · 완료 표시]를 눌러 주세요.','warn');
     return {ok:false,alreadyDone:false};
   }
   try{
     const r2=await api('req_answer',{id:item.id,kind:'applied'});
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
     if(r2.reqCount)REQ_COUNT=reqNormCount(r2.reqCount);
     if(r2.item)reqPatchCacheItem(r2.item);
     reqRenderTopBtn();
     if(view!=='board')REQ_INBOX_STATE.lastApplied={project:item.project,taskId:tk.id,id:item.id};
     return {ok:true,alreadyDone:false};
   }catch(e){
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,alreadyDone:false};
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,alreadyDone:false};
     if(ctl)ctl.showBand('일정은 저장했으나 적용 표시가 실패했습니다: '+((e&&e.message)||''),'warn');
     return {ok:false,alreadyDone:false};
   }
@@ -3115,7 +3115,7 @@ async function reqDoAnswer(item,kind,extra){
   extra=extra||{};
   if(kind==='cancel'){
     const ok=await uiAsk(item.id+' 협의 요청을 취소할까요?',{ok:'취소하기',danger:true});
-    if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
+    if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))))return;
   }
   if(kind==='accept'||kind==='applied'){
     if(saving){
@@ -3144,7 +3144,7 @@ async function reqDoAnswer(item,kind,extra){
       +'수락하면 일정표에 즉시 반영되어 서버 시트에 저장되고, 이 협의 요청은 "적용됨"으로 종결됩니다.',
       {title:'협의 요청 수락 확인',ok:'수락하고 저장',cancel:'취소'}
     );
-    if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
+    if(!ok||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))))return;
     if(saving||dirty()){
       if(ctl)ctl.showBand('확인 중 보드 상태가 바뀌었습니다. 저장하거나 되돌린 뒤 다시 시도해 주세요.','warn');
       else setSave('확인 중 보드 상태가 바뀌었습니다. 저장하거나 되돌린 뒤 다시 시도해 주세요.',true);
@@ -3165,7 +3165,7 @@ async function reqDoAnswer(item,kind,extra){
     if(needSync){
       calledApi=true;
       await load();
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(PROJECTS.indexOf(item.project)<0){
         if(ctl)ctl.showBand('"'+item.project+'" 사업을 찾을 수 없습니다 (이름이 바뀌었거나 삭제되었습니다).','bad');
         return;
@@ -3185,7 +3185,7 @@ async function reqDoAnswer(item,kind,extra){
     if(kind==='applied'){
       calledApi=true;
       const res=await reqApplyAcceptedToBoard(item);
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(res.ok){
         st.inline=null;
         st.msg=res.alreadyDone?(item.id+' 일정이 이미 반영되어 있어 완료 표시했습니다.'):(item.id+' 일정을 적용해 서버에 저장하고 완료 표시했습니다 (협의 종결됨).');
@@ -3195,7 +3195,7 @@ async function reqDoAnswer(item,kind,extra){
       const payload=Object.assign({id:item.id,kind:kind},extra);
       const tRa=performance.now();
       const r=await api('req_answer',payload,{flow:'협의 회신'});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tRa);perfFlow('협의 회신',1,ms,ms,kind,ms)}
       st.inline=null;
       if(r.reqCount)REQ_COUNT=reqNormCount(r.reqCount);
@@ -3203,7 +3203,7 @@ async function reqDoAnswer(item,kind,extra){
       reqRenderTopBtn();
       if(kind==='accept'){
         const res=await reqApplyAcceptedToBoard(r.item||item);
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
         st.msg=res.ok?(res.alreadyDone?(item.id+' 요청을 수락하고 완료 표시했습니다.'):(item.id+' 요청을 수락하고 일정표에 저장했습니다 (협의 종결됨).')):(item.id+' 요청은 수락되었습니다. 일정표 저장 후 [일정 적용 · 완료 표시]를 눌러 주세요.');
       }else{
         const lab={reject:'거절',alt:'대안 회신',cancel:'취소'}[kind]||kind;
@@ -3211,16 +3211,16 @@ async function reqDoAnswer(item,kind,extra){
       }
     }
   }catch(e){
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(savedInline)st.inline=savedInline;
     if(ctl)ctl.showBand((e&&e.message)||'처리에 실패했습니다.','bad');
     else setSave((e&&e.message)||'처리에 실패했습니다.',true);
   }finally{
     st.busy=false;
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(calledApi){
       const ref=await reqRefreshList(true,true);
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(!ref&&(view==='home'||view==='board'))render();
     }
     if(ctl)ctl.refresh();
@@ -3563,7 +3563,7 @@ function reqRecvPendingList(){
   return REQ_CACHE.recv.filter(it=>it&&it.state==='요청');
 }
 function reqEnsureLoadedForHome(){
-  if(EXTERNAL||!KEY||loading)return;
+  if(EXTERNAL||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||loading)return;
   if(REQ_CACHE&&REQ_CACHE.loaded)return;
   if(REQ_COUNT&&((REQ_COUNT.wait||0)>0||(REQ_COUNT.unread||0)>0)){
     reqRefreshList(true);

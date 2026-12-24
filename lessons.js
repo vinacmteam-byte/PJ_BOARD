@@ -41,7 +41,7 @@ window.LL_STATE=LL;   // 시험 · 진단용 (읽기만)
 
 /* ---------- 권한 · 탭 ---------- */
 function llAllowed(){
-  if(typeof KEY==='undefined'||!KEY)return false;
+  if(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))return false;
   if(typeof EXTERNAL!=='undefined'&&EXTERNAL)return false;
   if(typeof PERMS==='undefined'||!PERMS||PERMS.external||!PERMS.name)return false;
   if(Array.isArray(LL.feats)&&LL.feats.indexOf('ll')<0)return !!(PERMS.all&&LL.summary&&LL.summary.setupRequired);   // 준비 전 : 관리자에게만 탭 (들어가면 준비 안내)
@@ -941,6 +941,7 @@ function llLinkGo(l){
 /* ---------- 연결 칩 : 밖 → 사례 (역색인 · PA-03 경량 mode:'index' + localStorage 캐시) ----------
    사내 세션에서 전 현장 ll_list(mode:'index') 의 links 를 메모리 맵으로 : p (일정표 사업 이름) · d (설계도서 현장 코드 : design + 그 현장 drawing · issue) · r (기록 ID). 보관 사례 제외 */
 function llIdxCacheKey(){
+  if(typeof brdCacheKey==='function')return brdCacheKey('llidx');
   if(typeof KEY==='undefined'||!KEY)return '';
   if(typeof brdKeyHash==='function')return 'decv_cache_llidx_'+brdKeyHash(KEY);
   return '';

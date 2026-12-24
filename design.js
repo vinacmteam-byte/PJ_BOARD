@@ -260,17 +260,17 @@ async function dOptCheckStaleCache(myGen){
   if(needSrv){
     setSave('최신 판을 확인하는 중');
     if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
-    if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
     if(CACHE_STATE.dsStale){
       try{
         const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};
         const d=await api('d_data',pay,{flow:'보관본 판 확인'});
-        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
         CACHE_STATE.dsStale=false;
         if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);
         dApplyDeltaOrFull(d,{fromCache:true,keepOpt:true});
       }catch(e){
-        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+        if(myGen!=null&&typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
         // 확인 실패 시 dsStale 유지 및 미확인 저장 차단 (낡은 덮어쓰기 방지)
         const err=new Error('최신 판을 확인하지 못해 저장을 중단했습니다: '+dErrMsg(e));
         const aborted=[];
@@ -325,7 +325,7 @@ async function dOptFlush(){
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   const run=(async()=>{
     const okPre=await dOptCheckStaleCache(myGen);
-    if(!okPre||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)))return;
+    if(!okPre||(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))))return;
     const ready=[];
     for(let i=0;i<D_SAVE_Q.length;i++){
       if(!D_INFLIGHT_IDS.has(D_SAVE_Q[i].id)){ready.push(D_SAVE_Q[i]);D_SAVE_Q.splice(i,1);i--}
@@ -361,7 +361,7 @@ async function dOptFlush(){
     }finally{
       ready.forEach(it=>D_INFLIGHT_IDS.delete(it.id));
     }
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(!Array.isArray(DS.recs))return;
     const srvMs=Math.round(performance.now()-tS);
     let okCnt=0,failCnt=0,lastOkMsg='';
@@ -514,14 +514,14 @@ function dApplyBoot(d,opt){
 }
 async function dSyncSince(reason,opt){
   opt=opt||{};
-  if(typeof KEY==='undefined'||!KEY||typeof SRV_T162==='undefined'||!SRV_T162||!DS.since||DS.loading||DS.deleting)return false;
+  if((typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||typeof SRV_T162==='undefined'||!SRV_T162||!DS.since||DS.loading||DS.deleting)return false;
   if(!opt.force&&Date.now()-(DS.syncedAt||0)<2000)return false;
   if(DS.syncP)return DS.syncP;
   const tS=performance.now(),myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   DS.syncP=(async()=>{
     try{
       const d=await api('d_data',{since:DS.since},{flow:reason||'탭 이동',bg:true});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
       const srvMs=Math.round(performance.now()-tS);
       const chg=dApplyDeltaOrFull(d,{fromCache:true,keepOpt:true});
       if(chg){
@@ -586,10 +586,10 @@ async function dReload(opt){
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0,tS=performance.now();
   try{
     if(opt.flush!==false&&dOptHasPending())await dOptFlushNow();
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
     const pay=(typeof SRV_T162!=='undefined'&&SRV_T162)?{fresh:true,tok:true}:{};
     const d=await api('d_data',pay,{flow:'설계도서 새로 고침'});
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
     dApplyRecs(d,false);if(d.since)DS.since=d.since;DS.syncedAt=Date.now();
     if(typeof CACHE_STATE!=='undefined'){CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false)}
     if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
@@ -658,10 +658,10 @@ function loadDesign(opt){
   return DS.loading=(async()=>{
     try{
       if(opt.fresh&&dOptHasPending())await dOptFlushNow();
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
       const pay=(typeof SRV_T162!=='undefined'&&SRV_T162)?(opt.fresh?{fresh:true,tok:true}:{tok:true}):{};
       const d=await api('d_data',pay,{flow:opt.fresh?'새로 고침 (설계도서)':'설계도서 불러오기',bg:!!opt.bg});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
       dApplyRecs(d,!opt.bg);if(d.since)DS.since=d.since;DS.syncedAt=Date.now();
       if(typeof CACHE_STATE!=='undefined'){CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false)}
       if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
@@ -746,8 +746,8 @@ function dImportBox(empty){
     if(!Array.isArray(list)){out.textContent='records 목록이 없는 파일입니다.';return}
     go.disabled=true;out.textContent=list.length+'건을 보내는 중';
     const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
-    try{const r=await api('d_import',{records:list});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;await loadDesign();if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;renderDesign();setSave('가져오기: 새로 '+r.added+'건, 건너뜀 '+r.skipped+'건')}
-    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;go.disabled=false;out.textContent='가져오지 못했습니다: '+e.message}});
+    try{const r=await api('d_import',{records:list});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;await loadDesign();if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;renderDesign();setSave('가져오기: 새로 '+r.added+'건, 건너뜀 '+r.skipped+'건')}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;go.disabled=false;out.textContent='가져오지 못했습니다: '+e.message}});
   const row=el('div','rowx');row.append(fi,go);ib.append(row,out);return ib;
 }
 
@@ -1490,7 +1490,7 @@ function dPut(url,blob,start,total,type,onp){return new Promise((ok,no)=>{
 async function dUpload(site,file,onp,folder){
   dCheckFile(file);
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
-  const chkSess=()=>{if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY)){const e=new Error('로그아웃되어 업로드를 중단했습니다.');e._aborted=true;throw e}};
+  const chkSess=()=>{if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))){const e=new Error('로그아웃되어 업로드를 중단했습니다.');e._aborted=true;throw e}};
   const st=await api('d_up_start',{project:site,name:file.name,size:file.size,origin:location.origin,folder:folder||''});
   chkSess();
   let pos=0,direct=!!st.url&&location.protocol==='https:';onp&&onp(0,direct?'직접':'중계');
@@ -1881,14 +1881,14 @@ async function dDeleteMany(ids,done){
         chunk.forEach(id=>{const r=dRec(id);if(r&&typeof r.updated==='string'&&r.updated)base[id]=r.updated});
         delReqs++;
         const r=await api('d_delete',{ids:chunk,base:base},{flow:'응답 대기 작업 (도서 삭제)'});
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
         sentN+=chunk.length;
         all.deleted.push(...(r.deleted||[]));
         (r.blocked||[]).forEach(b=>{all.blocked.push(b);if(b&&(b.code==='STALE'||b.code==='REV_REQUIRED')){const k=b.id+'|'+(base[b.id]||'~norev');D_STALE[k]={message:b.reason||'',code:b.code,resp:b}}});
         all.trashed+=(r.trashed||0)}}
-    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;batchErr=dErrMsg(e);leftN=send.length-sentN;setSave(batchErr+(leftN?' (미처리 '+leftN+'건)':''),true)}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;batchErr=dErrMsg(e);leftN=send.length-sentN;setSave(batchErr+(leftN?' (미처리 '+leftN+'건)':''),true)}
     finally{DS.deleting=false;dWinRefresh()}}
-  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
   if(delReqs&&typeof perfFlow==='function'){const ms=Math.round(performance.now()-tDel);perfFlow('응답 대기 작업 (도서 삭제)',delReqs,ms,ms,'삭제 '+all.deleted.length+'건',ms)}
   const gone=new Set(all.deleted);DS.recs=DS.recs.filter(x=>!gone.has(x.id));if(all.deleted.length){dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs()}
   gone.forEach(id=>{delete D_NUM_PEND[id]});const _dsb=$('staleband');if(_dsb&&!_dsb.hidden&&(gone.has(_dsb.dataset.numpend)||gone.has(_dsb.dataset.numfilled)))topBandHide();
@@ -2211,15 +2211,15 @@ function dDriveImport(site){
     setBusyUi(true);
     try{
       for(let i=0;i<pick.length;i++){
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return false;
         const f=pick[i];msg.textContent=(i+1)+' / '+pick.length+' 등록 중: '+f.name;f.st.textContent='등록 중';f.st.className='';
         const item={id:f.id,title:f.nm.value.trim(),discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value};
         const rdv=(f.rd&&f.rd.value.trim())||comRd;if(rdv)item.receivedDate=rdv;
         try{const r=await api('d_drive_import',{project:site,item:item},{flow:'응답 대기 작업 (드라이브 가져오기)'});
-          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return false;
           DS.recs.push(r.record);f.done=true;f.chk.disabled=true;if(f.nm)f.nm.disabled=true;if(f.rd)f.rd.disabled=true;f.st.textContent='등록됨 '+r.record.id;f.st.className='ok';ok++}
-        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;f.st.textContent=e.message;f.st.className='warn';bad++;if(why.indexOf(e.message)<0)why.push(e.message)}}
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;f.st.textContent=e.message;f.st.className='warn';bad++;if(why.indexOf(e.message)<0)why.push(e.message)}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;
       if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tImp);perfFlow('응답 대기 작업 (드라이브 가져오기)',pick.length,ms,ms,'등록 '+ok+'건',ms)}
       /* T004 fix2 (V1R2-05): 실패가 있으면 띠에 실패 수와 이유. 전부 실패 = 실패로 돌려줌 (창 그대로, 성공 문구 없음). 일부 실패 = 성공 · 실패 건수 함께 */
       const whyT=why.slice(0,3).join(' / ')+(why.length>3?' 외 '+(why.length-3)+'가지':'');
@@ -2239,26 +2239,26 @@ function dDriveImport(site){
     setBusyUi(true);
     try{
       for(let i=0;i<pick.length;i++){
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return false;
         const f=pick[i];msg.textContent='드라이브 안에서 복사 '+(i+1)+' / '+pick.length+': '+f.name;f.st.textContent='복사 중';f.st.className='';
         try{if(f.inSite){got.push({id:f.id,name:f.name,size:f.size,type:f.type,path:f.path||''});f.st.textContent='현장 폴더 파일 그대로 사용'}
-          else{if(!folderId){const b=await api('d_bundle_folder',{project:site,title:title});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;folderId=b.folderId}
-            const r=await api('d_bundle_copy',{project:site,folderId:folderId,id:f.id,path:f.path||''});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;got.push(r.file);f.st.textContent='복사됨'}
+          else{if(!folderId){const b=await api('d_bundle_folder',{project:site,title:title});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;folderId=b.folderId}
+            const r=await api('d_bundle_copy',{project:site,folderId:folderId,id:f.id,path:f.path||''});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;got.push(r.file);f.st.textContent='복사됨'}
           f.st.className='ok'}
-        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;f.st.textContent=e.message;f.st.className='warn';bad++}}
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;f.st.textContent=e.message;f.st.className='warn';bad++}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return false;
       if(!got.length)throw new Error('복사된 파일이 없어 등록하지 않았습니다.');
       msg.textContent='묶음 기록 저장 중';
       const data={title:title,discipline:C.discipline.value,stage:C.stage.value,revision:C.revision.value.trim(),date:C.date.value,dateNote:C.dateNote.value,files:got,notes:'드라이브에서 가져옴 · 파일 '+got.length+'개'+(bad?' (실패 '+bad+'개 제외)':'')};
       if(comRd)data.receivedDate=comRd;
       if(folderId)data.folderId=folderId;
       const r=await api('d_save',{record:{id:'',project:site,kind:'drawing',data:data}},{flow:'응답 대기 작업 (드라이브 묶음)'});
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return false;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return false;
       DS.recs.push(r.record);dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
       pick.forEach(f=>{if(f.st.className==='ok'){f.done=true;f.chk.disabled=true;if(f.nm)f.nm.disabled=true;if(f.rd)f.rd.disabled=true}});
       msg.textContent='도서 묶음 1건 등록 (파일 '+got.length+'개'+(bad?', 실패 '+bad+'개':'')+'). 닫으면 도면 목록에 반영됩니다.';
       setSave('도서 묶음 "'+title+'"을(를) 등록했습니다.');DS.formRender=true;m0=snapMeta();f0=files.map(rowSnap);return true}
-    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return false;msg.textContent=e.message;return {ok:false,error:e.message}}
+    catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return false;msg.textContent=e.message;return {ok:false,error:e.message}}
     finally{setBusyUi(false)}}
   load();
 }
@@ -2847,7 +2847,7 @@ function dReview(box,s){
         if(optIds.length){const roll0=optIds.map(id=>D_OPT_ROLL_SEQ[id]||0);
           applyRsSave(rs,{text:'앞선 수정 저장 완료 대기 중'});
           await dOptFlushNow();
-          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
           const failIds=optIds.filter((id,k)=>dIsOptSaving(id)||(D_OPT_ROLL_SEQ[id]||0)!==roll0[k]||!dRec(id));
           if(failIds.length){const fm='앞선 수정 저장이 완료되지 않아 등록하지 않았습니다. 확인 뒤 다시 등록해 주세요.';
             L.filter(it=>it.kind==='followup'&&failIds.indexOf(it.id)>=0).forEach(m=>{m.doneMsg=fm;m.doneCls='warn';if(m.st){m.st.textContent=fm;m.st.className='warn'}});
@@ -2867,8 +2867,8 @@ function dReview(box,s){
         f.r.record.data.aiFollow+='\n'+j.r.line;f.members=f.members.concat(j.members);f.extra=(f.extra||0)+1;jobs.splice(k,1);k--}}
       let staleN=0,staleTxt=[],staleE=null;const staleBy=new Set();
       for(let i=0;i<jobs.length;i+=50){const part=jobs.slice(i,i+50);applyRsSave(rs,{text:(i+part.length)+' / '+jobs.length+' 등록 중 (한 번에 보냄)'});
-        let res;try{res=(await dApiSave('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;part.forEach(j=>{j.members.forEach(m=>{m.doneMsg=e.message;m.doneCls='warn';if(m.st){m.st.textContent=e.message;m.st.className='warn'}});bad++});continue}
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+        let res;try{res=(await dApiSave('d_save_many',{records:part.map(j=>j.r.record)})).results}catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;part.forEach(j=>{j.members.forEach(m=>{m.doneMsg=e.message;m.doneCls='warn';if(m.st){m.st.textContent=e.message;m.st.className='warn'}});bad++});continue}
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
         part.forEach((j,k)=>{const x=res[k]||{},it=j.it;
           if(x.code==='STALE'||x.code==='REV_REQUIRED'){const e={code:x.code,message:x.error,resp:x};staleE=staleE||e;staleBy.add(String(x.by||'').trim());   // T007: 건별 거절. 이 항목은 등록되지 않음 (체크 그대로, 새로 고친 뒤 다시 등록)
             const sm=staleMsg(e,x);j.members.forEach(m=>{m.doneMsg=sm;m.doneCls='warn';if(m.st){m.st.textContent=sm;m.st.className='warn'}});staleN+=j.members.length;staleTxt=staleTxt.concat(j.members.map(m=>(m.id||j.r.record.id)+' : '+(m.result||m.title||'')+(m.revision?' ('+m.revision+')':'')+(m.evidence?' · '+m.evidence:'')));bad++;return}
@@ -2876,7 +2876,7 @@ function dReview(box,s){
           if(j.r.old){const oi=DS.recs.indexOf(j.r.old);if(oi>=0)DS.recs[oi]=x.record;else DS.recs.push(x.record)}else DS.recs.push(x.record);
           j.members.forEach(m=>{const dm=j.r.ok||(j.members.length>1?'묶음 '+x.record.id+'에 포함':'등록됨 '+x.record.id);m.done=true;m.doneMsg=dm;m.doneCls='ok';if(m.st){m.st.textContent=dm;m.st.className='ok'}if(m.chk)m.chk.disabled=true});
           ok++;cnt[it.kind]=(cnt[it.kind]||0)+1})}
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
       if(ok){dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs()}
       const kindPart=ok?' ('+Object.keys(cnt).map(k=>(k==='issue'?'오류대장':D_KIND_KO[k])+' '+cnt[k]).join(', ')+')':'';
       const sumTxt='등록 '+ok+'건'+(modeVal==='bundle'?' (묶음 포함)':'')+kindPart+(bad?', 실패 '+bad+'건':'')+'.';
@@ -2890,7 +2890,7 @@ function dReview(box,s){
         dStaleTop(staleE,'AI 검토 결과 중 등록하지 못한 '+staleN+'건\n'+staleTxt.join('\n'),async()=>{if(!await dReload())return false;setSave('새 내용을 불러왔습니다. 가져온 목록은 그대로이니 [등록] 을 다시 누르세요.');return true})}
     }finally{
       if(rs)rs.saving=false;
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
       if(!finished)applyRsSave(rs,null);
       if(isLive()){syncAllChk();syncCountMsg()}
       else if(DS._quickView&&DS._quickView.site===s.id&&DS._quickView.im&&DS._quickView.im.isConnected&&DS._quickView.sync)DS._quickView.sync(rs);
@@ -3651,7 +3651,7 @@ async function dQuickRunSlice(q,sl){
     const r=await api('d_ai_quick',{project:q.site,review:q.review,slice:sl.id,file:fileObj,fixed:q.fixed,prompt:sl.prompt,kinds:q.kinds.slice(),model:q.model},{flow:'AI 즉시 검토'});
     sl.ms.rtt=Math.round(performance.now()-apiT0);
     if(DS.quick[q.site]!==q)return;
-    if(typeof perfFlow==='function'&&(typeof KEY==='undefined'||KEY))perfFlow('AI 즉시 검토',1,sl.ms.rtt,sl.ms.rtt,sl.id,sl.ms.rtt);
+    if(typeof perfFlow==='function'&&(typeof hasAuth==='function'?hasAuth():(typeof KEY!=='undefined'&&!!KEY)))perfFlow('AI 즉시 검토',1,sl.ms.rtt,sl.ms.rtt,sl.id,sl.ms.rtt);
     const sr=(r&&r.slice)||{};
     const rSp=dSafeNum(r&&r.spent),rLm=dSafeNum(r&&r.limit);
     if(rSp!=null)q.spent=rSp;
@@ -3755,7 +3755,7 @@ function dQuickSchedulePoll(site,review,boxSec,delayMs){
   if(!boxSec||!boxSec.isConnected||!dOnSiteReq(site))return;
   DS._resumeTimers[site]=setTimeout(()=>{
     delete DS._resumeTimers[site];
-    if(typeof KEY!=='undefined'&&!KEY)return;
+    if((typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))return;
     const qNow=dQuickGet(site);
     if(!boxSec.isConnected||!dOnSiteReq(site))return;
     if(qNow&&qNow.review&&qNow.review!==review)return;
@@ -3763,7 +3763,7 @@ function dQuickSchedulePoll(site,review,boxSec,delayMs){
   },delayMs==null?5000:delayMs);
 }
 function dQuickAutoResume(site,boxSec){
-  if(dP().external||(typeof KEY!=='undefined'&&!KEY))return;
+  if(dP().external||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))return;
   const saved=dQuickLoadKey(site);
   if(!saved)return;
   DS._resuming=DS._resuming||{};
@@ -3772,7 +3772,7 @@ function dQuickAutoResume(site,boxSec){
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   dQuickFetchSlices(site,saved,boxSec,false).finally(()=>{
     delete DS._resuming[site];
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(DS._batchAutoRetry&&DS._batchAutoRetry[site]){
       const fn=DS._batchAutoRetry[site];
       delete DS._batchAutoRetry[site];
@@ -3781,7 +3781,7 @@ function dQuickAutoResume(site,boxSec){
   });
 }
 async function dQuickFetchSlices(site,review,boxSec,manual){
-  if(dP().external||!review||!D_AI_REV_RE.test(review)||(typeof KEY!=='undefined'&&!KEY))return;
+  if(dP().external||!review||!D_AI_REV_RE.test(review)||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY)))return;
   const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;
   DS._sliceFetchSeq=DS._sliceFetchSeq||{};
   const seq=(DS._sliceFetchSeq[site]||0)+1;
@@ -3791,7 +3791,7 @@ async function dQuickFetchSlices(site,review,boxSec,manual){
   let r;
   try{r=await api('d_ai_slices',{project:site,review:review})}
   catch(e){
-    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+    if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
     if(seq!==DS._sliceFetchSeq[site])return;
     const q=dQuickGet(site);
     if(q&&(!q.review||q.review===review)){
@@ -3817,7 +3817,7 @@ async function dQuickFetchSlices(site,review,boxSec,manual){
     }
     return;
   }
-  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+  if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
   if(seq!==DS._sliceFetchSeq[site])return;
   if(!r||!Array.isArray(r.slices)){
     const qx=dQuickGet(site);
@@ -4598,7 +4598,7 @@ window.addEventListener('popstate',ev=>{
   if(c&&c.dlg.open&&RV.hist){RV.hist=false;ev.stopImmediatePropagation();
     if(!c.close(false)){try{history.pushState(Object.assign({},history.state||{},{rv:1}),'');RV.hist=true}catch(e){}}
     return}
-  if(ev.state&&ev.state.rv&&KEY)ev.stopImmediatePropagation();   // [앞으로] 로 창 기록에 다시 와도 창은 다시 열지 않는다 (화면 그대로)
+  if(ev.state&&ev.state.rv&&(typeof hasAuth==='function'?hasAuth():(typeof KEY!=='undefined'&&!!KEY)))ev.stopImmediatePropagation();   // [앞으로] 로 창 기록에 다시 와도 창은 다시 열지 않는다 (화면 그대로)
 },true);
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
@@ -5302,7 +5302,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
       if(pj&&dIsOptSaving(site)){
         const myGen=typeof BRD_SESSION_GEN==='number'?BRD_SESSION_GEN:0;b.disabled=true;
         try{if(live())ctl.setStatus('앞선 저장 완료 대기 중');await dOptFlushNow()}finally{if(b.isConnected)b.disabled=false}
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
         if(!live())return;
         if(dIsOptSaving(site)){bad('앞선 저장이 아직 진행 중입니다. 완료된 뒤 다시 지정해 주세요.');return}
         pj=dRec(site);
@@ -5337,7 +5337,7 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
             const preUpd=String(rec.updated||''),preDataStr=JSON.stringify(rec.data||{});
             if(live())ctl.setStatus('앞선 수정 저장 완료 대기 중');
             await dOptFlushNow();
-            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
             if(dIsOptSaving(rec.id))throw new Error('앞선 수정 저장이 아직 진행 중입니다. 완료된 뒤 다시 시도해 주세요.');
             const sk2=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(sk2&&D_STALE[sk2])throw dStaleErr(D_STALE[sk2]);
             const curAfter=dRec(rec.id);
@@ -5354,8 +5354,8 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
           if(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale){
             if(live())ctl.setStatus('최신 판을 확인하는 중');
             if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
-            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
-            if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
+            if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
+            if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
           }
           // T010 V1R2-11: dsStale 여부와 무관하게 파일 올리기 전 DS.recs 최신 판과 상시 대조 (고아 파일 업로드 차단)
           const latest=dRec(rec.id);
@@ -5364,14 +5364,14 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
             const skCur=dStaleKey(dRecBody(rec,rec.id,site,'drawing',{}));if(skCur)D_STALE[skCur]={message:se.message,code:se.code,resp:se.resp};throw se;
           }
           const up=await dUpload(site,file,p=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%')});
-          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return;
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return;
           const nd=Object.assign({},rec.data,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType});
           const r=await dApiSave('d_save',{record:dRecBody(rec,rec.id,site,'drawing',nd)},{flow:'응답 대기 작업 (파일 연결)'});
-          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return;
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return;
           const rIdx=DS.recs.findIndex(x=>x.id===rec.id);if(rIdx>=0)DS.recs[rIdx]=r.record;else DS.recs.push(r.record);dFinalReset();if(typeof brdCacheSaveDs==='function')brdCacheSaveDs();
           if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tAtt);perfFlow('응답 대기 작업 (파일 연결)',1,ms,ms,rec.id,ms)}
           if(live())ctl.close(true);setSave('"'+rec.data.title+'"에 원본 파일을 연결했습니다.');renderDesign()}
-        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||e._aborted))return;if(live())ctl.setStatus(status);
+        catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||e._aborted))return;if(live())ctl.setStatus(status);
           if(isStale(e)&&live()){const cp=()=>{const f=(fin.isConnected&&fin.files&&fin.files[0])||file;return '원본 파일 연결 : '+rec.data.title+' ('+rec.id+') · 고른 파일 '+f.name+' (새로 고친 뒤 다시 골라 주세요)'};dStaleWin(ctl,e,roRefresh(cp),cp)}   // T007 fix4 (V1R4-08)
           else bad(e.message);go.disabled=false}})});
       const box2=el('div','rowx dattach');box2.append(fin,go);F.push(box2)}
@@ -5514,8 +5514,8 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
         if(rec&&typeof CACHE_STATE!=='undefined'&&CACHE_STATE.dsStale){
           if(live())ctl.setStatus('최신 판을 확인하는 중');
           if(CACHE_STATE.bootPromise){try{await CACHE_STATE.bootPromise}catch(e){}}
-          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};
-          if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
+          if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,error:''};
+          if(CACHE_STATE.dsStale){const pay=(typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since)?{since:DS.since}:{};const dd=await api('d_data',pay,{flow:'보관본 판 확인'});if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,error:''};CACHE_STATE.dsStale=false;if(typeof setSyncInd==='function'&&!CACHE_STATE.pmStale)setSyncInd(false);dApplyDeltaOrFull(dd,{fromCache:true,keepOpt:true})}
           const latest=dRec(rec.id);
           if(!latest||String(latest.updated||'')!==String(rec.updated||'')){
             const se=new Error('보관된 지난 화면이 낡았습니다. 다른 사람이 먼저 고쳤습니다. 새로 고침 뒤 다시 저장해 주세요.');se.code='STALE';se.resp={code:'STALE',by:(latest&&latest.data&&latest.data.updatedBy)||'',at:(latest&&latest.updated)||''};
@@ -5523,13 +5523,13 @@ function dForm(kind,rec,site,preset,fo){   // T006: fo = {focus: 처음 포커�
           }
         }
         const up=upDone&&upDone.f===file?upDone.up:await dUpload(site,file,(p,m)=>{if(live())ctl.setStatus('올리는 중 '+Math.round(p*100)+'%'+(m==='중계'?' (중계)':''))});
-        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY))return {ok:false,error:''};
+        if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))))return {ok:false,error:''};
         upDone={f:file,up:up};
         Object.assign(nd,{fileKey:up.fileKey,fileName:up.fileName,size:up.size,fileType:up.fileType})}
       if(file&&live())ctl.setStatus('저장 중...');   // T009 (C-02): 파일 올리기가 끝나면 기록 저장을 기다리는 동안 "올리는 중 100%" 대신 "저장 중"
       let r;try{r=await dApiSave('d_save',{record:rec?dRecBody(rec,rec.id,site,kind,nd):{id:kind==='project'?site:'',project:site,kind:kind,data:nd}},{flow:'응답 대기 작업 (파일 등록)'})}   // T007: 기존 기록은 열 때의 updated 를 baseUpdated 로
-      catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||e._aborted))return {ok:false,error:''};if(!isStale(e))throw e;stale={e:e,mine:mine()};staleShow();return {ok:false,error:''}}
-      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||!KEY||!Array.isArray(DS.recs)))return {ok:false,error:''};
+      catch(e){if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||e._aborted))return {ok:false,error:''};if(!isStale(e))throw e;stale={e:e,mine:mine()};staleShow();return {ok:false,error:''}}
+      if(typeof BRD_SESSION_GEN==='number'&&(myGen!==BRD_SESSION_GEN||(typeof hasAuth==='function'?!hasAuth():(typeof KEY==='undefined'||!KEY))||!Array.isArray(DS.recs)))return {ok:false,error:''};
       let prevOv=null;
       if(kind==='drawing'&&!rec){const pk=dDrawKey(site,r.record.data);if(pk){const pg=dFinalSet(site,'').groups.find(g=>g.key===pk);if(pg&&pg.override)prevOv=pg.override}}
       const i=DS.recs.findIndex(x=>x.id===r.record.id);if(i>=0)DS.recs[i]=r.record;else DS.recs.push(r.record);
@@ -5637,7 +5637,7 @@ function dHist(box,ev){
 
 /* ---------- 탭 ---------- */
 /* T016 : [프로젝트] 탭 · 제목 (h1) = 전체 현황. 일정표에서는 위치 바 [전체 현황] (#homebtn) 과 같은 showHome (같은 뒤로 가기 기록 · 미저장 규칙), 외부 · 열쇠 없음 · 사업 없음 · 이미 전체 현황이면 아무 일 없음 */
-function homeGoOk(){if(EXTERNAL||document.body.classList.contains('ext'))return false;if(view==='design'||view==='lessons')return true;return view==='board'&&!!KEY&&!!project}
+function homeGoOk(){if(EXTERNAL||document.body.classList.contains('ext'))return false;if(view==='design'||view==='lessons')return true;return view==='board'&&(typeof hasAuth==='function'?hasAuth():(typeof KEY!=='undefined'&&!!KEY))&&!!project}
 function goHomeTab(){if(!homeGoOk())return;const fromBoard=view==='board';showHome();if(!fromBoard&&typeof syncBoardSince==='function')syncBoardSince('탭 이동')}
 function updHomeGo(){const ok=homeGoOk(),t=$('tabPM'),h=document.querySelector('.bar1 h1'),g=h&&(h.querySelector('.h1go')||h);
   if(t){t.classList.toggle('homego',ok);if(ok)t.title='전체 현황으로 이동';else t.removeAttribute('title')}
