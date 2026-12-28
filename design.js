@@ -4394,8 +4394,8 @@ async function dNotifyPage(box){
   };
   const chkRow=(text,checked,help)=>{
     const w=el('div','dff wide');
-    const lb=el('label');lb.style.display='flex';lb.style.alignItems='center';lb.style.gap='8px';lb.style.fontWeight='600';
-    const cb=el('input');cb.type='checkbox';cb.checked=!!checked;
+    const lb=el('label');lb.style.display='inline-flex';lb.style.alignItems='center';lb.style.gap='8px';lb.style.fontWeight='600';lb.style.cursor='pointer';
+    const cb=el('input');cb.type='checkbox';cb.checked=!!checked;cb.style.width='auto';cb.style.flex='0 0 auto';cb.style.margin='0';
     lb.append(cb,document.createTextNode(text));
     w.append(lb);
     if(help){const h=el('small','note');h.textContent=help;w.append(h)}
@@ -4421,10 +4421,10 @@ async function dNotifyPage(box){
   const evOrder=['req_created','req_answered','ext_submitted','daily_overdue','weekly_digest','ai_batch_done'];
   const evChks={};
   evOrder.forEach(k=>{
-    const lb=el('label');lb.style.display='flex';lb.style.alignItems='center';lb.style.gap='6px';
-    const c=el('input');c.type='checkbox';c.checked=C.events[k]!==false;
+    const lb=el('label');lb.style.display='inline-flex';lb.style.alignItems='center';lb.style.gap='6px';lb.style.cursor='pointer';
+    const c=el('input');c.type='checkbox';c.checked=C.events[k]!==false;c.style.width='auto';c.style.flex='0 0 auto';c.style.margin='0';
     evChks[k]=c;
-    lb.append(c,document.createTextNode(' '+(labels[k]||k)));
+    lb.append(c,document.createTextNode(labels[k]||k));
     evBox.append(lb);
   });
   const evWrap=el('div','dff wide');evWrap.append(el('span','dfl','알림을 보낼 실무 이벤트 (6종)'),evBox);frm.append(evWrap);
