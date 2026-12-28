@@ -487,9 +487,37 @@ dialog.mfield-dlg::backdrop{background:rgba(15,23,42,.55)}
 .mfield-st.bad{color:var(--late);font-weight:600}
 .mfield-ft{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--rule);background:var(--bg)}
 .mfield-ft button{padding:9px 16px;border-radius:8px;font-size:14px}
+/* R07: 전 모듈 통합 검색 (Ctrl+K) */
+.gsearch-btn{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+.gsearch-btn kbd{font-family:var(--font-mono);font-size:11px;padding:1px 5px;border:1px solid var(--rule);border-radius:4px;opacity:.75}
+body.home .top .gsearch-btn kbd{border-color:#5c6b87}
+@media (max-width:768px){.gsearch-btn kbd{display:none}}
+dialog.gs-dlg{width:min(680px,calc(100vw - 20px));max-height:min(78vh,680px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 20px 50px rgba(0,0,0,.28);overflow:hidden}
+dialog.gs-dlg::backdrop{background:rgba(15,23,42,.55)}
+.gs-top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--rule)}
+.gs-ic{font-size:16px;flex:none}
+.gs-in{flex:1;min-width:0;border:0;background:transparent;font-size:15px;padding:4px 2px;outline:none}
+.gs-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-bottom:1px solid var(--rule);background:var(--bg)}
+.gs-chips button{border-radius:999px;padding:3px 11px;font-size:12px}
+.gs-chips button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:700}
+.gs-list{max-height:50vh;overflow:auto;padding:6px}
+.gs-row{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:0;border-radius:8px;padding:9px 11px;background:transparent;white-space:normal;cursor:pointer}
+.gs-row.on,.gs-row:hover{background:var(--accent-soft)}
+.gs-rh{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.gs-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;flex:none}
+.gs-b-pm{background:#dbeafe;color:#1d4ed8}
+.gs-b-drw{background:#e0e7ff;color:#4338ca}
+.gs-b-iss{background:#fee2e2;color:#b91c1c}
+.gs-b-ds{background:#e2e8f0;color:#334155}
+.gs-b-ll{background:#fef3c7;color:#92400e}
+.gs-ttl{font-size:14px;color:var(--ink)}
+.gs-sub{font-size:12px;color:var(--muted)}
+.gs-snip{font-size:12px;color:var(--muted);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gs-empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}
+.gs-foot{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--rule);background:var(--bg)}
 </style>
-<link rel="stylesheet" href="design.css?v=12281625">
-<link rel="stylesheet" href="lessons.css?v=12281625">
+<link rel="stylesheet" href="design.css?v=12281648">
+<link rel="stylesheet" href="lessons.css?v=12281648">
 </head>
 <body class="home">
 <div class="top">
@@ -499,13 +527,14 @@ dialog.mfield-dlg::backdrop{background:rgba(15,23,42,.55)}
     <span class="grow"></span>
     <span id="save" role="status">불러오는 중</span>
     <span id="syncind" class="cache-sync" role="status" hidden>새로 확인 중</span>
+    <button id="gsearchbtn" type="button" class="gsearch-btn" hidden title="프로젝트 · 설계도서 · Lessons Learned 통합 검색 (Ctrl+K)">🔍 검색 <kbd>Ctrl+K</kbd></button>
     <button id="reqbtn" type="button" class="req-topbtn" hidden title="협의 요청함">✉ 요청함</button>
     <button id="helpbtn" type="button" class="boardonly icon" aria-label="보는 법과 쓰는 법" title="보는 법과 쓰는 법">?</button>
     <div class="menu admmenu" id="admwrap" hidden>
       <button id="admbtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="admpop">관리자 ▾</button>
       <div class="menu-pop" id="admpop" role="menu" hidden>
-        <button id="admkeys" type="button" role="menuitem" title="사내·외부 접속 열쇠 발급, 권한, 만료, 교체">열쇠 관리</button>
-        <button id="admaccess" type="button" role="menuitem" title="열쇠별 최근 접속, 만료 임박, 미사용 열쇠">접속 기록</button>
+        <button id="admkeys" type="button" role="menuitem" title="사내·외부 계정 발급, 권한, 만료, 비밀번호 초기화">계정 관리</button>
+        <button id="admaccess" type="button" role="menuitem" title="계정별 최근 접속, 만료 임박, 미사용 현황">접속 기록</button>
         <hr>
         <button id="admparts" type="button" role="menuitem" title="사업별 파트 추가·순서·삭제">파트 관리</button>
         <button id="admcal" type="button" role="menuitem" title="전체 일정 계산에 쓰는 휴일">휴일 관리</button>
@@ -513,11 +542,12 @@ dialog.mfield-dlg::backdrop{background:rgba(15,23,42,.55)}
         <button id="admai" type="button" role="menuitem" title="월별·현장별 AI 검토 비용과 한도">AI 사용량</button>
         <button id="admnotify" type="button" role="menuitem" title="Zalo · Webhook 실무 알림 설정, 원클릭 문구 복사, 발송 기록">알림 설정</button>
         <button id="admrev" type="button" role="menuitem" title="차수별 배포 기록, 화면·서버 버전 정합, 운영 메모">리비전 로그</button>
+        <button id="admbackup" type="button" role="menuitem" title="현재 DB 전체 데이터 스냅샷을 JSON 파일로 백업">데이터 백업 (JSON)</button>
         <button id="admperf" type="button" role="menuitem" title="현재 세션의 요청 수와 응답 속도(ms) 확인">성능 측정</button>
       </div>
     </div>
     <button id="pwbtn" type="button" hidden title="내 비밀번호 변경">비밀번호</button>
-    <button id="logoutbtn" type="button" hidden title="공용 PC: 열쇠와 브라우저 보관 데이터를 지웁니다">열쇠 지우기</button>
+    <button id="logoutbtn" type="button" hidden title="로그아웃 및 브라우저 보관 데이터 정리">로그아웃</button>
   </div>
   <nav class="crumb" id="crumbbar" aria-label="현재 위치">
     <span class="croot" id="croot">프로젝트</span><span class="csep">›</span>
@@ -552,6 +582,7 @@ dialog.mfield-dlg::backdrop{background:rgba(15,23,42,.55)}
       </div>
     </div>
     <button id="homerepbtn" type="button" class="homeonly" title="전체 사업 주간 보고문을 클립보드에 복사합니다">주간 보고 복사</button>
+    <button id="homeprintbtn" type="button" class="homeonly" title="A4 경영진 주간 보고서 인쇄 및 PDF 저장">보고서 인쇄</button>
     <button id="homecsvbtn" type="button" class="homeonly" title="전체 사업 업무 현황을 CSV 파일로 내려받습니다">전체 CSV</button>
     <button id="reload2" type="button" class="homeonly">새로 고침</button>
     <button id="addproj" type="button" class="homeonly">사업 추가</button>
@@ -981,6 +1012,7 @@ function brdClearSession(title,detail,saveMsg,isErr){
   perfReset();
   setSyncInd(false);topBandHide();
   if($('logoutbtn'))$('logoutbtn').hidden=true;
+if($('gsearchbtn'))$('gsearchbtn').hidden=true;
   if($('pwbtn'))$('pwbtn').hidden=true;
   if($('admwrap'))$('admwrap').hidden=true;
   if($('reqbtn'))$('reqbtn').hidden=true;
@@ -1322,6 +1354,7 @@ async function load(opt){
     if(!AUTH_TOKEN){
       authSaveReturnTo();
       if($('logoutbtn'))$('logoutbtn').hidden=true;
+if($('gsearchbtn'))$('gsearchbtn').hidden=true;
       if($('pwbtn'))$('pwbtn').hidden=true;
       setSave('로그인이 필요합니다.',false);
       authShowGate(KEY?'claim':'login');
@@ -1330,6 +1363,7 @@ async function load(opt){
     authHideGate();
   }else if(!KEY){
     if($('logoutbtn'))$('logoutbtn').hidden=true;
+if($('gsearchbtn'))$('gsearchbtn').hidden=true;
     setSave('주소에 접속 열쇠(?k=...)가 없습니다. 전달받은 주소로 들어오세요.',true);
     renderPanelEmpty('접속 열쇠가 필요합니다','전달받은 주소 전체를 그대로 여세요.',true);
     return;
@@ -1475,6 +1509,7 @@ function pmSyncHeader(forceSwitch){
   fillProjSelect();
   $('admwrap').hidden=!PERMS.all;
   if($('logoutbtn'))$('logoutbtn').hidden=!hasAuth();
+if($('gsearchbtn'))$('gsearchbtn').hidden=!hasAuth();
   if($('pwbtn'))$('pwbtn').hidden=!(IS_JWT&&AUTH_TOKEN);
   if(typeof llSyncTab==='function')llSyncTab();   // T014: 레슨스런드 탭 (사내만)
   $('who').textContent=PERMS.name+' · 편집: '+(PERMS.all?'전체':(PERMS.parts.length?PERMS.parts.join(', '):'없음'));
@@ -1540,6 +1575,7 @@ async function load0(opt){
   opt=opt||{};const isFresh=!!opt.fresh,isBoot=!PM_BOOTED_ONCE&&!isFresh;PM_BOOTED_ONCE=true;
   const tBoot=performance.now(),myGen=BRD_SESSION_GEN;
   if($('logoutbtn'))$('logoutbtn').hidden=!hasAuth();
+if($('gsearchbtn'))$('gsearchbtn').hidden=!hasAuth();
   if($('pwbtn'))$('pwbtn').hidden=!(IS_JWT&&AUTH_TOKEN);
   // 1. 지난 화면 바로 띄우기 (첫 접속 + 사내 보관본 존재 시 즉시 그림 + "새로 확인 중")
   let fromCache=false;
@@ -4241,6 +4277,8 @@ if($('tasksearch')){
 if($('bar2toggle'))$('bar2toggle').onclick=()=>{bar2Detail=!bar2Detail;try{localStorage.setItem('decv-bar2-detail',bar2Detail?'1':'0')}catch(e){}applyBar2Mode()};
 if($('home-manage-btn'))$('home-manage-btn').onclick=()=>{homeManage=!homeManage;renderHome()};
 if($('homerepbtn'))$('homerepbtn').onclick=()=>{const txt=buildHomeReportText();if(txt)copyText(txt,'주간 전체 현황 보고문을 복사했습니다.')};
+if($('homeprintbtn'))$('homeprintbtn').onclick=()=>{if(typeof openExecutiveReport==='function')openExecutiveReport()};
+if($('gsearchbtn'))$('gsearchbtn').onclick=()=>{if(typeof openGlobalSearch==='function')openGlobalSearch()};
 if($('homecsvbtn'))$('homecsvbtn').onclick=exportHomeCsv;
 if($('repbtn'))$('repbtn').onclick=()=>{const txt=buildBoardReportText(false);if(txt)copyText(txt,'"'+project+'" 현황 보고문을 복사했습니다.')};
 if($('repminebtn'))$('repminebtn').onclick=()=>{const txt=buildBoardReportText(true);if(txt)copyText(txt,'"'+project+'" 내 파트 보고문을 복사했습니다.')};
@@ -4296,6 +4334,7 @@ $('admkeys').onclick=()=>{if(typeof showAdmin==='function')showAdmin('keys')};
 $('admaccess').onclick=()=>{if(typeof showAdmin==='function')showAdmin('access')};
 $('admai').onclick=()=>{if(typeof showAdmin==='function')showAdmin('aiuse')};
 $('admnotify').onclick=()=>{if(typeof showAdmin==='function')showAdmin('notify')};
+$('admbackup').onclick=()=>{if(typeof exportAdminBackup==='function')exportAdminBackup()};
 $('admrev').onclick=()=>{if(typeof showRevLog==='function')showRevLog()};   // T017: 리비전 로그 창 (관리자만)
 
 /* 여러 업무 선택: 한 번에 삭제, 상태 변경 */
@@ -4415,9 +4454,10 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12281625"></script>
-<script src="wizard.js?v=12281625"></script>
-<script src="lessons.js?v=12281625"></script>
-<script src="field.js?v=12281625"></script>
+<script src="design.js?v=12281648"></script>
+<script src="wizard.js?v=12281648"></script>
+<script src="lessons.js?v=12281648"></script>
+<script src="field.js?v=12281648"></script>
+<script src="search.js?v=12281648"></script>
 </body>
 </html>

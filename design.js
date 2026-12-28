@@ -727,7 +727,7 @@ function renderDesign(){
   if(P.external&&DS.page==='list'&&!DS._extAutoEntered&&(DS.recs||[]).length){const ss=dSites();if(ss.length===1){DS._extAutoEntered=true;DS.page='site';DS.site=ss[0].id;DS.sub=DS.sub||'overview'}}
   dCrumb(P);
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
-    if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','구글 시트 메뉴 "프로젝트 관리 → 설계도서 준비 (처음 한 번)"을 실행한 뒤 새로 고치세요.'));box.append(e);return}
+    if(/준비/.test(DS.err)&&P.all)e.append(el('div','note','서버 연결 상태를 확인한 뒤 새로 고침해 주세요.'));box.append(e);return}
   if(!(DS.recs||[]).length){box.append(dImportBox(true));return}
   if(DS.page==='track')dTrack(box);
   else if(DS.page==='site'&&dRec(DS.site))dSite(box);
@@ -4777,7 +4777,7 @@ window.addEventListener('popstate',ev=>{
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
 const D_ROLES_IN=['관리자','설계파트','사내 담당','견적팀'],D_ROLES_EX=['외부 설계사','외부 협력사'];
-const D_ROLE_HELP={'관리자':'모든 화면 편집, 열쇠 관리, 데이터 가져오기','설계파트':'설계도서 전체 등록·승인·종결·삭제. 프로젝트 관리는 고른 파트만 편집',
+const D_ROLE_HELP={'관리자':'모든 화면 편집, 계정 관리, 알림 · 백업 관리','설계파트':'설계도서 전체 등록·승인·종결·삭제. 프로젝트 관리는 고른 파트만 편집',
   '사내 담당':'설계도서 열람과 오류·의견 등록. 프로젝트 관리는 고른 파트만 편집','견적팀':'사내 담당과 같음 (적산 담당 표시용)',
   '외부 설계사':'고른 현장만: 도면 등록·파일 올리기, 제출도서, 의견 회신과 상태(설계사 확인·수정 예정·부분반영)','외부 협력사':'고른 현장만: 열람, 파일 받기, 의견 회신'};
 async function dCopy(text,okMsg){try{await navigator.clipboard.writeText(text)}catch(e){const t=el('textarea');t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}setSave(okMsg||'복사했습니다.')}

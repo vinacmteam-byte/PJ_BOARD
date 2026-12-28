@@ -224,6 +224,30 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R07",
+      "status": "deployed",
+      "deployedAt": "2026-12-28T16:48:00+07:00",
+      "server": "CloudRun-R07",
+      "front": null,
+      "cache": "12281648",
+      "title": "전 모듈 통합 검색(Ctrl+K), 경영진 주간 PDF 보고서 및 DB 스냅샷 백업",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "전 모듈 통합 검색(Ctrl+K) : 프로젝트 업무 · 설계도서(도면/오류/인허가) · Lessons Learned 횡단 즉시 검색 및 원클릭 점프"
+        },
+        {
+          "type": "feat",
+          "text": "경영진 주간 보고서 인쇄/PDF : 홈 화면 [보고서 인쇄]로 사업별 진행률 · 지연 주요 업무 · 설계도서/인허가 A4 보고서 즉시 생성"
+        },
+        {
+          "type": "sec",
+          "text": "관리자 1클릭 DB 전체 스냅샷 백업(admin_backup_export) : 비밀번호 해시 · 토큰 제외 안전 JSON 백업 및 구 GAS/열쇠 문구 정리"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }
