@@ -300,6 +300,9 @@
       } else if (ev.key === 'Enter') {
         ev.preventDefault();
         if (shown[activeIdx]) pick(shown[activeIdx]);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        dlg.close();
       }
     };
 
