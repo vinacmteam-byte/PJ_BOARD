@@ -2,7 +2,12 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
 <title>DECV 프로젝트 관리</title>
@@ -448,9 +453,43 @@ body.picking #pickbar{display:inline-flex}
 .auth-err{background:var(--late-soft,rgba(220,38,38,.12));color:var(--late);border:1px solid var(--late);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:12px}
 .auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
 .auth-foot{margin-top:12px;text-align:center}
+/* R06: 모바일 현장 원클릭 하단 퀵바 및 30초 등록 시트 */
+.mbar{display:none}
+@media (max-width:768px){
+  body.has-mbar{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+  .mbar:not([hidden]){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:center;position:fixed;left:0;right:0;bottom:0;z-index:120;background:var(--surface);border-top:1px solid var(--rule);padding:4px 6px calc(6px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 18px rgba(0,0,0,.1);gap:4px}
+  body.ext .mbar:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mbar-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;background:transparent;color:var(--muted);padding:6px 4px;min-height:48px;border-radius:10px;font-size:11px;font-weight:600}
+  .mbar-btn[hidden]{display:none}
+  .mbar-btn[aria-current="page"]{color:var(--accent);background:var(--accent-soft)}
+  .mbar-ic{font-size:17px;line-height:1}
+  .mbar-fab{background:var(--accent)!important;color:#fff!important;box-shadow:0 3px 10px rgba(31,95,139,.35)}
+  .mbar-fab .mbar-ic{font-size:20px;font-weight:700}
+  .top{padding:8px 12px}
+  .top h1{font-size:15px}
+  .hwrap,#design{padding:12px 12px 24px}
+}
+dialog.mfield-dlg{width:min(520px,calc(100vw - 20px));max-height:calc(100vh - 28px);padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 16px 40px rgba(0,0,0,.28);overflow:hidden}
+dialog.mfield-dlg::backdrop{background:rgba(15,23,42,.55)}
+.mfield-hd{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--rule);font-size:15px}
+.mfield-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 14px 0}
+.mfield-tabs button{padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;border:1px solid var(--rule);background:var(--bg);color:var(--muted)}
+.mfield-tabs button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+.mfield-body{padding:12px 14px;overflow:auto;max-height:60vh;display:flex;flex-direction:column;gap:10px}
+.mfield-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mfield-fld{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--muted)}
+.mfield-fld input,.mfield-fld select,.mfield-fld textarea{width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink);font-size:14px;font-weight:400}
+.mfield-cam{width:100%;padding:11px 12px;border:1.5px dashed var(--accent);border-radius:10px;background:var(--accent-soft);color:var(--ink);font-weight:600;font-size:13px}
+.mfield-previews{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.mfield-pchip{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}
+.mfield-thumb{width:44px;height:44px;object-fit:cover;border-radius:6px;flex:none}
+.mfield-st{padding:0 14px 6px;font-size:12.5px;color:var(--accent);min-height:18px}
+.mfield-st.bad{color:var(--late);font-weight:600}
+.mfield-ft{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--rule);background:var(--bg)}
+.mfield-ft button{padding:9px 16px;border-radius:8px;font-size:14px}
 </style>
-<link rel="stylesheet" href="design.css?v=12281612">
-<link rel="stylesheet" href="lessons.css?v=12281612">
+<link rel="stylesheet" href="design.css?v=12281625">
+<link rel="stylesheet" href="lessons.css?v=12281625">
 </head>
 <body class="home">
 <div class="top">
@@ -1755,7 +1794,7 @@ function openProject(scrollToday,noRender){   // T001-U01/U02: noRender = 바로
   updPmLink();updateDirtyBadge();if(view==='board')navPush();
   boardBandSync();   // T007 fix1 (V1R1-02): 띠는 지금 사업의 거절 · 다시 적용 대기만 보인다
 }
-function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'Lessons Learned':'프로젝트';updPmLink();updateDirtyBadge();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
+function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'Lessons Learned':'프로젝트';updPmLink();updateDirtyBadge();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo();if(typeof syncMobileBar==='function')syncMobileBar()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
 /* 일정표 ↔ 설계도서 연결 칩: 같은 자리, 같은 모양 */
 function updPmLink(){const b=$('pmlink');const site=project&&siteOf(project);const ok=site&&DREADY()&&DS.recs.some(r=>r.id===site);b.hidden=!ok;if(ok){b.textContent='⇄ 설계도서 '+site;b.title='설계도서 관리에서 '+site+' 열기 (마지막에 보던 탭)';b.onclick=()=>openSite(site)}
   if(typeof llXSet==='function')llXSet($('pmll'),'p',project||'')}   // T015: 이 사업에 연결된 레슨스런드 사례 칩 (0건 · 외부면 숨김)
@@ -4376,8 +4415,9 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12281612"></script>
-<script src="wizard.js?v=12281612"></script>
-<script src="lessons.js?v=12281612"></script>
+<script src="design.js?v=12281625"></script>
+<script src="wizard.js?v=12281625"></script>
+<script src="lessons.js?v=12281625"></script>
+<script src="field.js?v=12281625"></script>
 </body>
 </html>

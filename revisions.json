@@ -200,6 +200,30 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R06",
+      "status": "deployed",
+      "deployedAt": "2026-12-28T16:25:00+07:00",
+      "server": "CloudRun-R06",
+      "front": null,
+      "cache": "12281625",
+      "title": "Zalo 실무 알림 준비, Claude Opus 5.6 갱신 및 모바일 현장 30초 등록 모드",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "Zalo OA/ZNS 실무 푸시 파이프라인 : 6종 이벤트 훅 · 평일/토 08:30 일일 마감 크론 · 관리자 알림 설정 · 원클릭 Zalo 문구 복사 · 시뮬레이션 기록표"
+        },
+        {
+          "type": "fix",
+          "text": "Claude AI 모델 최신화 : 만료된 Opus 4.1 -> 활성 Claude Opus 5.6 전환 (AI 업무 마법사 · AI 도면검토 실서버 검증 완료)"
+        },
+        {
+          "type": "feat",
+          "text": "모바일 현장 원클릭 모드 및 PWA 홈 화면 지원 : 하단 엄지 퀵바 · 30초 현장 사진 자동 리사이즈 등록(검토의견/오류 · Lessons Learned) · manifest.json"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }

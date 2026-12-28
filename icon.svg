@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#14213a"/>
+  <rect x="36" y="36" width="440" height="440" rx="72" fill="none" stroke="#6db3e0" stroke-width="10" stroke-opacity="0.35"/>
+  <text x="256" y="246" text-anchor="middle" fill="#ffffff" font-family="Arial, Helvetica, sans-serif" font-size="124" font-weight="700" letter-spacing="4">DECV</text>
+  <text x="256" y="336" text-anchor="middle" fill="#93c5fd" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="600" letter-spacing="6">CM BOARD</text>
+</svg>

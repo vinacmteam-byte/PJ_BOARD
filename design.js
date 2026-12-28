@@ -2928,8 +2928,8 @@ async function dBuildOuts(files,maxPages,base,onMsg){
   return outs.map((o,i)=>Object.assign(o,{name:base+(outs.length>1?'_'+(i+1)+'of'+outs.length:'')+'.pdf',map:dSegMap(o.segs)}));
 }
 /* ---------- AI 즉시 검토 상수 · 요청서 분리 · 스트리밍 자르기 · 동시 실행 (T008 · T160 · T018 Opus 단일/$300) ---------- */
-const D_AI_MODEL='claude-opus-5-5',D_AI_LIMIT_DEF=300;
-const D_AI_PRICE={'claude-opus-5-5':[4,20]};
+const D_AI_MODEL='claude-opus-5-6',D_AI_LIMIT_DEF=300;
+const D_AI_PRICE={'claude-opus-5-6':[5,25],'claude-opus-5-5':[4,20]};
 function dAiModelLabel(m,short){
   const s=String(m||'').trim();
   if(!s)return 'Opus';

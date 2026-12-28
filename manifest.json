@@ -1,0 +1,20 @@
+{
+  "name": "DECV 프로젝트 관리 보드",
+  "short_name": "DECV 보드",
+  "description": "대우건설 베트남법인 CM팀 프로젝트 일정 · 설계도서 · Lessons Learned 현장 관리",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#14213a",
+  "theme_color": "#14213a",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
