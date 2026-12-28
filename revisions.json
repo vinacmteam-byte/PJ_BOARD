@@ -180,15 +180,15 @@
     {
       "tag": "R05",
       "status": "deployed",
-      "deployedAt": "2026-12-24T11:38:00+07:00",
+      "deployedAt": "2026-12-28T16:05:00+07:00",
       "server": "CloudRun-R05",
       "front": null,
-      "cache": "12241138",
-      "title": "Cloud Run + Supabase PostgreSQL 백엔드 이전 및 정식 아이디/비밀번호 로그인",
+      "cache": "12281605",
+      "title": "Cloud Run + Supabase 백엔드 이전, 정식 로그인 및 Zalo 실무 알림 준비",
       "changes": [
         {
           "type": "perf",
-          "text": "백엔드 · DB 전면 이전 : Google Apps Script + Sheets -> Cloud Run(싱가포르 asia-southeast1) + Supabase PostgreSQL(싱가포르 ap-southeast-1) 17테이블 + RLS 적용 (부트/조회 ~0.2~0.5초)"
+          "text": "백엔드 · DB 전면 이전 : Google Apps Script + Sheets -> Cloud Run(싱가포르 asia-southeast1) + Supabase PostgreSQL(싱가포르 ap-southeast-1) 18테이블 + RLS 적용 (부트/조회 ~0.2~0.5초)"
         },
         {
           "type": "sec",
@@ -196,7 +196,7 @@
         },
         {
           "type": "feat",
-          "text": "1단계 무중단 셀프 전환 및 관리자 계정 관리 : 기존 ?k= 주소 접속 시 1회 ID/비밀번호 설정 전환 · 관리자 임시 비밀번호 발급 · 세션 강제 종료"
+          "text": "Zalo OA/ZNS 실무 푸시 알림 파이프라인 구축 : 6종 이벤트 훅 · 평일·토 08:30 일일 마감 크론 · 관리자 알림 설정 · 원클릭 Zalo 문구 복사 · 시뮬레이션 발송 기록"
         }
       ],
       "source": "deploy"

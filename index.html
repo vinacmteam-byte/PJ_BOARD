@@ -449,8 +449,8 @@ body.picking #pickbar{display:inline-flex}
 .auth-submit{width:100%;padding:10px 14px;font-size:14px;font-weight:700;border-radius:8px}
 .auth-foot{margin-top:12px;text-align:center}
 </style>
-<link rel="stylesheet" href="design.css?v=12241138">
-<link rel="stylesheet" href="lessons.css?v=12241138">
+<link rel="stylesheet" href="design.css?v=12281605">
+<link rel="stylesheet" href="lessons.css?v=12281605">
 </head>
 <body class="home">
 <div class="top">
@@ -472,6 +472,7 @@ body.picking #pickbar{display:inline-flex}
         <button id="admcal" type="button" role="menuitem" title="전체 일정 계산에 쓰는 휴일">휴일 관리</button>
         <hr>
         <button id="admai" type="button" role="menuitem" title="월별·현장별 AI 검토 비용과 한도">AI 사용량</button>
+        <button id="admnotify" type="button" role="menuitem" title="Zalo · Webhook 실무 알림 설정, 원클릭 문구 복사, 발송 기록">알림 설정</button>
         <button id="admrev" type="button" role="menuitem" title="차수별 배포 기록, 화면·서버 버전 정합, 운영 메모">리비전 로그</button>
         <button id="admperf" type="button" role="menuitem" title="현재 세션의 요청 수와 응답 속도(ms) 확인">성능 측정</button>
       </div>
@@ -700,7 +701,7 @@ setCal(CAL);
 function planOf(t){const S=C.next(t.s);if(isMs(t))return {S,E:S,D:1};const E=Math.max(S,C.prev(t.e));return {S,E,D:Math.max(1,C.count(S,E))}}
 
 /* 읽기 요청은 연결이 끊기면 두 번까지 다시 시도 (모바일 망 전환, Apps Script 첫 실행 지연 대비). 쓰기 요청은 중복 저장을 막기 위해 다시 보내지 않음 */
-const API_READ=['boot','data','d_data','d_keys','d_history','d_dl','d_drive_list','baseline_get','req_list','ll_sites','ll_list','ll_get','ll_media','ll_dl','rev_list'];   // T014: 레슨스런드 읽기 5종만 (쓰기는 넣지 않음). T017 fix1 (V1R1-10): 리비전 로그 읽기 rev_list (rev_note_save 는 넣지 않음)
+const API_READ=['boot','data','d_data','d_keys','d_history','d_dl','d_drive_list','baseline_get','req_list','ll_sites','ll_list','ll_get','ll_media','ll_dl','rev_list','notify_status','notify_preview_daily'];   // T014: 레슨스런드 읽기 5종만 (쓰기는 넣지 않음). T017 fix1 (V1R1-10): 리비전 로그 읽기 rev_list (rev_note_save 는 넣지 않음)
 /* ---------- T010: 관리자 실측용 걸린 시간 (흐름별 요청 수 · 기다린 ms) ---------- */
 const BRD_PERF={reqs:[],flows:[],byFlow:Object.create(null),seq:0,tot:{reqs:0,waitMs:0,srvMs:0}};   // T010 (V1R4A-03): reqs 는 최근 200건 고리, 총계는 tot 에 누적
 function perfIsAdmin(){return !!(PERMS&&PERMS.all&&!(typeof EXTERNAL!=='undefined'&&EXTERNAL))}
@@ -4255,6 +4256,7 @@ document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!admPop.hidden){a
 $('admkeys').onclick=()=>{if(typeof showAdmin==='function')showAdmin('keys')};
 $('admaccess').onclick=()=>{if(typeof showAdmin==='function')showAdmin('access')};
 $('admai').onclick=()=>{if(typeof showAdmin==='function')showAdmin('aiuse')};
+$('admnotify').onclick=()=>{if(typeof showAdmin==='function')showAdmin('notify')};
 $('admrev').onclick=()=>{if(typeof showRevLog==='function')showRevLog()};   // T017: 리비전 로그 창 (관리자만)
 
 /* 여러 업무 선택: 한 번에 삭제, 상태 변경 */
@@ -4374,8 +4376,8 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12241138"></script>
-<script src="wizard.js?v=12241138"></script>
-<script src="lessons.js?v=12241138"></script>
+<script src="design.js?v=12281605"></script>
+<script src="wizard.js?v=12281605"></script>
+<script src="lessons.js?v=12281605"></script>
 </body>
 </html>

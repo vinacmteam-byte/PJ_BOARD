@@ -678,7 +678,7 @@ async function showDesign(){
   if(DS.recs&&typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since&&!(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.revalidating))dSyncSince('탭 이동');
 }
 /** 관리자 화면 (오른쪽 위 관리자 메뉴에서 연다) */
-const D_ADMIN={keys:(typeof IS_JWT!=='undefined'&&IS_JWT?'계정 관리':'열쇠 관리'),access:'접속 기록',aiuse:'AI 사용량'};
+const D_ADMIN={keys:(typeof IS_JWT!=='undefined'&&IS_JWT?'계정 관리':'열쇠 관리'),access:'접속 기록',aiuse:'AI 사용량',notify:'알림 설정'};
 function showAdmin(page){
   if(!dP().all)return;
   if(!D_ADMIN[DS.page]){DS.back={view:view,page:DS.page||'list'};DS.keysAt=0;DS.keysP=null}   // T001-V1-03 · T001-V1R3-02 (받는 중 요청도 버림): 바깥에서 새로 들어오면 열쇠 목록을 새로 받는다
@@ -723,7 +723,7 @@ function renderDesign(){
     const sw=el('div','tabs');Object.keys(D_ADMIN).forEach(k=>{const b=dBtn(D_ADMIN[k],'',()=>showAdmin(k));b.setAttribute('aria-pressed',String(DS.page===k));sw.append(b)});nv.append(sw);
     if(typeof showRevLog==='function')nv.append(dBtn('리비전 로그','',()=>showRevLog(),'차수별 배포 기록 · 화면/서버 버전 정합 · 운영 메모'));
     box.append(nv);
-    return DS.page==='keys'?dKeysPage(box):DS.page==='access'?dAccessPage(box):dAiUsagePage(box)}
+    return DS.page==='keys'?dKeysPage(box):DS.page==='access'?dAccessPage(box):DS.page==='notify'?dNotifyPage(box):dAiUsagePage(box)}
   if(P.external&&DS.page==='list'&&!DS._extAutoEntered&&(DS.recs||[]).length){const ss=dSites();if(ss.length===1){DS._extAutoEntered=true;DS.page='site';DS.site=ss[0].id;DS.sub=DS.sub||'overview'}}
   dCrumb(P);
   if(DS.err){const e=el('div','dbox');e.append(el('div','why',esc(DS.err)));
@@ -4323,6 +4323,180 @@ async function dAiUsagePage(box){
   if(pend.length)wrap.append(sec('최근 미완료 · 실패 배치 작업',dTable(['보낸 시각','현장','요청자','상태','예상 최대'],pend.map(j=>({cells:[[String(j.at).replace('T',' ').slice(0,16)],[j.site],[j.by],[dTag(D_AI_ST_KO[j.status]||j.status,j.status==='failed'||j.status==='empty'?'warn':'chk'),j.err||''],['$'+j.est]]})))));
 }
 
+/* ---------- 관리자: 실무 푸시 알림 설정 (Zalo OA/ZNS 사전 준비 · 원클릭 복사 · 발송 로그) ---------- */
+const D_NOTIFY_CH={zalo_oa:'Zalo OA 1:1',zalo_group:'Zalo 그룹',zalo_zns:'Zalo ZNS',webhook:'Webhook'};
+const D_NOTIFY_ST={sent:['발송됨','ok'],dry_run:['시뮬레이션','chk'],failed:['실패','warn']};
+async function dNotifyPage(box){
+  const wrap=el('div');wrap.textContent='알림 설정과 최근 발송 기록을 불러오는 중';box.append(wrap);
+  let S,prevDaily=null;
+  try{
+    [S,prevDaily]=await Promise.all([
+      api('notify_status',{}),
+      api('notify_preview_daily',{kind:'daily'}).catch(()=>null)
+    ]);
+  }catch(e){wrap.textContent=e.message;return}
+  wrap.innerHTML='';
+  const C=S.config||{enabled:true,dryRun:true,zaloMode:'oa_cs',zaloGroupId:'',webhookUrl:'',events:{}};
+  const us=S.userStats||{total:0,with_zalo:0,with_phone:0};
+  const env=S.envStatus||{};
+  const logs=Array.isArray(S.logs)?S.logs:[];
+  const labels=S.eventLabels||{};
+
+  const sec=(t,bodyNodes,sub,rightBtns)=>{
+    const b=el('section','dbox');
+    const hd=el('div','dsec');
+    hd.append(el('h3','',t));
+    if(sub)hd.append(el('span','note',esc(sub)));
+    if(rightBtns&&rightBtns.length){hd.append(el('span','grow'));rightBtns.forEach(bt=>hd.append(bt))}
+    b.append(hd);
+    [].concat(bodyNodes||[]).forEach(n=>{if(n)b.append(n)});
+    return b;
+  };
+
+  // 1) 상단 KPI 요약
+  wrap.append(dKpis([
+    ['Zalo API 상태',S.zaloReady?'연동됨':'사전 준비',S.zaloReady?(S.tokenUpdatedAt?'토큰 갱신 '+S.tokenUpdatedAt:'실발송 가능'):'API 구매 후 키만 입력',S.zaloReady?'ok':'warn'],
+    ['발송 모드',C.dryRun?'시뮬레이션':'실발송',C.dryRun?'발송 대신 기록만 저장':(D_NOTIFY_CH[C.zaloMode==='zns'?'zalo_zns':C.zaloMode==='oa_group'?'zalo_group':'zalo_oa']||'Zalo'),C.dryRun?'':'ok'],
+    ['Zalo 수신 계정',us.with_zalo+' / '+us.total+'명','전화번호 '+us.with_phone+'명 (계정 관리에서 입력)',''],
+    ['최근 알림 기록',logs.length+'건',S.webhookReady?'Webhook 보조 연결됨':'Webhook 미연결','']
+  ]));
+
+  // 2) 지금 바로 쓰는 Zalo 원클릭 요약 복사 박스
+  const copyTa=el('textarea');
+  copyTa.rows=7;copyTa.style.width='100%';copyTa.style.fontFamily='var(--font-mono)';copyTa.style.fontSize='12.5px';copyTa.style.padding='10px';copyTa.style.border='1px solid var(--rule)';copyTa.style.borderRadius='6px';
+  copyTa.setAttribute('aria-label','Zalo 복사 문구');
+  copyTa.value=(prevDaily&&prevDaily.text)||'불러오는 중...';
+  const copyMsg=el('div','note','Zalo API 구매 전에도 아래 문구를 복사해 CM팀 Zalo 단체방에 바로 붙여 넣을 수 있습니다.');
+  const loadPrev=async(kind,btn)=>{
+    if(btn)btn.disabled=true;
+    copyTa.value='최신 현황을 집계하는 중...';
+    try{
+      const r=await api('notify_preview_daily',{kind});
+      copyTa.value=r.text||'';
+      setSave(kind==='weekly'?'주간 사업 현황 Zalo 문구를 불러왔습니다.':'오늘 기한 초과 · 마감 임박 Zalo 문구를 불러왔습니다.');
+    }catch(e){copyTa.value='불러오기 실패: '+e.message;setSave(e.message,true)}
+    finally{if(btn)btn.disabled=false}
+  };
+  const bDaily=dBtn('오늘 마감 · 지연 요약','',()=>loadPrev('daily',bDaily));
+  const bWeekly=dBtn('주간 사업 현황','',()=>loadPrev('weekly',bWeekly));
+  const bCopy=dBtn('Zalo 문구 복사','primary',()=>dCopy(copyTa.value,'Zalo 알림 문구를 복사했습니다. 단체방에 바로 붙여 넣으세요.'));
+  wrap.append(sec('지금 바로 쓰는 Zalo 공지 문구',[copyMsg,copyTa],'매일 08:30(VN) 자동 집계되는 문구와 동일',[bDaily,bWeekly,bCopy]));
+
+  // 3) 설정 폼 (좌) + Zalo API 개통 체크리스트 (우)
+  const g=el('div','drv2');const L=el('div','drvcol'),R=el('div','drvcol');g.append(L,R);wrap.append(g);
+
+  const frm=el('div','dfm');
+  const fld=(label,node,help,wide)=>{
+    const w=el('label','dff'+(wide?' wide':''));
+    w.append(el('span','dfl',label),node);
+    if(help){const h=el('small','note');h.textContent=help;w.append(h)}
+    frm.append(w);return w;
+  };
+  const chkRow=(text,checked,help)=>{
+    const w=el('div','dff wide');
+    const lb=el('label');lb.style.display='flex';lb.style.alignItems='center';lb.style.gap='8px';lb.style.fontWeight='600';
+    const cb=el('input');cb.type='checkbox';cb.checked=!!checked;
+    lb.append(cb,document.createTextNode(text));
+    w.append(lb);
+    if(help){const h=el('small','note');h.textContent=help;w.append(h)}
+    frm.append(w);return cb;
+  };
+
+  const cbEn=chkRow('전체 실무 알림 활성화',C.enabled,'끄면 모든 자동 발송과 기록이 중단됩니다.');
+  const cbDry=chkRow('시뮬레이션 모드 (Zalo API 개통 전 권장)',C.dryRun,'켜 두면 실제 Zalo로 보내지 않고, 발송될 문구와 대상만 아래 기록표에 남깁니다.');
+  const selMode=el('select');
+  [['oa_cs','Zalo OA 1:1 메시지 (팔로워 User ID)'],['oa_group','Zalo OA 그룹방 메시지 (GMF)'],['zns','Zalo ZNS 알림톡 (전화번호 템플릿)']].forEach(([v,l])=>{
+    const o=el('option');o.value=v;o.textContent=l;selMode.append(o);
+  });
+  selMode.value=C.zaloMode||'oa_cs';
+  fld('Zalo 발송 방식',selMode,'Zalo OA 개통 후 사용할 전송 채널입니다.');
+
+  const inGrp=el('input');inGrp.value=C.zaloGroupId||'';inGrp.placeholder='OA 그룹방 사용 시 group_id 입력';
+  fld('Zalo 그룹 ID (선택)',inGrp,'발송 방식이 "Zalo OA 그룹방"일 때 필수입니다.');
+
+  const inWh=el('input');inWh.type='url';inWh.value=C.webhookUrl||'';inWh.placeholder='https://hooks.slack.com/... (선택 사항)';
+  fld('보조 Webhook 주소 (선택)',inWh,'Slack · Teams · Google Chat 웹훅을 넣으면 실발송 모드에서 함께 전송됩니다.',true);
+
+  const evBox=el('div','dchk');evBox.style.display='grid';evBox.style.gridTemplateColumns='repeat(auto-fill,minmax(240px,1fr))';evBox.style.gap='6px 12px';
+  const evOrder=['req_created','req_answered','ext_submitted','daily_overdue','weekly_digest','ai_batch_done'];
+  const evChks={};
+  evOrder.forEach(k=>{
+    const lb=el('label');lb.style.display='flex';lb.style.alignItems='center';lb.style.gap='6px';
+    const c=el('input');c.type='checkbox';c.checked=C.events[k]!==false;
+    evChks[k]=c;
+    lb.append(c,document.createTextNode(' '+(labels[k]||k)));
+    evBox.append(lb);
+  });
+  const evWrap=el('div','dff wide');evWrap.append(el('span','dfl','알림을 보낼 실무 이벤트 (6종)'),evBox);frm.append(evWrap);
+
+  const actRow=el('div','rowx');actRow.style.marginTop='10px';
+  const bSave=dBtn('알림 설정 저장','primary',async()=>{
+    bSave.disabled=true;
+    try{
+      const events={};evOrder.forEach(k=>{events[k]=!!evChks[k].checked});
+      await api('notify_save',{
+        enabled:cbEn.checked,
+        dryRun:cbDry.checked,
+        zaloMode:selMode.value,
+        zaloGroupId:inGrp.value.trim(),
+        webhookUrl:inWh.value.trim(),
+        events
+      });
+      setSave('알림 설정을 저장했습니다.');
+      renderDesign();
+    }catch(e){setSave(e.message,true);bSave.disabled=false}
+  });
+  const bTest=dBtn('테스트 알림 실행','',async()=>{
+    bTest.disabled=true;
+    try{
+      const r=await api('notify_test',{});
+      const st0=(r.results&&r.results[0]&&r.results[0].status)||'dry_run';
+      setSave(st0==='sent'?'테스트 알림을 실발송했습니다.':'테스트 알림을 시뮬레이션 기록에 저장했습니다.');
+      renderDesign();
+    }catch(e){setSave(e.message,true);bTest.disabled=false}
+  });
+  actRow.append(bSave,bTest);
+  L.append(sec('알림 정책 설정',[frm,actRow],'저장 즉시 서버에 반영됩니다'));
+
+  // 우측: Zalo API 개통 체크리스트
+  const chkRows=[
+    ['ZALO_APP_ID','Zalo 개발자 앱 ID',env.appId],
+    ['ZALO_APP_SECRET','앱 시크릿 키 (토큰 자동 갱신)',env.appSecret],
+    ['ZALO_OA_ID','공식 계정(OA) ID',env.oaId],
+    ['ZALO_REFRESH_TOKEN','OA Refresh Token (자동 로테이션 저장)',env.refreshToken],
+    ['ZALO_ZNS_TEMPLATE_ID','ZNS 승인 템플릿 ID (ZNS 모드 시 선택)',env.znsTemplateId]
+  ];
+  const guide=el('div','note');guide.style.marginTop='10px';guide.style.lineHeight='1.6';
+  guide.innerHTML='<b>Zalo API 구매 후 개통 3단계 (코드 수정 불필요)</b><br>'
+    +'1) Cloud Run 환경변수(또는 .env)에 위 4개 키 등록 후 배포 스크립트 실행<br>'
+    +'2) <b>계정 관리</b>에서 사내 팀원별 전화번호 또는 Zalo User ID 입력<br>'
+    +'3) 왼쪽 <b>시뮬레이션 모드</b> 체크 해제 후 [알림 설정 저장] -> [테스트 알림 실행]';
+  R.append(sec('Zalo API 개통 준비 체크리스트',[
+    dTable(['환경변수','용도','상태'],chkRows.map(([k,desc,ok])=>({cells:[[el('span','mono',k)],[desc],[dTag(ok?'등록됨':'미등록',ok?'ok':'')]]}))),
+    guide
+  ],'v4 OAuth Refresh Token 자동 갱신 지원'));
+
+  // 4) 최근 발송 · 시뮬레이션 로그
+  wrap.append(sec('최근 알림 발송 · 시뮬레이션 기록 (최대 50건)',
+    logs.length
+      ? dTable(['시각 (VN)','이벤트','채널','수신 대상','상태','내용 / 사유',''],logs.map(x=>{
+          const stInfo=D_NOTIFY_ST[x.status]||[x.status||'기록',''];
+          const brief=(x.title||'')+(x.error?' ('+x.error+')':'');
+          const cBtn=dBtn('문구 복사','icon',e=>{e.stopPropagation();dCopy(x.body||x.title,'알림 원문을 복사했습니다.')});
+          return {cells:[
+            [x.at||'-'],
+            [x.eventLabel||x.eventType],
+            [D_NOTIFY_CH[x.channel]||x.channel],
+            [x.recipient||'-'],
+            [dTag(stInfo[0],stInfo[1])],
+            [brief.slice(0,90),x.body?x.body.split('\n').slice(1,3).join(' · ').slice(0,110):''],
+            [cBtn]
+          ]};
+        }))
+      : el('div','note','아직 알림 기록이 없습니다. 위 [테스트 알림 실행]을 누르거나 협의 요청을 보내면 기록됩니다.'),
+    '자동 집계 스케줄: 평일·토 08:30(일일) · 매주 월 08:00(주간)'));
+}
+
 /* ---------- T017 관리자: 리비전 로그 (output/back/API_REVLOG.md 6절) ----------
    차수 · 변경 내용 = 화면 저장소의 revisions.json, 차수별 운영 메모 · 가동 서버 표기 = 서버 rev_list (관리자만).
    모든 글은 텍스트 노드로만 그린다 (innerHTML 금지). 메모 저장 = rev_note_save (판 rev 필수, STALE 이면 서버 메모를 보여 주고 확인 뒤 다시 저장).
@@ -4662,7 +4836,7 @@ function dKeyForm(k,ext){
   if(dWinBusy())return;
   const gen=++D_WIN.gen;let renewing=false,f0='',mode=k?'read':'edit',issued=false,f=null;
   const K=DS.keys||{keys:[]},today=K.today||dToday(),accMode=dIsAccMode(K),me=k&&(k.me||(typeof PERMS!=='undefined'&&PERMS&&k.uid&&k.uid===PERMS.uid));
-  let nm=null,lid=null,og=null,rl=null,ex=null,sb=null,ss=null,F={},pw=null,out=el('div');
+  let nm=null,lid=null,og=null,rl=null,ex=null,ph=null,zid=null,sb=null,ss=null,F={},pw=null,out=el('div');
   /* T004 · T013(C-13 · C-14): 공통 창 틀. 기존 항목(k)는 읽기 보기 먼저 -> 머리줄 [고치기]. 발급 뒤 입력칸 전부 잠금(안내 문구 복사는 유지) */
   const ctl=uiWin({id:'dform',title:k?(accMode?'계정 · ':'열쇠 · ')+k.name:(ext?(accMode?'외부 계정 발급':'외부 열쇠 발급'):(accMode?'사내 계정 발급':'사내 열쇠 발급')),cls:'uiw-narrow',ro:mode==='read',saveText:k?'저장':'발급',onSave:()=>save(),
     isDirty:()=>mode==='edit'&&!issued&&!!f&&uiSnap(f)!==f0,lock:()=>renewing,onClose:dWinClosed});ctl._gen=gen;ctl._h.title='';
@@ -4730,8 +4904,9 @@ function dKeyForm(k,ext){
       if(accMode)rows.push(['loginId','로그인 ID',k.loginId||'(미전환)']);
       rows.push(['org','소속',k.org||(ext?'외부':'사내')],
         ['role','역할',k.role+(D_ROLE_HELP[k.role]?' ('+D_ROLE_HELP[k.role]+')':'')],
-        ['expiry','만료일',k.expiry||'기한 없음'],
-        ['sites','도서 현장',sitesStr||(ext?'지정 필요':'전체'),true]);
+        ['expiry','만료일',k.expiry||'기한 없음']);
+      if(accMode&&!ext)rows.push(['phone','전화번호 (Zalo ZNS)',k.phone||'-'],['zaloUserId','Zalo User ID (OA)',k.zaloUserId||'-']);
+      rows.push(['sites','도서 현장',sitesStr||(ext?'지정 필요':'전체'),true]);
       if(!ext&&k.role!=='관리자')rows.push(['parts','편집 파트 (프로젝트 관리)',partsStr||'-',true]);
       rows.push(['status','상태',k.status+(ks&&ks!==k.status?' ('+ks+')':'')]);
       rows.push(['last','최근 접속',lastStr||'접속 기록 없음']);
@@ -4752,6 +4927,12 @@ function dKeyForm(k,ext){
     ex=el('input');ex.type='date';ex.disabled=!!me;
     if(k)ex.value=k.expiry||'';else if(ext){const d=new Date(day(today)*864e5);d.setUTCMonth(d.getUTCMonth()+6);ex.value=d.toISOString().slice(0,10)}
     fld('expiry','만료일'+(ext?' <i>*</i>':''),ex,false,ext?'기본 6개월. 계약 기간에 맞추세요.':'비우면 기한 없음');
+    if(accMode&&!ext){
+      ph=el('input');ph.type='tel';ph.value=k?(k.phone||''):'';ph.placeholder='예: 090-123-4567';
+      fld('phone','전화번호 (Zalo ZNS용 · 선택)',ph,false,'베트남 번호 09x 또는 84x. Zalo ZNS 연동 시 사용합니다.');
+      zid=el('input');zid.value=k?(k.zaloUserId||''):'';zid.placeholder='Zalo OA 팔로워 User ID (추후 입력)';
+      fld('zaloUserId','Zalo User ID (OA 1:1용 · 선택)',zid,false,'Zalo OA 개통 후 수신자 User ID를 입력하면 1:1 자동 알림이 발송됩니다.');
+    }
     // 현장
     const cur=new Set((Array.isArray(k&&k.sites)?k.sites:String(k?k.sites:'').split(',')).map(x=>String(x).trim()).filter(Boolean));
     sb=el('div','dchk dsitechk');const sites=dSites();
@@ -4783,7 +4964,9 @@ function dKeyForm(k,ext){
     if(accMode&&!k&&!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(loginIdVal))return {ok:false,error:'로그인 ID는 영문 소문자 · 숫자로 시작하고 3~40자여야 합니다.',field:lid};
     if(ext&&!sites.length)return {ok:false,error:'볼 수 있는 현장을 하나 이상 고르세요.',field:sb.querySelector('input')};
     if(ext&&!item.expiry)return {ok:false,error:'만료일을 정하세요.',field:ex};
-    const pay=accMode?{uid:k?k.uid:'',loginId:loginIdVal,name:item.name,org:item.org,role:item.role,expiry:item.expiry,status:item.status,sites:sites,parts:partsArr}:{item:item};
+    const phoneVal=ph?ph.value.trim():'';
+    const zaloUidVal=zid?zid.value.trim():'';
+    const pay=accMode?{uid:k?k.uid:'',loginId:loginIdVal,name:item.name,org:item.org,role:item.role,expiry:item.expiry,status:item.status,sites:sites,parts:partsArr,phone:phoneVal,zaloUserId:zaloUidVal}:{item:item};
     try{const tKs=performance.now();const r=await api('d_key_save',pay,{flow:'응답 대기 작업 ('+(accMode?'계정':'열쇠')+' 저장)'});DS.keysAt=0;DS.keysP=null;const view=Object.assign({},item,{sites:sites.join(', ')});
       if(typeof perfFlow==='function'){const ms=Math.round(performance.now()-tKs);perfFlow('응답 대기 작업 ('+(accMode?'계정':'열쇠')+' 저장)',1,ms,ms,item.name,ms)}
       DS.formRender=true;
