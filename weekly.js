@@ -599,7 +599,7 @@
       svg += `<text x="${xAt(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--muted)">${lb}</text>`;
     });
     // Series lines + dots
-    series.forEach((sr) => {
+    series.forEach((sr, sIdx) => {
       const pts = [];
       sr.values.forEach((v, i) => {
         if (v != null && Number.isFinite(Number(v))) pts.push({ x: xAt(i), y: yAt(v), v: Number(v), i });
@@ -610,7 +610,8 @@
       pts.forEach((p, idx) => {
         svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${sr.color}" stroke="var(--surface)" stroke-width="1.5"><title>${sr.name} (${labels[p.i]}): ${p.v}%</title></circle>`;
         if (pts.length <= 8 || idx === pts.length - 1) {
-          svg += `<text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${sr.color}">${p.v}%</text>`;
+          const dy = sIdx === 0 ? -9 : 15;
+          svg += `<text x="${p.x.toFixed(1)}" y="${(p.y + dy).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${sr.color}">${p.v}%</text>`;
         }
       });
     });
@@ -686,8 +687,11 @@
       leg.innerHTML = '<span><i style="background:#14213a;border-top:2px dashed #14213a"></i>공기경과율 (%)</span>'
         + '<span><i style="background:#2563eb"></i>실적 공정율 (%)</span>';
       const svgBox = h('div', 'wr-svgbox');
+      const maxVal = Math.max(10, ...active.points.flatMap((p) => [Number(p.elapsedPct || 0), Number(p.progressPct || 0)]));
+      const yMaxAuto = maxVal <= 15 ? 20 : maxVal <= 40 ? 50 : 100;
       svgBox.innerHTML = buildSvgLineChart({
         labels: active.points.map((p) => p.week.slice(5)),
+        yMax: yMaxAuto,
         series: [
           { name: '공기경과율', color: '#475569', dash: '6,4', width: 2, values: active.points.map((p) => p.elapsedPct) },
           { name: '실적 공정율', color: '#2563eb', width: 3, values: active.points.map((p) => p.progressPct) },
