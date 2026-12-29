@@ -67,7 +67,7 @@
   }
 
   async function publicApi(action, payload) {
-    const base = (window.BOARD_CONFIG && (window.BOARD_CONFIG.API_URL || window.BOARD_CONFIG.URL)) || '';
+    const base = window.DECV_API || (typeof API !== 'undefined' && API) || (window.BOARD_CONFIG && (window.BOARD_CONFIG.API_URL || window.BOARD_CONFIG.URL)) || '';
     if (!base) throw new Error('API 주소 설정(config.js)이 없습니다.');
     const res = await fetch(base, {
       method: 'POST',
