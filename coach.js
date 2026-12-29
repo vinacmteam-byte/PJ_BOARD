@@ -69,10 +69,22 @@
       const r = out[idx];
       if (typeof canPart === 'function' && !canPart(r.part)) continue;
       if (ch.newS && ch.newE && ch.newS <= ch.newE) {
-        r.s = ch.newS;
-        r.e = ch.newE;
-        r.delay = 0;
-        r.move = 0;
+        let ns = ch.newS;
+        let ne = ch.newE;
+        if (typeof C !== 'undefined' && typeof safeDay(ns) === 'number' && !isNaN(safeDay(ns)) && !isNaN(safeDay(ne))) {
+          ns = safeIso(C.next(safeDay(ns)));
+          ne = r.status && String(r.status).indexOf('마일스톤') === 0 ? ns : safeIso(C.prev(safeDay(ne)));
+          if (ne < ns) ne = ns;
+        } else if (r.status && String(r.status).indexOf('마일스톤') === 0) {
+          ne = ns;
+        }
+        // Only reset delay/move when dates actually changed so deps-only updates preserve baseline shift tracking
+        if (ns !== r.s || ne !== r.e) {
+          r.s = ns;
+          r.e = ne;
+          r.delay = 0;
+          r.move = 0;
+        }
       }
       if (Array.isArray(ch.newDeps)) {
         r.deps = ch.newDeps.map((d) => `${d.id} ${d.type || 'FS'}`).join('; ');
@@ -139,7 +151,7 @@
         e: safeIso(t.e),
         forecastS: safeIso(r.s),
         forecastE: safeIso(r.e),
-        dur: Number(r.D || r.dur || 1),
+        dur: t.kind === 'ms' ? 0 : Number(r.D || r.dur || 1),
         late: Boolean(r.late),
         endShift: Number(r.endShift || 0),
         p: t.p || '',
@@ -225,7 +237,7 @@
         COACH.error = (e && e.message) || 'AI 일정 분석에 실패했습니다.';
       } finally {
         COACH.loading = false;
-        renderDialog(dlg);
+        if (dlg.isConnected && dlg.open) renderDialog(dlg);
       }
     };
 
@@ -379,16 +391,18 @@
         );
 
         const tdAfter = h('td', 'coach-td-date');
-        const nextS = ch.newS || safeIso(br.s);
-        const nextE = ch.newE || safeIso(br.e);
+        const simS = (isOn && sr && Number.isFinite(sr.s)) ? safeIso(sr.s) : (ch.newS || safeIso(br.s));
+        const simE = (isOn && sr && Number.isFinite(sr.e)) ? safeIso(sr.e) : (ch.newE || safeIso(br.e));
         const showDeps = Array.isArray(ch.newDeps) ? fmtDeps(ch.newDeps) : fmtDeps(st ? st.deps : bt.deps);
+        const depInfluenced = isOn && ch.newS && ch.newE && (simS !== ch.newS || simE !== ch.newE);
         tdAfter.append(
-          h('div', 'mono coach-after-dt', `${shortMd(nextS)} ~ ${shortMd(nextE)}`),
+          h('div', 'mono coach-after-dt', `${shortMd(simS)} ~ ${shortMd(simE)}`),
           h('div', 'note', `선행: ${showDeps}`),
+          depInfluenced ? h('span', 'coach-pill warn', `선행 영향 반영 (제안 ${shortMd(ch.newS)}~${shortMd(ch.newE)})`) : document.createTextNode(''),
           ch.moveBeforeId ? h('span', 'coach-pill info', `순서 -> ${ch.moveBeforeId} 앞`) : document.createTextNode('')
         );
 
-        // Dual Mini-Gantt Bar (Upper: Before gray/red, Lower: After blue/green)
+        // Dual Mini-Gantt Bar (Upper: Before gray/red, Lower: After accent)
         const tdG = h('td', 'coach-td-gantt');
         const gBox = h('div', 'coach-gantt');
         const tdX = pct(TODAY);
@@ -401,12 +415,12 @@
         bBar.style.width = `${Math.max(2.5, pct(br.e + 1) - pct(br.s))}%`;
         bBar.title = `당초: ${safeIso(br.s)} ~ ${safeIso(br.e)}`;
 
-        const aS = Number.isFinite(safeDay(nextS)) ? safeDay(nextS) : (sr ? sr.s : br.s);
-        const aE = Number.isFinite(safeDay(nextE)) ? safeDay(nextE) : (sr ? sr.e : br.e);
+        const aS = Number.isFinite(safeDay(simS)) ? safeDay(simS) : br.s;
+        const aE = Number.isFinite(safeDay(simE)) ? safeDay(simE) : br.e;
         const aBar = h('span', 'coach-bar after' + (isOn ? '' : ' dim'));
         aBar.style.left = `${pct(aS)}%`;
         aBar.style.width = `${Math.max(2.5, pct(aE + 1) - pct(aS))}%`;
-        aBar.title = `조정 제안: ${safeIso(aS)} ~ ${safeIso(aE)}`;
+        aBar.title = `조정 결과: ${safeIso(aS)} ~ ${safeIso(aE)}`;
         gBox.append(bBar, aBar);
         tdG.append(gBox);
 
@@ -421,9 +435,8 @@
       body.append(tblWrap);
 
       const leg = h('div', 'coach-leg note');
-      leg.innerHTML = '<span><i class="coach-sw before"></i>당초 일정 (위쪽)</span>'
-        + '<span><i class="coach-sw after"></i>AI 조정 제안 (아래쪽)</span>'
-        + '<span><i class="coach-sw today"></i>오늘 기준선</span>';
+      const mkLeg = (cls, txt) => { const s = h('span'); s.append(h('i', 'coach-sw ' + cls), document.createTextNode(txt)); return s; };
+      leg.append(mkLeg('before', '당초 일정 (위쪽)'), mkLeg('after', '조정 결과 (아래쪽)'), mkLeg('today', '오늘 기준선'));
       body.append(leg);
     }
 

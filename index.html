@@ -524,7 +524,7 @@ dialog.gs-dlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 .wr-pbadge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:var(--ink)}
 .wr-grid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:start}
-@media (max-width:900px){.wr-grid{grid-template-columns:1fr}}
+@media (max-width:900px){.wr-grid{grid-template-columns:minmax(0,1fr)}}
 .wr-nav{padding:10px;display:flex;flex-direction:column;gap:4px}
 .wr-navh{font-size:12px;font-weight:700;color:var(--muted);padding:4px 6px 8px}
 .wr-sitem{width:100%;text-align:left;border:1px solid transparent;border-radius:8px;padding:8px 10px;background:transparent;display:flex;flex-direction:column;gap:2px;white-space:normal}
@@ -572,7 +572,39 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-toast{font-size:12.5px;padding:5px 12px;border-radius:6px;background:var(--done-soft);color:var(--done);font-weight:600}
 .wr-toast.bad{background:var(--late-soft);color:var(--late)}
 .wr-grid.wr-portal{grid-template-columns:224px minmax(0,1fr);gap:14px}
-@media (max-width:900px){.wr-grid.wr-portal{grid-template-columns:1fr}}
+.wr-navwrap{min-width:0}
+.wr-mob-nav{display:none}
+@media (max-width:900px){
+  .wr-grid.wr-portal{grid-template-columns:minmax(0,1fr);gap:10px}
+  .wr-wrap{padding:10px 10px 28px}
+  .wr-open-bar{padding:8px 12px;gap:6px 10px}
+  .wr-open-bar h1{font-size:15px}
+  .wr-open-bar .wr-authorbox{flex:1 1 auto}
+  .wr-open-bar .wr-authorbox input{flex:1;min-width:110px;width:auto}
+  .wr-nav.wr-navy{display:none}
+  .wr-mob-nav{display:block;border:1px solid #0e3046;border-radius:8px;background:#123c56;color:#e8f2f8;overflow:hidden}
+  .wr-mob-sum{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:13.5px;font-weight:700;cursor:pointer;list-style:none}
+  .wr-mob-sum::-webkit-details-marker{display:none}
+  .wr-mob-sum::after{content:"▾";font-size:12px;opacity:.85}
+  .wr-mob-nav[open] .wr-mob-sum::after{content:"▴"}
+  .wr-mob-cur{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wr-mob-st{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.16);color:#e2e8f0;flex:none}
+  .wr-mob-st.ok{background:#16a34a;color:#fff}
+  .wr-mob-st.dirty{background:#2563eb;color:#fff}
+  .wr-mob-cnt{font-size:11.5px;color:#9ec4dc;flex:none}
+  .wr-mob-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:0 10px 10px}
+  .wr-mob-grp{grid-column:1/-1;font-size:11px;font-weight:700;color:#8bb9d4;padding-top:4px;border-top:1px solid rgba(255,255,255,.12)}
+  .wr-mob-grp:first-child{border-top:0;padding-top:0}
+  .wr-mob-btn{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:6px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#e8f2f8;font-size:12.5px;font-weight:600;text-align:left;min-width:0}
+  .wr-mob-btn.on{background:#fff;color:#123c56;border-color:#fff}
+  .wr-mob-btn.done:not(.on){border-left:3px solid #34d399}
+  .wr-mob-btn.dirty:not(.on){border-left:3px solid #60a5fa}
+  .wr-ed{min-width:0;padding:12px}
+  .wr-kpi-body{min-width:0;padding:8px}
+  .wr-kpi-det .dtwrap{max-width:100%;overflow-x:auto}
+  .wr-edh button{flex:1 1 auto}
+  .wr-stpill{white-space:normal}
+}
 .wr-nav.wr-navy{background:#123c56;border-color:#0e3046;color:#e6f0f6;padding:12px 10px;gap:5px;position:sticky;top:10px}
 .wr-nav.wr-navy .wr-navh{color:#9ec4dc;display:flex;align-items:center;justify-content:space-between;padding:2px 4px 8px;border-bottom:1px solid rgba(255,255,255,.15);margin-bottom:4px}
 .wr-nav-grp{font-size:11px;font-weight:700;letter-spacing:.04em;color:#8bb9d4;padding:8px 6px 2px;margin-top:4px;border-top:1px solid rgba(110,185,120,.38)}
@@ -640,6 +672,7 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .coach-btn{background:#2e1f4a!important;color:#ddd6fe!important;border-color:#8b5cf6!important}
 }
+:root[data-theme="dark"] .coach-btn{background:#2e1f4a!important;color:#ddd6fe!important;border-color:#8b5cf6!important}
 dialog.coach-dlg{width:min(1140px,calc(100vw - 24px));max-height:88vh;padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 24px 60px rgba(0,0,0,.3);display:none;flex-direction:column;overflow:hidden}
 dialog.coach-dlg[open]{display:flex}
 dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
@@ -668,12 +701,14 @@ dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .coach-summary{background:#1f1933;color:#ede9fe;border-color:#5b21b6}
 }
+:root[data-theme="dark"] .coach-summary{background:#1f1933;color:#ede9fe;border-color:#5b21b6}
 .coach-stxt{margin:0;font-size:13px;line-height:1.5;font-weight:500}
 .coach-chips{display:flex;flex-wrap:wrap;gap:6px}
 .coach-schip{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(109,40,217,.12);color:#5b21b6}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .coach-schip{background:rgba(167,139,250,.18);color:#ddd6fe}
 }
+:root[data-theme="dark"] .coach-schip{background:rgba(167,139,250,.18);color:#ddd6fe}
 .coach-risks{font-size:12px;color:var(--push);display:flex;flex-direction:column;gap:2px}
 .coach-twrap{overflow:auto;border:1px solid var(--rule);border-radius:10px}
 .coach-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
@@ -689,6 +724,10 @@ dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
 .coach-pill.bad{background:var(--late-soft);color:var(--late)}
 .coach-pill.warn{background:var(--push-soft);color:var(--push)}
 .coach-pill.info{background:#ede9fe;color:#6d28d9}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .coach-pill.info{background:#2e1f4a;color:#ddd6fe}
+}
+:root[data-theme="dark"] .coach-pill.info{background:#2e1f4a;color:#ddd6fe}
 .coach-td-gantt{min-width:210px}
 .coach-gantt{position:relative;height:30px;background:var(--bg);border:1px solid var(--rule);border-radius:6px;overflow:hidden}
 .coach-tdline{position:absolute;top:0;bottom:0;width:1.5px;background:var(--late);z-index:2;opacity:.85}
@@ -696,7 +735,7 @@ dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
 .coach-bar.before{top:4px;background:#94a3b8;opacity:.75}
 .coach-bar.before.late{background:var(--late)}
 .coach-bar.before.push{background:var(--push)}
-.coach-bar.after{bottom:4px;background:#2563eb}
+.coach-bar.after{bottom:4px;background:var(--accent)}
 .coach-bar.after.dim{opacity:.25}
 .coach-td-why{min-width:190px}
 .coach-badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--accent-soft);color:var(--accent);margin-bottom:3px}
@@ -705,7 +744,7 @@ dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
 .coach-leg span{display:inline-flex;align-items:center;gap:5px}
 .coach-sw{display:inline-block;width:16px;height:7px;border-radius:2px}
 .coach-sw.before{background:#94a3b8}
-.coach-sw.after{background:#2563eb}
+.coach-sw.after{background:var(--accent)}
 .coach-sw.today{width:2px;height:12px;background:var(--late)}
 .coach-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 18px;border-top:1px solid var(--rule);background:var(--bg)}
 .wr-leg{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-bottom:6px}
@@ -722,8 +761,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12290925">
-<link rel="stylesheet" href="lessons.css?v=12290925">
+<link rel="stylesheet" href="design.css?v=12291040">
+<link rel="stylesheet" href="lessons.css?v=12291040">
 </head>
 <body class="home">
 <div class="top">
@@ -4667,12 +4706,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12290925"></script>
-<script src="wizard.js?v=12290925"></script>
-<script src="lessons.js?v=12290925"></script>
-<script src="field.js?v=12290925"></script>
-<script src="search.js?v=12290925"></script>
-<script src="weekly.js?v=12290925"></script>
-<script src="coach.js?v=12290925"></script>
+<script src="design.js?v=12291040"></script>
+<script src="wizard.js?v=12291040"></script>
+<script src="lessons.js?v=12291040"></script>
+<script src="field.js?v=12291040"></script>
+<script src="search.js?v=12291040"></script>
+<script src="weekly.js?v=12291040"></script>
+<script src="coach.js?v=12291040"></script>
 </body>
 </html>

@@ -26,6 +26,7 @@
     agendaCounts: null,
     authorName: '',
     dirtyMap: {}, // secKey -> true when edited in current view
+    draftMap: {}, // secKey -> { actualText, planText, blocks, prog, photos, commonKpi } preserved across tab switches
   };
 
   try { WR.authorName = localStorage.getItem('decv_wr_author') || ''; } catch (_) {}
@@ -201,6 +202,7 @@
       WR.headcountCols = Array.isArray(d.headcountColumns) ? d.headcountColumns : [];
       WR.curWeek = WR.report ? WR.report.weekStart : '';
       WR.dirtyMap = {};
+      WR.draftMap = {};
       if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
         WR.selKey = WR.sections[0].key;
       }
@@ -272,6 +274,7 @@
     if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
     WR.isAdmin = !!d.isAdmin;
     WR.dirtyMap = {};
+    WR.draftMap = {};
     if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
       WR.selKey = WR.sections[0].key;
     }
@@ -442,6 +445,42 @@
         else navigator.clipboard.writeText(link);
       };
 
+      const pendingSecs = WR.sections.filter((s) => s.status !== '완료' || s.carriedOver);
+      const bNudge = h('button', '', pendingSecs.length ? `미작성 독촉 복사 (${pendingSecs.length}곳)` : '전체 작성 완료');
+      bNudge.type = 'button';
+      bNudge.disabled = !WR.report || !pendingSecs.length || !!WR.report.isLocked;
+      bNudge.title = '미작성 부서 · 현장 목록과 오픈 작성 링크를 Zalo 공지용으로 복사합니다.';
+      bNudge.onclick = () => {
+        const wEnd = WR.report.weekEnd || addDays(WR.report.weekStart, 4);
+        const nStart = addDays(WR.report.weekStart, 7);
+        const nEnd = addDays(wEnd, 7);
+        const grpOrder = ['본사', '법인', '현장', '공통'];
+        const byGrp = {};
+        pendingSecs.forEach((s) => {
+          const sc = schemaFor(s.key);
+          const g = (sc && sc.group) || '공통';
+          (byGrp[g] = byGrp[g] || []).push(s.name);
+        });
+        const grpLines = grpOrder.filter((g) => byGrp[g] && byGrp[g].length).map((g) => `- ${g}: ${byGrp[g].join(', ')}`);
+        const u = new URL(location.href);
+        u.search = '?wr=weekly';
+        u.hash = '';
+        const msg = [
+          '[DECV 주간업무보고 작성 요청]',
+          `대상 주차: 실적 ${fmtMdRange(WR.report.weekStart, wEnd)} / 계획 ${fmtMdRange(nStart, nEnd)}`,
+          `진행 현황: ${WR.sections.length - pendingSecs.length}/${WR.sections.length} 완료 (미작성 ${pendingSecs.length}곳)`,
+          '',
+          '미작성 구역:',
+          ...grpLines,
+          '',
+          '작성 링크 (로그인 불필요):',
+          u.toString(),
+          '* 본인 구역 선택 후 우측 상단 [작성자] 이름 입력 -> [저장 · 작성완료] 클릭 부탁드립니다.',
+        ].join('\n');
+        if (typeof copyText === 'function') copyText(msg, `미작성 ${pendingSecs.length}곳 독촉 메시지를 복사했습니다. Zalo 공지방에 붙여 넣어 주세요.`);
+        else navigator.clipboard.writeText(msg);
+      };
+
       const bNew = h('button', '', '+ 새 주차 생성');
       bNew.type = 'button';
       bNew.onclick = () => openCreateWeekModal();
@@ -464,7 +503,7 @@
         }
       };
 
-      bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'), bLink);
+      bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'), bLink, bNudge);
 
       if (WR.isAdmin && WR.report) {
         if (!WR.report.openActive) {
@@ -517,16 +556,45 @@
     // 2-pane wireframe layout: Left grouped navy sidebar + Right workspace
     const grid = h('div', 'wr-grid wr-portal');
 
-    // --- Left Sidebar (grouped exactly like wireframe: 본사 / 법인 / 현장 / 공통) ---
+    // --- Left Sidebar (desktop >900px) + Collapsible Switcher (mobile <=900px) ---
+    const navWrap = h('div', 'wr-navwrap');
     const nav = h('div', 'dbox wr-nav wr-navy');
-    const doneTotal = WR.sections.filter((s) => s.status === '완료').length;
+    const doneTotal = WR.sections.filter((s) => s.status === '완료' && !s.carriedOver).length;
     const navH = h('div', 'wr-navh');
     navH.append(h('span', '', '부서 · 현장 바로가기'), h('b', 'mono', `${doneTotal}/${WR.sections.length}`));
     nav.append(navH);
 
+    const secStatusLabel = (s) => {
+      if (WR.dirtyMap[s.key]) return '수정됨';
+      if (s.status === '완료' && !s.carriedOver) return '완료';
+      return '미작성';
+    };
+    const mobDet = h('details', 'wr-mob-nav');
+    const mobSum = h('summary', 'wr-mob-sum');
+    mobSum.append(
+      h('span', 'wr-mob-cur', `${schema.group ? schema.group + ' · ' : ''}${sec.name}`),
+      h('span', 'wr-mob-st ' + (WR.dirtyMap[sec.key] ? 'dirty' : (sec.status === '완료' && !sec.carriedOver ? 'ok' : '')), secStatusLabel(sec)),
+      h('span', 'grow'),
+      h('span', 'mono wr-mob-cnt', `${doneTotal}/${WR.sections.length} 완료`)
+    );
+    const mobGrid = h('div', 'wr-mob-grid');
+    mobDet.append(mobSum, mobGrid);
+
     const groups = ['본사', '법인', '현장', '공통'];
     const secByKey = new Map(WR.sections.map((s) => [s.key, s]));
     const orderedKeys = WR.schema.length ? WR.schema.map((x) => x.key) : WR.sections.map((x) => x.key);
+
+    let captureDraft = () => {};
+
+    const switchSection = (nextKey, fromMobile) => {
+      if (nextKey !== sec.key && WR.dirtyMap[sec.key]) captureDraft();
+      WR.selKey = nextKey;
+      renderWeekly();
+      if (fromMobile) {
+        const edEl = document.querySelector('#wr-root .wr-ed');
+        if (edEl && edEl.scrollIntoView) edEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
 
     groups.forEach((grp) => {
       const grpItems = orderedKeys
@@ -534,6 +602,8 @@
         .filter((x) => x.s && ((x.sc && x.sc.group) || '공통') === grp);
       if (!grpItems.length) return;
       nav.append(h('div', 'wr-nav-grp', grp));
+      const mobGrp = h('div', 'wr-mob-grp', grp);
+      mobGrid.append(mobGrp);
       grpItems.forEach(({ s }) => {
         const isDone = s.status === '완료' && !s.carriedOver;
         const isDirty = !!WR.dirtyMap[s.key];
@@ -544,17 +614,26 @@
         top.append(h('span', 'wr-sname', s.name), chk);
         const meta = [];
         if (s.type === 'site' && s.progressPct != null) meta.push(`공정 ${s.progressPct}%`);
-        if (isDone && s.updatedBy) meta.push(s.updatedBy);
+        if (isDirty) meta.push('수정 중 (미저장)');
+        else if (isDone && s.updatedBy) meta.push(s.updatedBy);
         else if (s.carriedOver || s.status === '미작성') meta.push('전주 이월 (미작성)');
         else if (s.updatedBy) meta.push(s.updatedBy);
         item.append(top, h('div', 'wr-smeta', meta.join(' · ')));
-        item.onclick = () => {
-          WR.selKey = s.key;
-          renderWeekly();
-        };
+        item.onclick = () => switchSection(s.key, false);
         nav.append(item);
+
+        const mItem = h('button', 'wr-mob-btn' + (s.key === sec.key ? ' on' : '') + (isDone ? ' done' : '') + (isDirty ? ' dirty' : ''));
+        mItem.type = 'button';
+        mItem.append(h('span', '', s.name), h('span', 'wr-chk' + (isDone ? ' ok' : isDirty ? ' dirty' : ''), isDone ? '✓' : isDirty ? '●' : ''));
+        mItem.onclick = () => { mobDet.open = false; switchSection(s.key, true); };
+        mobGrid.append(mItem);
       });
     });
+
+    navWrap.append(mobDet, nav);
+
+    // Load unsaved draft if user edited this section earlier before switching tabs!
+    const draft = WR.draftMap[sec.key] || null;
 
     // --- Right Workspace Panel ---
     const isInitiallyMuted = (sec.carriedOver || sec.status === '미작성') && !WR.dirtyMap[sec.key];
@@ -593,7 +672,7 @@
     edHead.append(titleBox, h('span', 'grow'), bCopyPlan, bNoChange, bRev, bSave);
     ed.append(edHead);
 
-    // Local editing state helpers -> switch muted gray to crisp dark + blue border on first keystroke!
+    // Local editing state helpers -> switch muted gray to crisp dark + blue border & snapshot draft!
     const textareas = [];
     const markEditing = () => {
       if (isReadOnly) return;
@@ -606,6 +685,7 @@
         ta.classList.remove('is-muted', 'is-done');
         ta.classList.add('is-editing');
       });
+      captureDraft();
     };
 
     // --- Collapsible Previous Week Original Comparison (DEFAULT COLLAPSED -> zero wasted height!) ---
@@ -624,7 +704,9 @@
     // --- Shared 공통 (매출 · 인원 현황) Editor for 본사기획 & 본사재무 ---
     let kpiState = null;
     if (schema.hasCommonKpi) {
-      kpiState = JSON.parse(JSON.stringify(WR.report.commonKpi || {}));
+      kpiState = (draft && draft.commonKpi)
+        ? JSON.parse(JSON.stringify(draft.commonKpi))
+        : JSON.parse(JSON.stringify(WR.report.commonKpi || {}));
       if (!kpiState.sales) kpiState.sales = { contract: {}, service: {} };
       if (!kpiState.headcount) kpiState.headcount = { ko: {}, vn: {} };
 
@@ -757,15 +839,15 @@
         l.append(inp);
         return { wrap: l, inp };
       };
-      const fElDays = mkNum('경과일 (일)', sec.elapsedDays, '1');
-      const fTotDays = mkNum('전체공기 (일)', sec.totalDays, '1');
-      const fElPct = mkNum('공기경과율 (%)', sec.elapsedPct, '0.01');
-      const fPrPct = mkNum('실적 공정률 (%)', sec.progressPct, '0.01');
+      const fElDays = mkNum('경과일 (일)', draft && draft.prog ? draft.prog.elapsedDays : sec.elapsedDays, '1');
+      const fTotDays = mkNum('전체공기 (일)', draft && draft.prog ? draft.prog.totalDays : sec.totalDays, '1');
+      const fElPct = mkNum('공기경과율 (%)', draft && draft.prog ? draft.prog.elapsedPct : sec.elapsedPct, '0.01');
+      const fPrPct = mkNum('실적 공정률 (%)', draft && draft.prog ? draft.prog.progressPct : sec.progressPct, '0.01');
       pbox.append(fElDays.wrap, fTotDays.wrap, fElPct.wrap, fPrPct.wrap);
       let fPlanEl = null, fPlanPr = null;
       if (schema.hasPlanProgress) {
-        fPlanEl = mkNum('차주 공기경과율 (%)', sec.planElapsedPct, '0.01');
-        fPlanPr = mkNum('차주 목표 공정률 (%)', sec.planProgressPct, '0.01');
+        fPlanEl = mkNum('차주 공기경과율 (%)', draft && draft.prog ? draft.prog.planElapsedPct : sec.planElapsedPct, '0.01');
+        fPlanPr = mkNum('차주 목표 공정률 (%)', draft && draft.prog ? draft.prog.planProgressPct : sec.planProgressPct, '0.01');
         pbox.append(fPlanEl.wrap, fPlanPr.wrap);
       }
       const autoEl = () => {
@@ -812,7 +894,7 @@
 
     if (schema.blocks && schema.blocks.length) {
       blockEditors = {};
-      const blkData = (sec.extra && sec.extra.blocks) ? sec.extra.blocks : {};
+      const blkData = (draft && draft.blocks) ? draft.blocks : ((sec.extra && sec.extra.blocks) ? sec.extra.blocks : {});
       schema.blocks.forEach((b) => {
         const card = h('div', 'wr-blk');
         card.append(h('div', 'wr-blkh', `${b.label} (엑셀 고정 ${b.maxLines}줄)`));
@@ -828,8 +910,10 @@
     } else {
       const cols = h('div', 'wr-cols2');
       const maxL = schema.maxLines || 20;
-      const aEd = makeTaWithCounter(actRangeLb, sec.actualText, maxL, Math.min(Math.max(12, maxL), 18));
-      const pEd = makeTaWithCounter(plnRangeLb, sec.planText, maxL, Math.min(Math.max(12, maxL), 18));
+      const aVal = draft && draft.actualText !== undefined ? draft.actualText : sec.actualText;
+      const pVal = draft && draft.planText !== undefined ? draft.planText : sec.planText;
+      const aEd = makeTaWithCounter(actRangeLb, aVal, maxL, Math.min(Math.max(12, maxL), 18));
+      const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18));
       cols.append(aEd.box, pEd.box);
       ed.append(cols);
       singleEditors = { actual: aEd, plan: pEd };
@@ -857,12 +941,42 @@
 
     // --- Bottom Photo Strip (only for 4 sites [4 slots] & 법인 흥옌 [2 map slots]) ---
     const slotDefs = Array.isArray(schema.photoSlots) ? schema.photoSlots : [];
+    const basePhotos = (draft && Array.isArray(draft.photos)) ? draft.photos : (sec.photos || []);
     const curPhotos = slotDefs.map((sd) => {
-      const found = (sec.photos || []).find((p) => Number(p.slot) === sd.slot) || (sec.photos || [])[sd.slot];
+      const found = basePhotos.find((p) => Number(p.slot) === sd.slot) || basePhotos[sd.slot];
       return found
         ? Object.assign({}, found, { slot: sd.slot })
         : { id: `tpl_${sec.key}_${sd.slot}`, slot: sd.slot, driveFileId: '', templateDefault: true, caption: sd.label, fileName: '' };
     });
+
+    // Wire draft snapshot function now that all editors are initialized
+    captureDraft = () => {
+      const snap = { photos: slotDefs.length ? curPhotos.map((p) => Object.assign({}, p)) : undefined };
+      if (blockEditors && schema.blocks) {
+        snap.blocks = {};
+        schema.blocks.forEach((b) => {
+          snap.blocks[b.key] = {
+            actual: blockEditors[b.key].actual.ta.value,
+            plan: blockEditors[b.key].plan.ta.value,
+          };
+        });
+      } else if (singleEditors) {
+        snap.actualText = singleEditors.actual.ta.value;
+        snap.planText = singleEditors.plan.ta.value;
+      }
+      if (progInputs) {
+        snap.prog = {
+          elapsedDays: progInputs.fElDays.inp.value,
+          totalDays: progInputs.fTotDays.inp.value,
+          elapsedPct: progInputs.fElPct.inp.value,
+          progressPct: progInputs.fPrPct.inp.value,
+          planElapsedPct: progInputs.fPlanEl ? progInputs.fPlanEl.inp.value : '',
+          planProgressPct: progInputs.fPlanPr ? progInputs.fPlanPr.inp.value : '',
+        };
+      }
+      if (kpiState) snap.commonKpi = JSON.parse(JSON.stringify(kpiState));
+      WR.draftMap[sec.key] = snap;
+    };
 
     if (slotDefs.length) {
       const phSec = h('div', 'wr-phsec');
@@ -1022,6 +1136,7 @@
         if (idx >= 0 && r.section) WR.sections[idx] = r.section;
         if (r.commonKpi && WR.report) WR.report.commonKpi = r.commonKpi;
         delete WR.dirtyMap[sec.key];
+        delete WR.draftMap[sec.key];
         notifyMsg(`[${sec.name}] 작성 완료로 저장했습니다!`);
         if (!WR.openMode) {
           api('wr_list', {}, { flow: '주간보고 목록', bg: true }).then((lr) => {
@@ -1040,7 +1155,7 @@
     bSave.onclick = doSave;
     bNoChange.onclick = doSave;
 
-    grid.append(nav, ed);
+    grid.append(navWrap, ed);
     wrap.append(grid);
   }
 
