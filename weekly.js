@@ -1,22 +1,34 @@
-/* weekly.js : 협업 주간업무보고(사진 포함 .xlsx 출력) · 현장별 공정 S-Curve · 주간 회의 안건 · 설계도서 엑셀 일괄 업로드 (R08) */
+/* weekly.js : 오픈형 협업 주간업무보고(전주 이월 컬러링 · 공통 KPI · 사진 Ctrl+V · 원본 8시트 무손실 .xlsx) · 공정 S-Curve · 회의 안건 · 설계 엑셀 일괄 업로드 (R09) */
 (function () {
   'use strict';
 
   const WR = {
+    openMode: false,
     sub: 'report', // 'report' | 'scurve' | 'agenda'
     weeks: [],
     scurve: [],
     curWeek: '',
     report: null,
+    prevReport: null,
     sections: [],
-    selKey: 'hq_const',
-    photoCache: {}, // driveFileId -> dataUrl
+    prevSections: {},
+    schema: [],
+    headcountCols: [],
+    isAdmin: false,
+    selKey: 'hq_plan',
+    photoCache: {}, // key(driveFileId or tpl:sec:slot) -> dataUrl
     loading: false,
+    toastMsg: '',
+    toastBad: false,
     scurveSite: 'all',
     scurveProj: '',
     agendaText: '',
     agendaCounts: null,
+    authorName: '',
+    dirtyMap: {}, // secKey -> true when edited in current view
   };
+
+  try { WR.authorName = localStorage.getItem('decv_wr_author') || ''; } catch (_) {}
 
   function h(tag, cls, text) {
     const n = document.createElement(tag);
@@ -37,6 +49,39 @@
 
   function wrAllowed() {
     return isAuthed() && !isExternal();
+  }
+
+  function notifyMsg(msg, bad) {
+    if (WR.openMode) {
+      WR.toastMsg = msg;
+      WR.toastBad = !!bad;
+      const el = document.getElementById('wr-open-toast');
+      if (el) {
+        el.textContent = msg;
+        el.className = 'wr-toast' + (bad ? ' bad' : '');
+        el.hidden = !msg;
+      }
+      return;
+    }
+    if (typeof setSave === 'function') setSave(msg, !!bad);
+  }
+
+  async function publicApi(action, payload) {
+    const base = (window.BOARD_CONFIG && (window.BOARD_CONFIG.API_URL || window.BOARD_CONFIG.URL)) || '';
+    if (!base) throw new Error('API 주소 설정(config.js)이 없습니다.');
+    const res = await fetch(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ action }, payload || {})),
+    });
+    const j = await res.json().catch(() => ({ ok: false, error: '서버 응답을 해석하지 못했습니다.' }));
+    if (!res.ok || !j.ok) throw new Error(j.error || `요청 실패 (${res.status})`);
+    return j;
+  }
+
+  function wrApi(action, payload, opts) {
+    if (WR.openMode) return publicApi(action, payload);
+    return api(action, payload, opts);
   }
 
   function b64Download(b64, fileName, mime) {
@@ -93,7 +138,36 @@
     });
   }
 
+  function fmtMdRange(s, e) {
+    if (!s) return '';
+    const md = (x) => {
+      const p = String(x || '').split('-');
+      return p.length === 3 ? `${Number(p[1])}/${Number(p[2])}` : x;
+    };
+    return `${md(s)}~${md(e || s)}`;
+  }
+
+  function addDays(isoStr, days) {
+    if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return '';
+    const d = new Date(isoStr + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function lineCount(txt) {
+    const s = String(txt || '').replace(/\r\n/g, '\n');
+    if (!s.trim()) return 0;
+    const arr = s.split('\n');
+    while (arr.length && arr[arr.length - 1] === '') arr.pop();
+    return arr.length;
+  }
+
+  function schemaFor(key) {
+    return WR.schema.find((x) => x.key === key) || null;
+  }
+
   function wrSyncTab() {
+    if (WR.openMode) return;
     const tb = document.getElementById('tabWR');
     if (tb) tb.hidden = !wrAllowed();
     if (!wrAllowed() && typeof view !== 'undefined' && view === 'weekly') {
@@ -102,7 +176,45 @@
     }
   }
 
+  /* ==================== Standalone Open Portal Entry (?wr=weekly) ==================== */
+  async function wrStartOpenPortal() {
+    WR.openMode = true;
+    WR.sub = 'report';
+    document.title = 'DECV 주간업무보고 작성';
+    document.body.classList.remove('home', 'design', 'lessons', 'admin');
+    document.body.classList.add('wr-open', 'weekly');
+    const urlSec = new URLSearchParams(location.search).get('sec');
+    if (urlSec) WR.selKey = urlSec;
+    await loadOpenPortal();
+  }
+
+  async function loadOpenPortal() {
+    WR.loading = true;
+    renderWeekly();
+    try {
+      const d = await publicApi('wr_public_get', {});
+      WR.report = d.report;
+      WR.prevReport = d.prevReport || null;
+      WR.sections = Array.isArray(d.sections) ? d.sections : [];
+      WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
+      WR.schema = Array.isArray(d.schema) ? d.schema : [];
+      WR.headcountCols = Array.isArray(d.headcountColumns) ? d.headcountColumns : [];
+      WR.curWeek = WR.report ? WR.report.weekStart : '';
+      WR.dirtyMap = {};
+      if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
+        WR.selKey = WR.sections[0].key;
+      }
+    } catch (e) {
+      notifyMsg('주간보고를 불러오지 못했습니다: ' + ((e && e.message) || ''), true);
+    } finally {
+      WR.loading = false;
+      renderWeekly();
+    }
+  }
+
+  /* ==================== Authenticated Board Entry ==================== */
   async function showWeekly(subTab) {
+    if (WR.openMode) return;
     if (!wrAllowed()) return;
     if (subTab) WR.sub = subTab;
     if (typeof view !== 'undefined') view = 'weekly';
@@ -127,27 +239,41 @@
       const r = await api('wr_list', {}, { flow: '주간보고 목록' });
       WR.weeks = Array.isArray(r.weeks) ? r.weeks : [];
       WR.scurve = Array.isArray(r.scurve) ? r.scurve : [];
+      WR.schema = Array.isArray(r.schema) ? r.schema : [];
+      WR.headcountCols = Array.isArray(r.headcountColumns) ? r.headcountColumns : [];
+      WR.isAdmin = !!r.isAdmin;
       if (!keepWeek || !WR.weeks.some((w) => w.weekStart === keepWeek)) {
-        WR.curWeek = WR.weeks.length ? WR.weeks[0].weekStart : '';
+        const openW = WR.weeks.find((w) => w.openActive);
+        WR.curWeek = openW ? openW.weekStart : (WR.weeks.length ? WR.weeks[0].weekStart : '');
       } else {
         WR.curWeek = keepWeek;
       }
       if (WR.curWeek) {
-        const d = await api('wr_get', { weekStart: WR.curWeek }, { flow: '주간보고 조회' });
-        WR.report = d.report;
-        WR.sections = Array.isArray(d.sections) ? d.sections : [];
-        if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
-          WR.selKey = WR.sections[0].key;
-        }
+        await fetchDetailIntoState(WR.curWeek);
       } else {
         WR.report = null;
         WR.sections = [];
       }
     } catch (e) {
-      if (typeof setSave === 'function') setSave('주간보고 불러오기 실패: ' + ((e && e.message) || ''), true);
+      notifyMsg('주간보고 불러오기 실패: ' + ((e && e.message) || ''), true);
     } finally {
       WR.loading = false;
       renderWeekly();
+    }
+  }
+
+  async function fetchDetailIntoState(weekStart) {
+    const d = await api('wr_get', { weekStart }, { flow: '주간보고 조회' });
+    WR.report = d.report;
+    WR.prevReport = d.prevReport || null;
+    WR.sections = Array.isArray(d.sections) ? d.sections : [];
+    WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
+    if (Array.isArray(d.schema) && d.schema.length) WR.schema = d.schema;
+    if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
+    WR.isAdmin = !!d.isAdmin;
+    WR.dirtyMap = {};
+    if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
+      WR.selKey = WR.sections[0].key;
     }
   }
 
@@ -156,366 +282,845 @@
     WR.loading = true;
     renderWeekly();
     try {
-      const d = await api('wr_get', { weekStart }, { flow: '주간보고 조회' });
-      WR.report = d.report;
-      WR.sections = Array.isArray(d.sections) ? d.sections : [];
-      if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
-        WR.selKey = WR.sections[0].key;
-      }
+      await fetchDetailIntoState(weekStart);
       WR.agendaText = '';
     } catch (e) {
-      if (typeof setSave === 'function') setSave('주차 조회 실패: ' + ((e && e.message) || ''), true);
+      notifyMsg('주차 조회 실패: ' + ((e && e.message) || ''), true);
     } finally {
       WR.loading = false;
       renderWeekly();
     }
   }
 
+  /* ==================== Photo Preview Loader ==================== */
+  function loadSlotThumb(imgWrap, ph, secKey, slotIdx) {
+    const cacheKey = ph && ph.driveFileId ? `drv:${ph.driveFileId}` : `tpl:${secKey}:${slotIdx}`;
+    const showImg = (src) => {
+      imgWrap.replaceChildren();
+      const im = document.createElement('img');
+      im.src = src;
+      im.alt = (ph && ph.caption) || '현장 사진';
+      const tag = h('span', 'wr-phtag' + (ph && ph.driveFileId ? ' new' : ''), ph && ph.driveFileId ? '금주 업로드' : '전주 사진');
+      imgWrap.append(im, tag);
+    };
+    if (WR.photoCache[cacheKey]) {
+      showImg(WR.photoCache[cacheKey]);
+      return;
+    }
+    imgWrap.textContent = '사진 불러오는 중...';
+    const act = WR.openMode ? 'wr_public_photo_get' : 'wr_photo_get';
+    const req = ph && ph.driveFileId
+      ? { driveFileId: ph.driveFileId }
+      : { templateSectionKey: secKey, slot: slotIdx };
+    wrApi(act, req, { flow: '주간보고 사진', bg: true }).then((r) => {
+      if (r && r.dataB64) {
+        const src = `data:${r.mime || 'image/jpeg'};base64,${r.dataB64}`;
+        WR.photoCache[cacheKey] = src;
+        showImg(src);
+      } else {
+        imgWrap.textContent = '사진 없음 (클릭 · Ctrl+V)';
+      }
+    }).catch(() => {
+      imgWrap.textContent = '사진 없음 (클릭 · Ctrl+V)';
+    });
+  }
+
+  /* ==================== Main Render ==================== */
   function renderWeekly() {
     const root = document.getElementById('wr-root');
     if (!root) return;
     root.replaceChildren();
 
+    // Open Mode top bar
+    if (WR.openMode) {
+      const ob = h('header', 'wr-open-bar');
+      ob.append(h('h1', '', 'DECV 주간업무보고 작성'));
+      if (WR.report) {
+        const wEnd = WR.report.weekEnd || addDays(WR.report.weekStart, 4);
+        const nStart = addDays(WR.report.weekStart, 7);
+        const nEnd = addDays(wEnd, 7);
+        ob.append(
+          h('span', 'wr-wktag', `실적 ${fmtMdRange(WR.report.weekStart, wEnd)} | 계획 ${fmtMdRange(nStart, nEnd)}`),
+          h('span', 'wr-lktag' + (WR.report.isLocked ? ' locked' : ''), WR.report.isLocked ? '취합 마감 (읽기 전용)' : '작성 가능')
+        );
+      }
+      const toast = h('span', 'wr-toast' + (WR.toastBad ? ' bad' : ''), WR.toastMsg || '');
+      toast.id = 'wr-open-toast';
+      toast.hidden = !WR.toastMsg;
+
+      const abox = h('label', 'wr-authorbox');
+      abox.append(h('span', '', '작성자'));
+      const aIn = h('input');
+      aIn.type = 'text';
+      aIn.id = 'wr-author-in';
+      aIn.placeholder = '이름 입력 (예: 홍길동)';
+      aIn.value = WR.authorName;
+      aIn.oninput = () => {
+        WR.authorName = aIn.value.trim();
+        try { localStorage.setItem('decv_wr_author', WR.authorName); } catch (_) {}
+      };
+      abox.append(aIn);
+
+      const bRef = h('button', 'icon', '새로 고침');
+      bRef.type = 'button';
+      bRef.onclick = () => loadOpenPortal();
+
+      ob.append(h('span', 'grow'), toast, abox, bRef);
+      root.append(ob);
+    }
+
     const wrap = h('div', 'wr-wrap');
 
-    // Header + Sub-tabs
-    const head = h('div', 'wr-head');
-    const titleBox = h('div');
-    titleBox.append(h('h2', '', '주간업무보고 · 공정 S-Curve · 회의 안건'), h('div', 'note', '여러 담당자가 파트 · 현장별로 동시 작성하고 사진이 포함된 DECV 표준 엑셀(.xlsx)로 즉시 출력합니다.'));
-    const subTabs = h('div', 'tabs wr-subtabs');
-    [['report', '협업 주간업무보고'], ['scurve', '공정 S-Curve · 진도 추이'], ['agenda', '주간 회의 안건']].forEach(([k, lb]) => {
-      const b = h('button', '', lb);
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(WR.sub === k));
-      b.onclick = () => {
-        WR.sub = k;
-        renderWeekly();
-      };
-      subTabs.append(b);
-    });
-    head.append(titleBox, h('span', 'grow'), subTabs);
-    wrap.append(head);
+    // Authenticated board header + sub-tabs
+    if (!WR.openMode) {
+      const head = h('div', 'wr-head');
+      const titleBox = h('div');
+      titleBox.append(
+        h('h2', '', '주간업무보고 · 공정 S-Curve · 회의 안건'),
+        h('div', 'note', '오픈 링크로 28명 이상이 동시 작성하고, 원본 8시트 DECV 법인 엑셀 양식(.xlsx) 그대로 1클릭 취합합니다.')
+      );
+      const subTabs = h('div', 'tabs wr-subtabs');
+      [['report', '협업 주간업무보고'], ['scurve', '공정 S-Curve · 진도 추이'], ['agenda', '주간 회의 안건']].forEach(([k, lb]) => {
+        const b = h('button', '', lb);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(WR.sub === k));
+        b.onclick = () => { WR.sub = k; renderWeekly(); };
+        subTabs.append(b);
+      });
+      head.append(titleBox, h('span', 'grow'), subTabs);
+      wrap.append(head);
+    }
 
     if (WR.loading) {
-      wrap.append(h('div', 'dbox note', '주간보고 데이터를 불러오는 중입니다...'));
+      wrap.append(h('div', 'dbox note', '주간업무보고 데이터를 불러오는 중입니다...'));
       root.append(wrap);
       return;
     }
 
-    if (WR.sub === 'report') renderReportTab(wrap);
+    if (WR.openMode || WR.sub === 'report') renderReportTab(wrap);
     else if (WR.sub === 'scurve') renderScurveTab(wrap);
     else renderAgendaTab(wrap);
 
     root.append(wrap);
   }
 
-  /* ==================== Sub-tab 1: 협업 주간업무보고 ==================== */
+  /* ==================== Sub-tab 1 & Open Portal: 협업 주간업무보고 ==================== */
   function renderReportTab(wrap) {
-    // Toolbar
-    const bar = h('div', 'dbox wr-bar');
-    const wSel = h('select');
-    wSel.setAttribute('aria-label', '주간보고 주차 선택');
-    if (!WR.weeks.length) {
-      const o = h('option', '', '등록된 주차 없음'); o.value = ''; wSel.append(o);
-    } else {
-      WR.weeks.forEach((w) => {
-        const o = h('option', '', `${w.weekStart} ~ ${w.weekEnd} (${w.doneSections}/${w.totalSections} 완료)`);
-        o.value = w.weekStart;
-        wSel.append(o);
-      });
-      wSel.value = WR.curWeek;
-    }
-    wSel.onchange = () => { if (wSel.value) loadWeeklyDetail(wSel.value); };
-
-    const bNew = h('button', '', '+ 새 주차 생성 (전주 이관)');
-    bNew.type = 'button';
-    bNew.onclick = () => openCreateWeekModal();
-
-    const bXlsx = h('button', 'primary', '엑셀 다운로드 (.xlsx · 사진 포함)');
-    bXlsx.type = 'button';
-    bXlsx.disabled = !WR.curWeek;
-    bXlsx.onclick = async () => {
-      bXlsx.disabled = true;
-      bXlsx.textContent = '엑셀 생성 중 (사진 취합)...';
-      try {
-        const r = await api('wr_export_xlsx', { weekStart: WR.curWeek }, { flow: '주간보고 엑셀 생성' });
-        b64Download(r.dataB64, r.fileName, r.mime);
-        if (typeof setSave === 'function') setSave(`주간보고 엑셀을 내려받았습니다: ${r.fileName}`);
-      } catch (e) {
-        if (typeof setSave === 'function') setSave('엑셀 생성 실패: ' + ((e && e.message) || ''), true);
-      } finally {
-        bXlsx.disabled = false;
-        bXlsx.textContent = '엑셀 다운로드 (.xlsx · 사진 포함)';
+    // Admin / Board toolbar (hidden in open portal)
+    if (!WR.openMode) {
+      const bar = h('div', 'dbox wr-bar');
+      const wSel = h('select');
+      wSel.setAttribute('aria-label', '주간보고 주차 선택');
+      if (!WR.weeks.length) {
+        const o = h('option', '', '등록된 주차 없음'); o.value = ''; wSel.append(o);
+      } else {
+        WR.weeks.forEach((w) => {
+          const flags = [];
+          if (w.openActive) flags.push('오픈중');
+          if (w.isLocked) flags.push('마감');
+          const tag = flags.length ? ` [${flags.join(' · ')}]` : '';
+          const o = h('option', '', `${w.weekStart} ~ ${w.weekEnd} (${w.doneSections}/${w.totalSections} 완료)${tag}`);
+          o.value = w.weekStart;
+          wSel.append(o);
+        });
+        wSel.value = WR.curWeek;
       }
-    };
+      wSel.onchange = () => { if (wSel.value) loadWeeklyDetail(wSel.value); };
 
-    const bAgenda = h('button', '', '회의 안건 보기');
-    bAgenda.type = 'button';
-    bAgenda.onclick = () => { WR.sub = 'agenda'; renderWeekly(); };
+      const doneCnt = WR.sections.filter((s) => s.status === '완료').length;
+      const progBadge = h('span', 'wr-pbadge', WR.sections.length ? `완료 ${doneCnt} / ${WR.sections.length}` : '주차 없음');
 
-    const bRef = h('button', 'icon', '새로 고침');
-    bRef.type = 'button';
-    bRef.onclick = () => loadWeeklyList(WR.curWeek);
+      const bLink = h('button', '', '오픈 작성 링크 복사');
+      bLink.type = 'button';
+      bLink.title = '로그인 없이 누구나 금주 주간보고만 작성할 수 있는 전용 주소를 복사합니다.';
+      bLink.onclick = () => {
+        const u = new URL(location.href);
+        u.search = '?wr=weekly';
+        u.hash = '';
+        const link = u.toString();
+        if (typeof copyText === 'function') copyText(link, '오픈 작성 링크를 복사했습니다. Zalo 공지방에 붙여 넣어 공유하세요.');
+        else navigator.clipboard.writeText(link);
+      };
 
-    const doneCnt = WR.sections.filter((s) => s.status === '완료').length;
-    const progBadge = h('span', 'wr-pbadge', WR.sections.length ? `작성 완료 ${doneCnt} / ${WR.sections.length}` : '주차 없음');
+      const bNew = h('button', '', '+ 새 주차 생성');
+      bNew.type = 'button';
+      bNew.onclick = () => openCreateWeekModal();
 
-    bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'), bNew, bAgenda, bXlsx, bRef);
-    wrap.append(bar);
+      const bXlsx = h('button', 'primary', '원본 양식 엑셀 다운로드 (.xlsx)');
+      bXlsx.type = 'button';
+      bXlsx.disabled = !WR.curWeek;
+      bXlsx.onclick = async () => {
+        bXlsx.disabled = true;
+        bXlsx.textContent = '원본 8시트 취합 중...';
+        try {
+          const r = await api('wr_export_xlsx', { weekStart: WR.curWeek }, { flow: '주간보고 엑셀 생성' });
+          b64Download(r.dataB64, r.fileName, r.mime);
+          notifyMsg(`원본 양식 엑셀을 내려받았습니다: ${r.fileName}`);
+        } catch (e) {
+          notifyMsg('엑셀 생성 실패: ' + ((e && e.message) || ''), true);
+        } finally {
+          bXlsx.disabled = false;
+          bXlsx.textContent = '원본 양식 엑셀 다운로드 (.xlsx)';
+        }
+      };
+
+      bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'), bLink);
+
+      if (WR.isAdmin && WR.report) {
+        if (!WR.report.openActive) {
+          const bOpen = h('button', '', '오픈 주차로 지정');
+          bOpen.type = 'button';
+          bOpen.onclick = async () => {
+            bOpen.disabled = true;
+            try {
+              await api('wr_set_week_flags', { weekStart: WR.curWeek, openActive: true, isLocked: false }, { flow: '오픈 주차 지정' });
+              notifyMsg(`${WR.curWeek} 주차를 오픈 작성 주차로 지정했습니다.`);
+              await loadWeeklyList(WR.curWeek);
+            } catch (e) { notifyMsg(e.message || '변경 실패', true); bOpen.disabled = false; }
+          };
+          bar.append(bOpen);
+        }
+        const bLock = h('button', WR.report.isLocked ? '' : 'danger', WR.report.isLocked ? '마감 해제' : '금주 마감');
+        bLock.type = 'button';
+        bLock.onclick = async () => {
+          bLock.disabled = true;
+          try {
+            await api('wr_set_week_flags', { weekStart: WR.curWeek, isLocked: !WR.report.isLocked }, { flow: '주차 마감 토글' });
+            notifyMsg(WR.report.isLocked ? '마감을 해제했습니다.' : '금주 주간보고를 마감했습니다 (오픈 링크 읽기 전용 전환).');
+            await loadWeeklyList(WR.curWeek);
+          } catch (e) { notifyMsg(e.message || '변경 실패', true); bLock.disabled = false; }
+        };
+        bar.append(bLock);
+      }
+
+      const bRef = h('button', 'icon', '새로 고침');
+      bRef.type = 'button';
+      bRef.onclick = () => loadWeeklyList(WR.curWeek);
+
+      bar.append(bNew, bXlsx, bRef);
+      wrap.append(bar);
+    }
 
     if (!WR.report || !WR.sections.length) {
       const em = h('div', 'dbox');
-      em.append(h('b', '', '아직 생성된 주간업무보고가 없습니다.'), h('div', 'note', '[+ 새 주차 생성]을 누르면 본사 6파트 + 현장 5곳 + 주요 미팅 양식이 자동 생성됩니다.'));
+      em.append(h('b', '', '현재 열려 있는 주간업무보고가 없습니다.'), h('div', 'note', '관리자가 새 주차를 생성하면 바로 작성할 수 있습니다.'));
       wrap.append(em);
       return;
     }
 
-    // 2-pane collaborative layout: Left section navigator + Right section editor
-    const grid = h('div', 'wr-grid');
-    const nav = h('div', 'dbox wr-nav');
-    nav.append(h('div', 'wr-navh', '작성 섹션 (클릭하여 각자 파트 편집)'));
-
     const sec = WR.sections.find((s) => s.key === WR.selKey) || WR.sections[0];
     WR.selKey = sec.key;
+    const schema = schemaFor(sec.key) || { key: sec.key, name: sec.name, group: '', maxLines: 20, photoSlots: [] };
+    const prevSec = WR.prevSections[sec.key] || null;
+    const isReadOnly = WR.openMode && !!WR.report.isLocked;
 
-    WR.sections.forEach((s) => {
-      const item = h('button', 'wr-sitem' + (s.key === sec.key ? ' on' : ''));
-      item.type = 'button';
-      const top = h('div', 'wr-sitop');
-      top.append(h('span', 'wr-sname', s.name), h('span', 'wr-sst ' + (s.status === '완료' ? 'ok' : ''), s.status));
-      const meta = [];
-      if (s.type === 'site' && s.progressPct != null) meta.push(`공정 ${s.progressPct}%`);
-      if (s.photos && s.photos.length) meta.push(`사진 ${s.photos.length}`);
-      if (s.updatedBy) meta.push(s.updatedBy);
-      item.append(top, h('div', 'wr-smeta', meta.join(' · ') || '미작성'));
-      item.onclick = () => { WR.selKey = s.key; renderWeekly(); };
-      nav.append(item);
+    // 2-pane wireframe layout: Left grouped navy sidebar + Right workspace
+    const grid = h('div', 'wr-grid wr-portal');
+
+    // --- Left Sidebar (grouped exactly like wireframe: 본사 / 법인 / 현장 / 공통) ---
+    const nav = h('div', 'dbox wr-nav wr-navy');
+    const doneTotal = WR.sections.filter((s) => s.status === '완료').length;
+    const navH = h('div', 'wr-navh');
+    navH.append(h('span', '', '부서 · 현장 바로가기'), h('b', 'mono', `${doneTotal}/${WR.sections.length}`));
+    nav.append(navH);
+
+    const groups = ['본사', '법인', '현장', '공통'];
+    const secByKey = new Map(WR.sections.map((s) => [s.key, s]));
+    const orderedKeys = WR.schema.length ? WR.schema.map((x) => x.key) : WR.sections.map((x) => x.key);
+
+    groups.forEach((grp) => {
+      const grpItems = orderedKeys
+        .map((k) => ({ s: secByKey.get(k), sc: schemaFor(k) }))
+        .filter((x) => x.s && ((x.sc && x.sc.group) || '공통') === grp);
+      if (!grpItems.length) return;
+      nav.append(h('div', 'wr-nav-grp', grp));
+      grpItems.forEach(({ s }) => {
+        const isDone = s.status === '완료' && !s.carriedOver;
+        const isDirty = !!WR.dirtyMap[s.key];
+        const item = h('button', 'wr-sitem' + (s.key === sec.key ? ' on' : '') + (isDone ? ' done' : '') + (isDirty ? ' dirty' : ''));
+        item.type = 'button';
+        const top = h('div', 'wr-sitop');
+        const chk = h('span', 'wr-chk' + (isDone ? ' ok' : isDirty ? ' dirty' : ''), isDone ? '✓' : isDirty ? '●' : '');
+        top.append(h('span', 'wr-sname', s.name), chk);
+        const meta = [];
+        if (s.type === 'site' && s.progressPct != null) meta.push(`공정 ${s.progressPct}%`);
+        if (isDone && s.updatedBy) meta.push(s.updatedBy);
+        else if (s.carriedOver || s.status === '미작성') meta.push('전주 이월 (미작성)');
+        else if (s.updatedBy) meta.push(s.updatedBy);
+        item.append(top, h('div', 'wr-smeta', meta.join(' · ')));
+        item.onclick = () => {
+          WR.selKey = s.key;
+          renderWeekly();
+        };
+        nav.append(item);
+      });
     });
 
-    const ed = h('section', 'dbox wr-ed');
+    // --- Right Workspace Panel ---
+    const isInitiallyMuted = (sec.carriedOver || sec.status === '미작성') && !WR.dirtyMap[sec.key];
+    const isInitiallyDone = sec.status === '완료' && !sec.carriedOver && !WR.dirtyMap[sec.key];
+    const ed = h('section', 'dbox wr-ed ' + (isInitiallyDone ? 'st-done' : isInitiallyMuted ? 'st-muted' : 'st-editing'));
+
+    // Section Header Strip
     const edHead = h('div', 'wr-edh');
-    const edTitle = h('div');
-    edTitle.append(
-      h('h3', '', sec.name),
-      h('div', 'note', `판 v${sec.version}${sec.updatedBy ? ` · 최근 저장: ${sec.updatedBy} (${sec.updatedAt})` : ''}`)
+    const titleBox = h('div');
+    const hRow = h('div'); hRow.style.display = 'flex'; hRow.style.alignItems = 'center'; hRow.style.gap = '8px'; hRow.style.flexWrap = 'wrap';
+    const stPill = h('span', 'wr-stpill ' + (isInitiallyDone ? 'done' : isInitiallyMuted ? 'muted' : 'editing'),
+      isInitiallyDone ? `작성완료 · ${sec.updatedBy || '저장됨'}` : isInitiallyMuted ? '미작성 · 전주 이월 (수정하면 진해집니다)' : '수정됨 · 저장 필요');
+    hRow.append(h('h3', '', schema.fullName || sec.name), stPill);
+    titleBox.append(
+      hRow,
+      h('div', 'note', `판 v${sec.version}${sec.updatedBy ? ` · 최근 저장: ${sec.updatedBy} (${sec.updatedAt})` : ' · 전주 내용에서 바뀐 부분만 고치고 저장하세요'}`)
     );
 
-    const stSel = h('select');
-    stSel.setAttribute('aria-label', '섹션 작성 상태');
-    [['작성중', '상태: 작성중'], ['완료', '상태: 작성 완료']].forEach(([v, l]) => {
-      const o = h('option', '', l); o.value = v; stSel.append(o);
-    });
-    stSel.value = sec.status || '작성중';
+    const bCopyPlan = h('button', '', '전주 계획 -> 금주 실적 복사');
+    bCopyPlan.type = 'button';
+    bCopyPlan.disabled = isReadOnly || !prevSec;
 
-    const bPull = h('button', '', '보드 실적 가져오기');
-    bPull.type = 'button';
-    bPull.title = '프로젝트 일정표의 최근 완료 · 2주 내 예정 · 지연 업무를 초안으로 불러옵니다';
+    const bNoChange = h('button', '', '변동 없음 · 완료 처리');
+    bNoChange.type = 'button';
+    bNoChange.hidden = !isInitiallyMuted || isReadOnly;
 
-    const bSave = h('button', 'primary', '이 섹션 저장');
+    const bRev = h('button', '', '이력 · 복구');
+    bRev.type = 'button';
+    bRev.hidden = WR.openMode;
+    bRev.onclick = () => openRevisionsModal(WR.curWeek, sec);
+
+    const bSave = h('button', 'primary', '저장 · 작성완료');
     bSave.type = 'button';
+    bSave.disabled = isReadOnly;
 
-    edHead.append(edTitle, h('span', 'grow'), bPull, stSel, bSave);
+    edHead.append(titleBox, h('span', 'grow'), bCopyPlan, bNoChange, bRev, bSave);
     ed.append(edHead);
 
-    // Site progress inputs (only for site sections)
-    let inEl = null, inEd = null, inTd = null, inPr = null, inPel = null, inPpr = null;
-    if (sec.type === 'site') {
-      const pbox = h('div', 'wr-progbox');
-      const mkN = (lb, val, ph) => {
-        const w = h('label', 'wr-pfld');
-        const i = h('input'); i.type = 'number'; i.step = '0.01'; i.value = val != null ? String(val) : ''; i.placeholder = ph || '';
-        w.append(h('span', '', lb), i);
-        pbox.append(w);
-        return i;
-      };
-      inEl = mkN('공기경과율 (%)', sec.elapsedPct, '예: 83.83');
-      inEd = mkN('경과일', sec.elapsedDays, '예: 809');
-      inTd = mkN('전체 공기(일)', sec.totalDays, '예: 965');
-      inPr = mkN('실적 공정율 (%)', sec.progressPct, '예: 77.1');
-      inPel = mkN('차주 예상 경과(%)', sec.planElapsedPct, '선택');
-      inPpr = mkN('차주 예상 공정(%)', sec.planProgressPct, '선택');
-      const gapSpan = h('div', 'wr-gap');
-      const updGap = () => {
-        const a = parseFloat(inEl.value), b = parseFloat(inPr.value);
-        if (Number.isFinite(a) && Number.isFinite(b)) {
-          const g = (b - a).toFixed(2);
-          gapSpan.textContent = `공기 대비 진도 편차: ${Number(g) >= 0 ? '+' : ''}${g}%p`;
-          gapSpan.className = 'wr-gap ' + (Number(g) < -5 ? 'bad' : Number(g) < 0 ? 'warn' : 'ok');
-        } else {
-          gapSpan.textContent = '공기경과율과 공정율을 입력하면 S-Curve 차트에 자동 반영됩니다.';
-          gapSpan.className = 'wr-gap';
-        }
-      };
-      inEl.oninput = updGap; inPr.oninput = updGap; updGap();
-      ed.append(pbox, gapSpan);
+    // Local editing state helpers -> switch muted gray to crisp dark + blue border on first keystroke!
+    const textareas = [];
+    const markEditing = () => {
+      if (isReadOnly) return;
+      WR.dirtyMap[sec.key] = true;
+      ed.classList.remove('st-muted', 'st-done');
+      ed.classList.add('st-editing');
+      stPill.className = 'wr-stpill editing';
+      stPill.textContent = '수정됨 · 저장 버튼을 눌러 완료하세요';
+      textareas.forEach((ta) => {
+        ta.classList.remove('is-muted', 'is-done');
+        ta.classList.add('is-editing');
+      });
+    };
+
+    // --- Collapsible Previous Week Original Comparison (DEFAULT COLLAPSED -> zero wasted height!) ---
+    if (prevSec) {
+      const pDet = h('details', 'wr-prevdet');
+      const pRange = WR.prevReport ? fmtMdRange(WR.prevReport.weekStart, WR.prevReport.weekEnd) : '전주';
+      pDet.append(h('summary', '', `전주 원문 비교 보기 (${pRange}) - 필요할 때만 펼쳐서 대조하세요`));
+      const pBody = h('div', 'wr-prevbody');
+      const pLeft = h('div'); pLeft.append(h('b', '', '전주 실적'), h('pre', 'wr-prevpre', prevSec.actualText || '(없음)'));
+      const pRight = h('div'); pRight.append(h('b', '', '전주 계획'), h('pre', 'wr-prevpre', prevSec.planText || '(없음)'));
+      pBody.append(pLeft, pRight);
+      pDet.append(pBody);
+      ed.append(pDet);
     }
 
-    // 2-column Actual vs Plan textareas
-    const cols = h('div', 'wr-cols2');
-    const taAct = h('textarea', 'wr-ta'); taAct.rows = 12; taAct.value = sec.actualText || ''; taAct.placeholder = '금주 실적을 입력하세요 (ㅇ 항목 / - 세부 내용)';
-    const taPln = h('textarea', 'wr-ta'); taPln.rows = 12; taPln.value = sec.planText || ''; taPln.placeholder = '차주 계획을 입력하세요 (ㅇ 항목 / - 세부 내용)';
-    const c1 = h('label', 'wr-tafld'); c1.append(h('span', '', '실   적 (금주)'), taAct);
-    const c2 = h('label', 'wr-tafld'); c2.append(h('span', '', '계   획 (차주)'), taPln);
-    cols.append(c1, c2);
-    ed.append(cols);
+    // --- Shared 공통 (매출 · 인원 현황) Editor for 본사기획 & 본사재무 ---
+    let kpiState = null;
+    if (schema.hasCommonKpi) {
+      kpiState = JSON.parse(JSON.stringify(WR.report.commonKpi || {}));
+      if (!kpiState.sales) kpiState.sales = { contract: {}, service: {} };
+      if (!kpiState.headcount) kpiState.headcount = { ko: {}, vn: {} };
 
-    // Key Issues
-    const taIss = h('textarea', 'wr-ta wr-ta-sm'); taIss.rows = 3; taIss.value = sec.issuesText || '';
-    taIss.placeholder = '주요 현안 · 본사 지원 필요 사항 (입력 시 주간 회의 안건에 자동 취합됩니다)';
-    const c3 = h('label', 'wr-tafld'); c3.append(h('span', '', '□ 주요 현안 (선택)'), taIss);
-    ed.append(c3);
+      const kDet = h('details', 'wr-kpi-det');
+      kDet.append(h('summary', '', '공통 : 매출 현황 · 인원 현황 숫자표 (본사기획 · 본사재무 공통 편집)'));
+      const kBody = h('div', 'wr-kpi-body');
 
-    // Photos (max 4, embedded directly into Excel .xlsx!)
-    let localPhotos = (Array.isArray(sec.photos) ? sec.photos : []).map((p) => Object.assign({}, p));
-    const phSec = h('div', 'wr-phsec');
-    const phHead = h('div', 'wr-phhd');
-    phHead.append(h('b', '', '□ 현장전경 및 공사 현황 사진 (최대 4장 · 엑셀 내보내기 시 자동 삽입)'), h('span', 'grow'));
-    const phInput = h('input'); phInput.type = 'file'; phInput.accept = 'image/*'; phInput.multiple = true; phInput.hidden = true;
-    const bPhAdd = h('button', '', '+ 사진 추가'); bPhAdd.type = 'button';
-    bPhAdd.onclick = () => phInput.click();
-    phHead.append(phInput, bPhAdd);
+      // Labels bar
+      const lBar = h('div', 'rowx');
+      const inM = h('input'); inM.type = 'text'; inM.value = kpiState.salesMonthLabel || ''; inM.placeholder = '전월 (2026.11)'; inM.disabled = isReadOnly;
+      const inY = h('input'); inY.type = 'text'; inY.value = kpiState.salesYearLabel || ''; inY.placeholder = "'26년 누계"; inY.disabled = isReadOnly;
+      const inH = h('input'); inH.type = 'text'; inH.value = kpiState.headcountDateLabel || ''; inH.placeholder = '11/30기준 (단위 : 명)'; inH.disabled = isReadOnly;
+      inM.oninput = () => { kpiState.salesMonthLabel = inM.value; markEditing(); };
+      inY.oninput = () => { kpiState.salesYearLabel = inY.value; markEditing(); };
+      inH.oninput = () => { kpiState.headcountDateLabel = inH.value; markEditing(); };
+      lBar.append(h('span', 'note', '전월 라벨'), inM, h('span', 'note', '누계 라벨'), inY, h('span', 'note', '인원 기준'), inH);
+      kBody.append(lBar);
 
-    const phGrid = h('div', 'wr-phgrid');
-    const phMsg = h('div', 'note');
+      // Sales Table (천 USD) with live auto-calculated sum & achievement %
+      const sTbl = h('table', 'wr-kpitbl');
+      sTbl.innerHTML = '<thead><tr><th>매출 구분 (천 USD)</th><th>전월 계획</th><th>전월 실적</th><th>전월 달성률</th><th>누계 계획</th><th>누계 실적</th><th>누계 달성률</th></tr></thead>';
+      const sTb = h('tbody');
+      const pctFmt = (a, p) => (Number(p) > 0 ? ((Number(a) / Number(p)) * 100).toFixed(1) + '%' : '-');
+      const sumRow = h('tr');
+      const sumCells = {};
+      const recalcSales = () => {
+        const c = kpiState.sales.contract, sv = kpiState.sales.service;
+        const mP = (Number(c.mPlan) || 0) + (Number(sv.mPlan) || 0);
+        const mA = (Number(c.mAct) || 0) + (Number(sv.mAct) || 0);
+        const yP = (Number(c.yPlan) || 0) + (Number(sv.yPlan) || 0);
+        const yA = (Number(c.yAct) || 0) + (Number(sv.yAct) || 0);
+        if (sumCells.cM) sumCells.cM.textContent = pctFmt(c.mAct, c.mPlan);
+        if (sumCells.cY) sumCells.cY.textContent = pctFmt(c.yAct, c.yPlan);
+        if (sumCells.sM) sumCells.sM.textContent = pctFmt(sv.mAct, sv.mPlan);
+        if (sumCells.sY) sumCells.sY.textContent = pctFmt(sv.yAct, sv.yPlan);
+        sumRow.replaceChildren(
+          h('td', '', '합계 (수식 자동)'),
+          h('td', 'mono', mP.toFixed(1)),
+          h('td', 'mono', mA.toFixed(1)),
+          h('td', 'mono', pctFmt(mA, mP)),
+          h('td', 'mono', yP.toFixed(1)),
+          h('td', 'mono', yA.toFixed(1)),
+          h('td', 'mono', pctFmt(yA, yP))
+        );
+      };
+      [['contract', '도급사업', 'cM', 'cY'], ['service', '용역 및 기타사업', 'sM', 'sY']].forEach(([k, lb, mKey, yKey]) => {
+        const tr = h('tr');
+        tr.append(h('td', '', lb));
+        const obj = kpiState.sales[k] || (kpiState.sales[k] = {});
+        const mkIn = (fld) => {
+          const td = h('td');
+          const inp = h('input'); inp.type = 'number'; inp.step = '0.01'; inp.value = obj[fld] ?? ''; inp.disabled = isReadOnly;
+          inp.oninput = () => { obj[fld] = inp.value === '' ? 0 : Number(inp.value); markEditing(); recalcSales(); };
+          td.append(inp);
+          return td;
+        };
+        const mPct = h('td', 'mono'); sumCells[mKey] = mPct;
+        const yPct = h('td', 'mono'); sumCells[yKey] = yPct;
+        tr.append(mkIn('mPlan'), mkIn('mAct'), mPct, mkIn('yPlan'), mkIn('yAct'), yPct);
+        sTb.append(tr);
+      });
+      sTb.append(sumRow);
+      sTbl.append(sTb);
+      recalcSales();
+      const sWrap = h('div', 'dtwrap'); sWrap.append(sTbl);
+      kBody.append(sWrap);
 
-    function drawPhotos() {
-      phGrid.replaceChildren();
-      bPhAdd.disabled = localPhotos.length >= 4;
-      if (!localPhotos.length) {
-        phGrid.append(h('div', 'note', '등록된 현장 사진이 없습니다. [+ 사진 추가]로 올리면 엑셀 출력 시 4칸 격자에 자동 배치됩니다.'));
-        return;
+      // Headcount Table
+      const hcCols = WR.headcountCols.length ? WR.headcountCols : [];
+      if (hcCols.length) {
+        const hTbl = h('table', 'wr-kpitbl hc');
+        const hTh = h('tr');
+        hTh.append(h('th', '', '인원 (명)'));
+        hcCols.forEach((c) => hTh.append(h('th', '', c.label)));
+        hTh.append(h('th', '', '계'));
+        const hThead = h('thead'); hThead.append(hTh); hTbl.append(hThead);
+        const hTb = h('tbody');
+        const totKo = h('td', 'mono'), totVn = h('td', 'mono'), totAll = h('td', 'mono');
+        const colSums = {};
+        const recalcHc = () => {
+          let koS = 0, vnS = 0;
+          hcCols.forEach((c) => {
+            const k = Number(kpiState.headcount.ko?.[c.key]) || 0;
+            const v = Number(kpiState.headcount.vn?.[c.key]) || 0;
+            koS += k; vnS += v;
+            if (colSums[c.key]) colSums[c.key].textContent = String(k + v);
+          });
+          totKo.textContent = String(koS);
+          totVn.textContent = String(vnS);
+          totAll.textContent = String(koS + vnS);
+        };
+        [['ko', '아국인', totKo], ['vn', '현지인', totVn]].forEach(([rk, rlb, totTd]) => {
+          const tr = h('tr');
+          tr.append(h('td', '', rlb));
+          const rowObj = kpiState.headcount[rk] || (kpiState.headcount[rk] = {});
+          hcCols.forEach((c) => {
+            const td = h('td');
+            const inp = h('input'); inp.type = 'number'; inp.step = '1'; inp.min = '0';
+            inp.value = rowObj[c.key] ?? 0; inp.disabled = isReadOnly;
+            inp.oninput = () => { rowObj[c.key] = inp.value === '' ? 0 : Math.round(Number(inp.value)); markEditing(); recalcHc(); };
+            td.append(inp); tr.append(td);
+          });
+          tr.append(totTd);
+          hTb.append(tr);
+        });
+        const trSum = h('tr');
+        trSum.append(h('td', '', '합계'));
+        hcCols.forEach((c) => { const td = h('td', 'mono'); colSums[c.key] = td; trSum.append(td); });
+        trSum.append(totAll);
+        hTb.append(trSum);
+        hTbl.append(hTb);
+        recalcHc();
+        const hWrap = h('div', 'dtwrap'); hWrap.append(hTbl);
+        kBody.append(hWrap);
       }
-      localPhotos.forEach((ph, idx) => {
-        const card = h('div', 'wr-phcard');
-        const imgBox = h('div', 'wr-phimg');
-        if (WR.photoCache[ph.driveFileId]) {
-          const im = h('img'); im.src = WR.photoCache[ph.driveFileId]; im.alt = ph.caption || ph.fileName;
-          imgBox.append(im);
-        } else {
-          imgBox.textContent = '사진 불러오는 중...';
-          api('wr_photo_get', { driveFileId: ph.driveFileId }, { flow: '주간보고 사진', bg: true }).then((res) => {
-            if (res && res.dataB64) {
-              WR.photoCache[ph.driveFileId] = `data:${res.mime || 'image/jpeg'};base64,${res.dataB64}`;
-              if (imgBox.isConnected) {
-                imgBox.replaceChildren();
-                const im = h('img'); im.src = WR.photoCache[ph.driveFileId]; im.alt = ph.caption || ph.fileName;
-                imgBox.append(im);
-              }
-            }
-          }).catch(() => { if (imgBox.isConnected) imgBox.textContent = ph.fileName || '사진'; });
-        }
+
+      kDet.append(kBody);
+      ed.append(kDet);
+    }
+
+    // --- Site Progress Numeric Bar (only for 4 sites) ---
+    let progInputs = null;
+    if (sec.type === 'site') {
+      const pbox = h('div', 'wr-progbox');
+      const mkNum = (lb, val, step) => {
+        const l = h('label', 'wr-pfld'); l.append(h('span', '', lb));
+        const inp = h('input'); inp.type = 'number'; inp.step = step || '0.01';
+        inp.value = val != null ? String(val) : ''; inp.disabled = isReadOnly;
+        inp.oninput = () => markEditing();
+        l.append(inp);
+        return { wrap: l, inp };
+      };
+      const fElDays = mkNum('경과일 (일)', sec.elapsedDays, '1');
+      const fTotDays = mkNum('전체공기 (일)', sec.totalDays, '1');
+      const fElPct = mkNum('공기경과율 (%)', sec.elapsedPct, '0.01');
+      const fPrPct = mkNum('실적 공정률 (%)', sec.progressPct, '0.01');
+      pbox.append(fElDays.wrap, fTotDays.wrap, fElPct.wrap, fPrPct.wrap);
+      let fPlanEl = null, fPlanPr = null;
+      if (schema.hasPlanProgress) {
+        fPlanEl = mkNum('차주 공기경과율 (%)', sec.planElapsedPct, '0.01');
+        fPlanPr = mkNum('차주 목표 공정률 (%)', sec.planProgressPct, '0.01');
+        pbox.append(fPlanEl.wrap, fPlanPr.wrap);
+      }
+      const autoEl = () => {
+        const d = Number(fElDays.inp.value), t = Number(fTotDays.inp.value);
+        if (d > 0 && t > 0) fElPct.inp.value = ((d / t) * 100).toFixed(2);
+      };
+      fElDays.inp.addEventListener('input', autoEl);
+      fTotDays.inp.addEventListener('input', autoEl);
+      ed.append(pbox);
+      progInputs = { fElDays, fTotDays, fElPct, fPrPct, fPlanEl, fPlanPr };
+    }
+
+    // --- 2-Column Editor (금주 실적 | 차주 계획) with Live Row Guardrail & Color State ---
+    const taClass = 'wr-ta ' + (isInitiallyDone ? 'is-done' : isInitiallyMuted ? 'is-muted' : 'is-editing');
+    const makeTaWithCounter = (label, value, maxLines, rowsHint) => {
+      const box = h('div', 'wr-tafld');
+      const hd = h('div', 'wr-ta-head');
+      const cnt = h('span', 'wr-rowcnt');
+      hd.append(h('span', '', label), cnt);
+      const ta = h('textarea', taClass);
+      ta.rows = Math.max(4, Math.min(20, rowsHint || Math.min(maxLines + 1, 14)));
+      ta.value = value || '';
+      ta.disabled = isReadOnly;
+      const syncCnt = () => {
+        const n = lineCount(ta.value);
+        cnt.textContent = `${n} / ${maxLines}줄`;
+        cnt.className = 'wr-rowcnt' + (n > maxLines ? ' over' : n >= maxLines - 1 ? ' warn' : '');
+      };
+      syncCnt();
+      ta.addEventListener('input', () => { syncCnt(); markEditing(); });
+      textareas.push(ta);
+      box.append(hd, ta);
+      return { box, ta, syncCnt };
+    };
+
+    let singleEditors = null;
+    let blockEditors = null;
+
+    const wEnd = WR.report.weekEnd || addDays(WR.report.weekStart, 4);
+    const nStart = addDays(WR.report.weekStart, 7);
+    const nEnd = addDays(wEnd, 7);
+    const actRangeLb = `금주 실적 (${fmtMdRange(WR.report.weekStart, wEnd)})`;
+    const plnRangeLb = `차주 계획 (${fmtMdRange(nStart, nEnd)})`;
+
+    if (schema.blocks && schema.blocks.length) {
+      blockEditors = {};
+      const blkData = (sec.extra && sec.extra.blocks) ? sec.extra.blocks : {};
+      schema.blocks.forEach((b) => {
+        const card = h('div', 'wr-blk');
+        card.append(h('div', 'wr-blkh', `${b.label} (엑셀 고정 ${b.maxLines}줄)`));
+        const cols = h('div', 'wr-cols2');
+        const curB = blkData[b.key] || { actual: '', plan: '' };
+        const aEd = makeTaWithCounter(actRangeLb, curB.actual, b.maxLines, Math.min(b.maxLines + 1, 9));
+        const pEd = makeTaWithCounter(plnRangeLb, curB.plan, b.maxLines, Math.min(b.maxLines + 1, 9));
+        cols.append(aEd.box, pEd.box);
+        card.append(cols);
+        ed.append(card);
+        blockEditors[b.key] = { actual: aEd, plan: pEd };
+      });
+    } else {
+      const cols = h('div', 'wr-cols2');
+      const maxL = schema.maxLines || 20;
+      const aEd = makeTaWithCounter(actRangeLb, sec.actualText, maxL, Math.min(Math.max(12, maxL), 18));
+      const pEd = makeTaWithCounter(plnRangeLb, sec.planText, maxL, Math.min(Math.max(12, maxL), 18));
+      cols.append(aEd.box, pEd.box);
+      ed.append(cols);
+      singleEditors = { actual: aEd, plan: pEd };
+    }
+
+    // [전주 계획 -> 금주 실적 복사] handler
+    bCopyPlan.onclick = () => {
+      if (!prevSec || isReadOnly) return;
+      if (blockEditors && schema.blocks) {
+        const prevBlks = (prevSec.extra && prevSec.extra.blocks) || {};
+        schema.blocks.forEach((b) => {
+          const pv = prevBlks[b.key];
+          if (pv && pv.plan != null) {
+            blockEditors[b.key].actual.ta.value = pv.plan;
+            blockEditors[b.key].actual.syncCnt();
+          }
+        });
+      } else if (singleEditors) {
+        singleEditors.actual.ta.value = prevSec.planText || '';
+        singleEditors.actual.syncCnt();
+      }
+      markEditing();
+      notifyMsg('전주 차주계획을 금주 실적 초안으로 가져왔습니다. 수정 후 저장해 주세요.');
+    };
+
+    // --- Bottom Photo Strip (only for 4 sites [4 slots] & 법인 흥옌 [2 map slots]) ---
+    const slotDefs = Array.isArray(schema.photoSlots) ? schema.photoSlots : [];
+    const curPhotos = slotDefs.map((sd) => {
+      const found = (sec.photos || []).find((p) => Number(p.slot) === sd.slot) || (sec.photos || [])[sd.slot];
+      return found
+        ? Object.assign({}, found, { slot: sd.slot })
+        : { id: `tpl_${sec.key}_${sd.slot}`, slot: sd.slot, driveFileId: '', templateDefault: true, caption: sd.label, fileName: '' };
+    });
+
+    if (slotDefs.length) {
+      const phSec = h('div', 'wr-phsec');
+      const phHd = h('div', 'wr-phhd');
+      phHd.append(
+        h('b', '', sec.key === 'corp_tcc' ? '토지보상 현황 지도 (2칸)' : '현장전경 및 공사 현황 사진 (4칸)'),
+        h('span', 'note', '각 사진 칸을 클릭하거나 파일을 끌어다 놓거나, 캡처 후 Ctrl+V 로 바로 붙여넣으세요.')
+      );
+      phSec.append(phHd);
+
+      const phGrid = h('div', 'wr-phgrid');
+      if (slotDefs.length === 2) phGrid.style.gridTemplateColumns = 'repeat(auto-fill,minmax(280px,1fr))';
+
+      slotDefs.forEach((sd, idx) => {
+        const ph = curPhotos[idx];
+        const card = h('div', 'wr-phslot' + (ph.driveFileId ? ' fresh' : ''));
+        card.tabIndex = 0;
+
+        const imgWrap = h('div', 'wr-phimg');
+        loadSlotThumb(imgWrap, ph, sec.key, sd.slot);
+
         const capIn = h('input', 'wr-phcap');
         capIn.type = 'text';
         capIn.value = ph.caption || '';
-        capIn.placeholder = `사진 ${idx + 1} 캡션 (예: 현장 전경)`;
-        capIn.oninput = () => { ph.caption = capIn.value; };
+        capIn.placeholder = `${sd.label} 설명`;
+        capIn.disabled = isReadOnly;
+        capIn.oninput = () => { ph.caption = capIn.value; markEditing(); };
 
-        const acts = h('div', 'rowx');
-        const rm = h('button', 'icon danger', '삭제'); rm.type = 'button';
-        rm.onclick = () => { localPhotos.splice(idx, 1); drawPhotos(); };
-        acts.append(h('span', 'note', `#${idx + 1}`), h('span', 'grow'), rm);
+        const fIn = h('input');
+        fIn.type = 'file';
+        fIn.accept = 'image/*';
+        fIn.hidden = true;
 
-        card.append(imgBox, capIn, acts);
+        const uploadFile = async (file) => {
+          if (!file || isReadOnly) return;
+          imgWrap.textContent = '사진 압축 · 업로드 중...';
+          try {
+            const rs = await resizePhoto(file, 1280, 0.85);
+            const b64 = await blobToB64(rs.blob);
+            const act = WR.openMode ? 'wr_public_photo_upload' : 'wr_photo_upload';
+            const r = await wrApi(act, {
+              weekStart: WR.curWeek,
+              sectionKey: sec.key,
+              slot: sd.slot,
+              authorName: WR.authorName || '작성자',
+              name: rs.name,
+              mime: 'image/jpeg',
+              caption: capIn.value || sd.label,
+              width: rs.width,
+              height: rs.height,
+              data: b64,
+            }, { flow: '주간보고 사진 업로드' });
+            Object.assign(ph, r.photo, { slot: sd.slot, caption: capIn.value || r.photo.caption });
+            WR.photoCache[`drv:${ph.driveFileId}`] = `data:image/jpeg;base64,${b64}`;
+            card.classList.add('fresh');
+            loadSlotThumb(imgWrap, ph, sec.key, sd.slot);
+            markEditing();
+            notifyMsg(`[${sd.label}] 사진을 올렸습니다. [저장 · 작성완료]를 눌러 확정하세요.`);
+          } catch (e) {
+            loadSlotThumb(imgWrap, ph, sec.key, sd.slot);
+            notifyMsg('사진 업로드 실패: ' + ((e && e.message) || ''), true);
+          }
+        };
+
+        fIn.onchange = () => { if (fIn.files && fIn.files[0]) uploadFile(fIn.files[0]); fIn.value = ''; };
+        imgWrap.onclick = () => { if (!isReadOnly) fIn.click(); };
+
+        // Drag & drop
+        card.addEventListener('dragover', (ev) => { ev.preventDefault(); if (!isReadOnly) card.classList.add('drag'); });
+        card.addEventListener('dragleave', () => card.classList.remove('drag'));
+        card.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          card.classList.remove('drag');
+          const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+          if (f && f.type.startsWith('image/')) uploadFile(f);
+        });
+
+        // Clipboard Ctrl+V paste right onto the focused photo slot!
+        card.addEventListener('paste', (ev) => {
+          if (isReadOnly) return;
+          const items = (ev.clipboardData && ev.clipboardData.items) || [];
+          for (let i = 0; i < items.length; i++) {
+            if (items[i].type && items[i].type.startsWith('image/')) {
+              ev.preventDefault();
+              const f = items[i].getAsFile();
+              if (f) uploadFile(f);
+              return;
+            }
+          }
+        });
+
+        const ft = h('div', 'rowx');
+        const bPick = h('button', 'icon', '사진 교체'); bPick.type = 'button'; bPick.disabled = isReadOnly;
+        bPick.onclick = () => fIn.click();
+        ft.append(h('span', 'note', sd.label), h('span', 'grow'), bPick);
+
+        card.append(imgWrap, capIn, ft, fIn);
         phGrid.append(card);
       });
+
+      phSec.append(phGrid);
+      ed.append(phSec);
     }
 
-    phInput.onchange = async () => {
-      const files = Array.from(phInput.files || []).slice(0, Math.max(0, 4 - localPhotos.length));
-      phInput.value = '';
-      if (!files.length) return;
-      bPhAdd.disabled = true;
-      for (let i = 0; i < files.length; i++) {
-        phMsg.textContent = `사진 ${i + 1}/${files.length} 최적화 및 드라이브 업로드 중...`;
-        try {
-          const opt = await resizePhoto(files[i], 1400, 0.84);
-          const b64 = await blobToB64(opt.blob);
-          const up = await api('wr_photo_upload', {
-            weekStart: WR.curWeek,
-            sectionKey: sec.key,
-            name: opt.name,
-            mime: 'image/jpeg',
-            width: opt.width,
-            height: opt.height,
-            caption: opt.name.replace(/\.[^.]+$/, ''),
-            data: b64,
-          }, { flow: '주간보고 사진 업로드' });
-          if (up && up.photo) {
-            WR.photoCache[up.photo.driveFileId] = `data:image/jpeg;base64,${b64}`;
-            localPhotos.push(up.photo);
-            drawPhotos();
-          }
-        } catch (e) {
-          phMsg.textContent = '사진 업로드 실패: ' + ((e && e.message) || '');
+    // --- Unified Save Handler (both [저장 · 작성완료] and [변동 없음 · 완료 처리]) ---
+    const doSave = async () => {
+      if (isReadOnly) return;
+      if (WR.openMode) {
+        const aIn = document.getElementById('wr-author-in');
+        const nm = (aIn ? aIn.value : WR.authorName || '').trim();
+        if (!nm) {
+          notifyMsg('오른쪽 상단 [작성자] 칸에 본인 이름을 먼저 입력해 주세요.', true);
+          if (aIn) aIn.focus();
+          return;
         }
+        WR.authorName = nm;
+        try { localStorage.setItem('decv_wr_author', nm); } catch (_) {}
       }
-      phMsg.textContent = '사진을 추가했습니다. [이 섹션 저장]을 눌러 캡션과 함께 확정해 주세요.';
-      bPhAdd.disabled = localPhotos.length >= 4;
-    };
 
-    drawPhotos();
-    phSec.append(phHead, phGrid, phMsg);
-    ed.append(phSec);
-
-    bPull.onclick = async () => {
-      bPull.disabled = true;
-      try {
-        const r = await api('wr_pull_board', { sectionKey: sec.key }, { flow: '보드 실적 취합' });
-        if (r.actualDraft) taAct.value = (taAct.value.trim() ? taAct.value.trim() + '\n\n' : '') + r.actualDraft;
-        if (r.planDraft) taPln.value = (taPln.value.trim() ? taPln.value.trim() + '\n\n' : '') + r.planDraft;
-        if (r.issuesDraft) taIss.value = (taIss.value.trim() ? taIss.value.trim() + '\n' : '') + r.issuesDraft;
-        if (typeof setSave === 'function') {
-          const c = r.counts || {};
-          setSave(`보드 업무 초안을 가져왔습니다 (완료 ${c.done || 0} · 예정 ${c.plan || 0} · 지연 ${c.overdue || 0}건)`);
-        }
-      } catch (e) {
-        if (typeof setSave === 'function') setSave(e.message || '가져오기 실패', true);
-      } finally {
-        bPull.disabled = false;
-      }
-    };
-
-    bSave.onclick = async () => {
       bSave.disabled = true;
+      bNoChange.disabled = true;
       try {
-        const pay = {
+        const payload = {
           weekStart: WR.curWeek,
           sectionKey: sec.key,
+          authorName: WR.authorName,
           baseVersion: sec.version,
-          actualText: taAct.value,
-          planText: taPln.value,
-          issuesText: taIss.value,
-          photos: localPhotos,
-          status: stSel.value,
+          status: '완료',
+          photos: slotDefs.length ? curPhotos : sec.photos,
         };
-        if (sec.type === 'site') {
-          pay.elapsedPct = inEl.value;
-          pay.elapsedDays = inEd.value;
-          pay.totalDays = inTd.value;
-          pay.progressPct = inPr.value;
-          pay.planElapsedPct = inPel.value;
-          pay.planProgressPct = inPpr.value;
+        if (blockEditors && schema.blocks) {
+          const blocks = {};
+          schema.blocks.forEach((b) => {
+            blocks[b.key] = {
+              actual: blockEditors[b.key].actual.ta.value,
+              plan: blockEditors[b.key].plan.ta.value,
+            };
+          });
+          payload.extra = { blocks };
+        } else if (singleEditors) {
+          payload.actualText = singleEditors.actual.ta.value;
+          payload.planText = singleEditors.plan.ta.value;
         }
-        const r = await api('wr_section_save', pay, { flow: '주간보고 저장' });
+        if (progInputs) {
+          payload.elapsedDays = progInputs.fElDays.inp.value === '' ? null : Number(progInputs.fElDays.inp.value);
+          payload.totalDays = progInputs.fTotDays.inp.value === '' ? null : Number(progInputs.fTotDays.inp.value);
+          payload.elapsedPct = progInputs.fElPct.inp.value === '' ? null : Number(progInputs.fElPct.inp.value);
+          payload.progressPct = progInputs.fPrPct.inp.value === '' ? null : Number(progInputs.fPrPct.inp.value);
+          if (progInputs.fPlanEl) payload.planElapsedPct = progInputs.fPlanEl.inp.value === '' ? null : Number(progInputs.fPlanEl.inp.value);
+          if (progInputs.fPlanPr) payload.planProgressPct = progInputs.fPlanPr.inp.value === '' ? null : Number(progInputs.fPlanPr.inp.value);
+        }
+        if (kpiState) payload.commonKpi = kpiState;
+
+        const act = WR.openMode ? 'wr_public_save' : 'wr_section_save';
+        const r = await wrApi(act, payload, { flow: '주간보고 저장' });
         const idx = WR.sections.findIndex((x) => x.key === sec.key);
         if (idx >= 0 && r.section) WR.sections[idx] = r.section;
-        if (typeof setSave === 'function') setSave(`[${sec.name}] 주간보고 섹션을 저장했습니다.`);
-        // Refresh week summary + S-Curve in background
-        api('wr_list', {}, { flow: '주간보고 목록', bg: true }).then((lr) => {
-          if (lr && Array.isArray(lr.weeks)) WR.weeks = lr.weeks;
-          if (lr && Array.isArray(lr.scurve)) WR.scurve = lr.scurve;
-        }).catch(() => {});
+        if (r.commonKpi && WR.report) WR.report.commonKpi = r.commonKpi;
+        delete WR.dirtyMap[sec.key];
+        notifyMsg(`[${sec.name}] 작성 완료로 저장했습니다!`);
+        if (!WR.openMode) {
+          api('wr_list', {}, { flow: '주간보고 목록', bg: true }).then((lr) => {
+            if (lr && Array.isArray(lr.weeks)) WR.weeks = lr.weeks;
+            if (lr && Array.isArray(lr.scurve)) WR.scurve = lr.scurve;
+          }).catch(() => {});
+        }
         renderWeekly();
       } catch (e) {
-        if (typeof setSave === 'function') setSave((e && e.message) || '저장에 실패했습니다.', true);
+        notifyMsg((e && e.message) || '저장에 실패했습니다.', true);
         bSave.disabled = false;
+        bNoChange.disabled = false;
       }
     };
+
+    bSave.onclick = doSave;
+    bNoChange.onclick = doSave;
 
     grid.append(nav, ed);
     wrap.append(grid);
   }
 
+  /* ==================== Revision History & 1-Click Admin Rollback Modal ==================== */
+  async function openRevisionsModal(weekStart, sec) {
+    let dlg = document.getElementById('wr-revdlg');
+    if (dlg) dlg.remove();
+    dlg = h('dialog', 'wr-xlsdlg');
+    dlg.id = 'wr-revdlg';
+
+    const hd = h('div', 'mfield-hd');
+    hd.append(h('b', '', `[${sec.name}] 수정 이력 · 1클릭 복구 (${weekStart})`), h('span', 'grow'));
+    const xb = h('button', 'icon', '✕'); xb.type = 'button'; xb.onclick = () => dlg.close();
+    hd.append(xb);
+
+    const body = h('div', 'mfield-body');
+    body.append(h('div', 'note', '누가 덮어썼거나 실수로 지웠을 때 직전 버전을 즉시 복구할 수 있습니다. (복구 시 현재 내용도 자동 백업됩니다)'));
+    const listBox = h('div', '', '이력을 불러오는 중...');
+    body.append(listBox);
+
+    const ft = h('div', 'mfield-ft');
+    const cBtn = h('button', '', '닫기'); cBtn.type = 'button'; cBtn.onclick = () => dlg.close();
+    ft.append(cBtn);
+    dlg.append(hd, body, ft);
+    document.body.append(dlg);
+    dlg.showModal();
+    dlg.addEventListener('click', (ev) => { if (ev.target === dlg) dlg.close(); });
+
+    try {
+      const r = await api('wr_revisions_list', { weekStart, sectionKey: sec.key }, { flow: '주간보고 이력' });
+      const revs = Array.isArray(r.revisions) ? r.revisions : [];
+      listBox.replaceChildren();
+      if (!revs.length) {
+        listBox.append(h('div', 'dbox note', '아직 저장된 이전 수정 이력이 없습니다.'));
+        return;
+      }
+      const tbl = h('table', 'dt');
+      tbl.innerHTML = '<thead><tr><th>판</th><th>저장 시각</th><th>저장자</th><th>경로</th><th>실적 미리보기</th><th></th></tr></thead>';
+      const tb = h('tbody');
+      revs.forEach((rv) => {
+        const tr = h('tr');
+        const tdAct = h('td');
+        if (WR.isAdmin) {
+          const bRest = h('button', 'icon', '이 버전 복구');
+          bRest.type = 'button';
+          bRest.onclick = async () => {
+            bRest.disabled = true;
+            try {
+              const rr = await api('wr_revision_restore', { revisionId: rv.id }, { flow: '주간보고 복구' });
+              const idx = WR.sections.findIndex((x) => x.key === sec.key);
+              if (idx >= 0 && rr.section) WR.sections[idx] = rr.section;
+              notifyMsg(`[${sec.name}] v${rv.version} 버전으로 복구했습니다.`);
+              dlg.close();
+              renderWeekly();
+            } catch (e) {
+              notifyMsg(e.message || '복구 실패', true);
+              bRest.disabled = false;
+            }
+          };
+          tdAct.append(bRest);
+        }
+        tr.append(
+          h('td', 'mono', `v${rv.version}`),
+          h('td', 'mono', rv.createdAt || ''),
+          h('td', '', rv.savedBy || '-'),
+          h('td', 'note', rv.source === 'open' ? '오픈링크' : rv.source === 'restore_backup' ? '복구전백업' : '메인보드'),
+          h('td', 'note', (rv.actualPreview || '(비어 있음)').replace(/\n/g, ' ')),
+          tdAct
+        );
+        tb.append(tr);
+      });
+      tbl.append(tb);
+      const tw = h('div', 'dtwrap'); tw.append(tbl);
+      listBox.append(tw);
+    } catch (e) {
+      listBox.textContent = '이력 조회 실패: ' + ((e && e.message) || '');
+    }
+  }
+
+  /* ==================== Create Week Modal ==================== */
   function openCreateWeekModal() {
     let dlg = document.getElementById('wr-newdlg');
     if (dlg) dlg.remove();
@@ -528,25 +1133,24 @@
 
     const body = h('div', 'mfield-body');
     const latest = WR.weeks[0];
-    const nextMon = latest ? (() => {
-      const d = new Date(latest.weekStart + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 7); return d.toISOString().slice(0, 10);
-    })() : new Date().toISOString().slice(0, 10);
-    const nextFri = (() => {
-      const d = new Date(nextMon + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 4); return d.toISOString().slice(0, 10);
-    })();
+    const nextMon = latest ? addDays(latest.weekStart, 7) : new Date().toISOString().slice(0, 10);
+    const nextFri = addDays(nextMon, 4);
 
     const inS = h('input'); inS.type = 'date'; inS.value = nextMon;
     const inE = h('input'); inE.type = 'date'; inE.value = nextFri;
     const cbCopy = h('input'); cbCopy.type = 'checkbox'; cbCopy.checked = true; cbCopy.style.width = 'auto';
+    const cbOpen = h('input'); cbOpen.type = 'checkbox'; cbOpen.checked = true; cbOpen.style.width = 'auto';
 
     const r1 = h('div', 'mfield-row2');
     const f1 = h('label', 'mfield-fld'); f1.append(h('span', '', '시작일 (월요일)'), inS);
     const f2 = h('label', 'mfield-fld'); f2.append(h('span', '', '종료일 (금요일)'), inE);
     r1.append(f1, f2);
     const f3 = h('label'); f3.style.display = 'inline-flex'; f3.style.alignItems = 'center'; f3.style.gap = '8px'; f3.style.fontSize = '13px';
-    f3.append(cbCopy, document.createTextNode('이전 주차의 계획을 금주 실적 초안으로 자동 이관 (+경과일 7일 증가)'));
+    f3.append(cbCopy, document.createTextNode('전주 내용을 미작성(연한 회색 이월) 초안으로 자동 복사'));
+    const f4 = h('label'); f4.style.display = 'inline-flex'; f4.style.alignItems = 'center'; f4.style.gap = '8px'; f4.style.fontSize = '13px';
+    f4.append(cbOpen, document.createTextNode('생성 즉시 오픈 작성 링크(?wr=weekly)의 활성 주차로 전환'));
     const st = h('div', 'mfield-st');
-    body.append(r1, f3, st);
+    body.append(r1, f3, f4, st);
 
     const ft = h('div', 'mfield-ft');
     const cBtn = h('button', '', '취소'); cBtn.type = 'button'; cBtn.onclick = () => dlg.close();
@@ -554,9 +1158,14 @@
     goBtn.onclick = async () => {
       goBtn.disabled = true;
       try {
-        const r = await api('wr_create_week', { weekStart: inS.value, weekEnd: inE.value, copyPrev: cbCopy.checked }, { flow: '새 주차 생성' });
+        const r = await api('wr_create_week', {
+          weekStart: inS.value,
+          weekEnd: inE.value,
+          copyPrev: cbCopy.checked,
+          setOpenActive: cbOpen.checked,
+        }, { flow: '새 주차 생성' });
         dlg.close();
-        if (typeof setSave === 'function') setSave(`${r.weekStart} 주간업무보고를 생성했습니다.`);
+        notifyMsg(`${r.weekStart} 주간업무보고를 생성했습니다.`);
         await loadWeeklyList(r.weekStart);
       } catch (e) {
         st.textContent = (e && e.message) || '생성에 실패했습니다.';
@@ -578,27 +1187,23 @@
     const xAt = (i) => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
     const yAt = (v) => padT + plotH - (Math.max(0, Math.min(yMax, Number(v) || 0)) / yMax) * plotH;
 
-    let svg = `<svg viewBox="0 0 ${W} ${H}" class="wr-svg" role="img" aria-label="공정율 S-Curve 차트">`;
-    // Grid lines
+    let svg = `<svg viewBox="0 0 ${W} ${H}" class="wr-svg" role="img" aria-label="공정률 S-Curve 차트">`;
     for (let g = 0; g <= 5; g++) {
       const val = Math.round((yMax / 5) * g);
       const y = yAt(val);
       svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--rule)" stroke-dasharray="${g === 0 ? '' : '3,3'}"/>`;
       svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${val}%</text>`;
     }
-    // Today vertical line
     if (todayIdx >= 0 && todayIdx < n) {
       const tx = xAt(todayIdx);
       svg += `<line x1="${tx}" y1="${padT}" x2="${tx}" y2="${H - padB}" stroke="var(--late)" stroke-width="1.5" stroke-dasharray="4,3"/>`;
       svg += `<text x="${tx + 4}" y="${padT + 12}" font-size="10.5" font-weight="700" fill="var(--late)">오늘</text>`;
     }
-    // X axis labels (skip if dense)
     const step = n > 10 ? Math.ceil(n / 8) : 1;
     labels.forEach((lb, i) => {
       if (i % step !== 0 && i !== n - 1) return;
       svg += `<text x="${xAt(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--muted)">${lb}</text>`;
     });
-    // Series lines + dots
     series.forEach((sr, sIdx) => {
       const pts = [];
       sr.values.forEach((v, i) => {
@@ -620,19 +1225,17 @@
   }
 
   function renderScurveTab(wrap) {
-    // Part A: Site Weekly Progress Series (from weekly_sections)
     const secA = h('section', 'dbox');
     const hdA = h('div', 'dsec');
-    hdA.append(h('h3', '', '1. 현장별 주간 진도율 추이 (공기경과율 vs 실적 공정율)'), h('span', 'note', '주간업무보고에 입력된 현장 공정율 기준'));
+    hdA.append(h('h3', '', '1. 현장별 주간 진도율 추이 (공기경과율 vs 실적 공정률)'), h('span', 'note', '주간업무보고에 입력된 현장 공정률 기준'));
     secA.append(hdA);
 
     if (!WR.scurve.length) {
-      secA.append(h('div', 'note', '아직 누적된 현장 공정율 데이터가 없습니다.'));
+      secA.append(h('div', 'note', '아직 누적된 현장 공정률 데이터가 없습니다.'));
     } else {
-      // Comparison table of latest point per site
       const tbl = h('table', 'dt');
       const th = h('tr');
-      ['현장명', '기준 주차', '공기경과율', '실적 공정율', '진도 편차', '전주 대비', '진도 막대'].forEach((t) => th.append(h('th', '', t)));
+      ['현장명', '기준 주차', '공기경과율', '실적 공정률', '진도 편차', '전주 대비', '진도 막대'].forEach((t) => th.append(h('th', '', t)));
       const thead = h('thead'); thead.append(th); tbl.append(thead);
       const tbody = h('tbody');
       WR.scurve.forEach((site) => {
@@ -658,9 +1261,7 @@
           h('td', 'mono', last.week),
           h('td', 'mono', last.elapsedPct != null ? `${last.elapsedPct}%` : '-'),
           h('td', 'mono', last.progressPct != null ? `${last.progressPct}%` : '-'),
-          gTd,
-          dTd,
-          barCell
+          gTd, dTd, barCell
         );
         tbody.append(tr);
       });
@@ -668,11 +1269,8 @@
       const tw = h('div', 'dtwrap'); tw.append(tbl);
       secA.append(tw);
 
-      // Site selector chips + Dual-line SVG chart
       const chips = h('div', 'chips wr-schips');
-      if (WR.scurveSite === 'all' || !WR.scurve.some((s) => s.key === WR.scurveSite)) {
-        WR.scurveSite = WR.scurve[0].key;
-      }
+      if (WR.scurveSite === 'all' || !WR.scurve.some((s) => s.key === WR.scurveSite)) WR.scurveSite = WR.scurve[0].key;
       WR.scurve.forEach((site) => {
         const b = h('button', '', site.name);
         b.type = 'button';
@@ -685,7 +1283,7 @@
       const active = WR.scurve.find((s) => s.key === WR.scurveSite) || WR.scurve[0];
       const leg = h('div', 'wr-leg');
       leg.innerHTML = '<span><i style="background:#14213a;border-top:2px dashed #14213a"></i>공기경과율 (%)</span>'
-        + '<span><i style="background:#2563eb"></i>실적 공정율 (%)</span>';
+        + '<span><i style="background:#2563eb"></i>실적 공정률 (%)</span>';
       const svgBox = h('div', 'wr-svgbox');
       const maxVal = Math.max(10, ...active.points.flatMap((p) => [Number(p.elapsedPct || 0), Number(p.progressPct || 0)]));
       const yMaxAuto = maxVal <= 15 ? 20 : maxVal <= 40 ? 50 : 100;
@@ -694,14 +1292,13 @@
         yMax: yMaxAuto,
         series: [
           { name: '공기경과율', color: '#475569', dash: '6,4', width: 2, values: active.points.map((p) => p.elapsedPct) },
-          { name: '실적 공정율', color: '#2563eb', width: 3, values: active.points.map((p) => p.progressPct) },
+          { name: '실적 공정률', color: '#2563eb', width: 3, values: active.points.map((p) => p.progressPct) },
         ],
       });
       secA.append(leg, svgBox);
     }
     wrap.append(secA);
 
-    // Part B: PM Schedule Planned vs Actual Cumulative S-Curve
     const secB = h('section', 'dbox');
     const hdB = h('div', 'dsec');
     hdB.append(h('h3', '', '2. 사업 일정표 기반 계획 vs 실적 누적 S-Curve'), h('span', 'note', '프로젝트 일정표(종료일 · 완료일 기준) 자동 산출'));
@@ -818,12 +1415,10 @@
         WR.agendaCounts = r.counts || null;
         ta.value = WR.agendaText;
         drawCounts();
-        if (typeof setSave === 'function') {
-          setSave(r.aiPolished ? `AI 회의 안건을 정리했습니다 (비용 $${r.aiCost || 0})` : '주간 회의 안건을 자동 취합했습니다.');
-        }
+        notifyMsg(r.aiPolished ? `AI 회의 안건을 정리했습니다 (비용 $${r.aiCost || 0})` : '주간 회의 안건을 자동 취합했습니다.');
       } catch (e) {
         ta.value = '안건 생성 실패: ' + ((e && e.message) || '');
-        if (typeof setSave === 'function') setSave(e.message || '안건 생성 실패', true);
+        notifyMsg(e.message || '안건 생성 실패', true);
       } finally {
         bGen.disabled = false; bAi.disabled = false;
       }
@@ -832,7 +1427,7 @@
     bGen.onclick = () => loadAgenda(false);
     bAi.onclick = () => loadAgenda(true);
     bCopy.onclick = () => {
-      if (typeof copyText === 'function') copyText(ta.value, '주간 회의 안건을 복사했습니다. 회의록이나 Zalo에 바로 붙여 넣으세요.');
+      if (typeof copyText === 'function') copyText(ta.value, '주간 회의 안건을 복사했습니다.');
       else navigator.clipboard.writeText(ta.value);
     };
 
@@ -870,9 +1465,9 @@
       try {
         const r = await api('d_excel_template', {}, { flow: '설계 양식 다운로드' });
         b64Download(r.dataB64, r.fileName, r.mime);
-        if (typeof setSave === 'function') setSave('설계도서 표준 엑셀 양식을 내려받았습니다.');
+        notifyMsg('설계도서 표준 엑셀 양식을 내려받았습니다.');
       } catch (e) {
-        if (typeof setSave === 'function') setSave(e.message || '양식 다운로드 실패', true);
+        notifyMsg(e.message || '양식 다운로드 실패', true);
       } finally { bTpl.disabled = false; }
     };
 
@@ -894,7 +1489,6 @@
     dlg.addEventListener('click', (ev) => { if (ev.target === dlg) dlg.close(); });
 
     let parsedRows = [];
-
     const updateGo = () => {
       const n = parsedRows.filter((r) => r._chk).length;
       goBtn.disabled = n === 0;
@@ -932,8 +1526,7 @@
             ? row.errors.join(', ')
             : [d.discipline, d.stage, d.number, d.revision, d.priority ? d.priority + '급' : '', d.category, d.status].filter(Boolean).join(' · ');
           const tdSt = h('td');
-          const sp = h('span', 'dtag ' + tagCls, tagLb);
-          tdSt.append(sp);
+          tdSt.append(h('span', 'dtag ' + tagCls, tagLb));
           tr.append(td0, h('td', 'mono', String(row.rowNo)), tdSt, h('td', '', d.title || '(제목 없음)'), h('td', 'note', detail));
           tb.append(tr);
         });
@@ -962,7 +1555,7 @@
           if (typeof brdCacheSaveDs === 'function') brdCacheSaveDs();
           if (typeof renderDesign === 'function') renderDesign();
         }
-        if (typeof setSave === 'function') setSave(`[엑셀 일괄 업로드] ${siteId}에 ${added.length}건을 등록했습니다.`);
+        notifyMsg(`[엑셀 일괄 업로드] ${siteId}에 ${added.length}건을 등록했습니다.`);
         dlg.close();
       } catch (e) {
         st.textContent = '일괄 등록 실패: ' + ((e && e.message) || '');
@@ -974,5 +1567,6 @@
 
   window.showWeekly = showWeekly;
   window.wrSyncTab = wrSyncTab;
+  window.wrStartOpenPortal = wrStartOpenPortal;
   window.openDesignExcelUpload = openDesignExcelUpload;
 })();
