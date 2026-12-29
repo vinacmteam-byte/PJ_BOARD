@@ -654,7 +654,7 @@
     const titleBox = h('div');
     const hRow = h('div'); hRow.style.display = 'flex'; hRow.style.alignItems = 'center'; hRow.style.gap = '8px'; hRow.style.flexWrap = 'wrap';
     const stPill = h('span', 'wr-stpill ' + (isInitiallyDone ? 'done' : isInitiallyMuted ? 'muted' : 'editing'),
-      isInitiallyDone ? '작성완료' : isInitiallyMuted ? '미작성 · 전주 이월 (수정하면 진해집니다)' : '수정됨 · 저장 필요');
+      isInitiallyDone ? '작성완료' : isInitiallyMuted ? '미작성 · 전주 이월 (수정한 문장이 파란색으로 표시됩니다)' : '수정됨 · 저장 필요');
     hRow.append(h('h3', '', schema.fullName || sec.name), stPill);
     titleBox.append(
       hRow,
@@ -891,8 +891,8 @@
       ed.append(pin);
     }
 
-    // Local editing state helpers -> switch muted gray to crisp dark + blue border & snapshot draft!
-    const textareas = [];
+    // Local editing state helpers -> switch muted gray to crisp editing border & snapshot draft!
+    const taStacks = [];
     const markEditing = () => {
       if (isReadOnly) return;
       WR.dirtyMap[sec.key] = true;
@@ -900,9 +900,9 @@
       ed.classList.add('st-editing');
       stPill.className = 'wr-stpill editing';
       stPill.textContent = '수정됨 · 저장 버튼을 눌러 완료하세요';
-      textareas.forEach((ta) => {
-        ta.classList.remove('is-muted', 'is-done');
-        ta.classList.add('is-editing');
+      taStacks.forEach((st) => {
+        st.classList.remove('is-muted', 'is-done');
+        st.classList.add('is-editing');
       });
       captureDraft();
     };
@@ -1080,26 +1080,75 @@
       progInputs = { fElDays, fTotDays, fElPct, fPrPct, fPlanEl, fPlanPr };
     }
 
-    // --- 2-Column Editor (금주 실적 | 차주 계획) with Live Row Guardrail & Color State ---
-    const taClass = 'wr-ta ' + (isInitiallyDone ? 'is-done' : isInitiallyMuted ? 'is-muted' : 'is-editing');
-    const makeTaWithCounter = (label, value, maxLines, rowsHint) => {
+    // --- 2-Column Editor (금주 실적 | 차주 계획) with Live Row Guardrail & Vivid Blue Diff Highlight ---
+    const stackStateCls = isInitiallyDone ? 'is-done' : isInitiallyMuted ? 'is-muted' : 'is-editing';
+    const makeTaWithCounter = (label, value, maxLines, rowsHint, prevValue) => {
       const box = h('div', 'wr-tafld');
       const hd = h('div', 'wr-ta-head');
+      const modCnt = h('span', 'wr-modcnt');
+      modCnt.hidden = true;
       const cnt = h('span', 'wr-rowcnt');
-      hd.append(h('span', '', label), cnt);
-      const ta = h('textarea', taClass);
+      hd.append(h('span', '', label), modCnt, cnt);
+
+      const prevLineSet = new Set(
+        String(prevValue || '')
+          .replace(/\r\n/g, '\n')
+          .split('\n')
+          .map((ln) => ln.trim())
+          .filter(Boolean)
+      );
+
+      const stack = h('div', 'wr-ta-stack ' + stackStateCls);
+      const bg = h('div', 'wr-ta-bg');
+      bg.setAttribute('aria-hidden', 'true');
+      const ta = h('textarea', 'wr-ta wr-ta-fg');
+      ta.spellcheck = false;
       ta.rows = Math.max(4, Math.min(20, rowsHint || Math.min(maxLines + 1, 14)));
       ta.value = value || '';
       ta.disabled = isReadOnly;
+
+      const syncScroll = () => {
+        bg.scrollTop = ta.scrollTop;
+        bg.scrollLeft = ta.scrollLeft;
+      };
+
       const syncCnt = () => {
         const n = lineCount(ta.value);
         cnt.textContent = `${n} / ${maxLines}줄`;
         cnt.className = 'wr-rowcnt' + (n > maxLines ? ' over' : n >= maxLines - 1 ? ' warn' : '');
+
+        const lines = String(ta.value || '').replace(/\r\n/g, '\n').split('\n');
+        const frag = document.createDocumentFragment();
+        let modCount = 0;
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          const trimmed = ln.trim();
+          const isMod = Boolean(trimmed && (!prevSec || !prevLineSet.has(trimmed)));
+          const sp = document.createElement('span');
+          sp.className = isMod ? 'wr-ln-mod' : 'wr-ln-same';
+          sp.textContent = ln;
+          if (isMod) modCount++;
+          frag.appendChild(sp);
+          frag.appendChild(document.createTextNode('\n'));
+        }
+        bg.replaceChildren(frag);
+        syncScroll();
+
+        if (modCount > 0) {
+          modCnt.textContent = `수정 ${modCount}줄`;
+          modCnt.hidden = false;
+        } else {
+          modCnt.textContent = '';
+          modCnt.hidden = true;
+        }
       };
+
       syncCnt();
       ta.addEventListener('input', () => { syncCnt(); markEditing(); });
-      textareas.push(ta);
-      box.append(hd, ta);
+      ta.addEventListener('scroll', syncScroll);
+      taStacks.push(stack);
+      stack.append(bg, ta);
+      box.append(hd, stack);
       return { box, ta, syncCnt };
     };
 
@@ -1115,13 +1164,15 @@
     if (schema.blocks && schema.blocks.length) {
       blockEditors = {};
       const blkData = (draft && draft.blocks) ? draft.blocks : ((sec.extra && sec.extra.blocks) ? sec.extra.blocks : {});
+      const prevBlks = (prevSec && prevSec.extra && prevSec.extra.blocks) ? prevSec.extra.blocks : {};
       schema.blocks.forEach((b) => {
         const card = h('div', 'wr-blk');
         card.append(h('div', 'wr-blkh', `${b.label} (엑셀 고정 ${b.maxLines}줄)`));
         const cols = h('div', 'wr-cols2');
         const curB = blkData[b.key] || { actual: '', plan: '' };
-        const aEd = makeTaWithCounter(actRangeLb, curB.actual, b.maxLines, Math.min(b.maxLines + 1, 9));
-        const pEd = makeTaWithCounter(plnRangeLb, curB.plan, b.maxLines, Math.min(b.maxLines + 1, 9));
+        const pvB = prevBlks[b.key] || { actual: '', plan: '' };
+        const aEd = makeTaWithCounter(actRangeLb, curB.actual, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.actual);
+        const pEd = makeTaWithCounter(plnRangeLb, curB.plan, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.plan);
         cols.append(aEd.box, pEd.box);
         card.append(cols);
         ed.append(card);
@@ -1132,8 +1183,10 @@
       const maxL = schema.maxLines || 20;
       const aVal = draft && draft.actualText !== undefined ? draft.actualText : sec.actualText;
       const pVal = draft && draft.planText !== undefined ? draft.planText : sec.planText;
-      const aEd = makeTaWithCounter(actRangeLb, aVal, maxL, Math.min(Math.max(12, maxL), 18));
-      const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18));
+      const pvAct = prevSec ? (prevSec.actualText || '') : '';
+      const pvPln = prevSec ? (prevSec.planText || '') : '';
+      const aEd = makeTaWithCounter(actRangeLb, aVal, maxL, Math.min(Math.max(12, maxL), 18), pvAct);
+      const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18), pvPln);
       cols.append(aEd.box, pEd.box);
       ed.append(cols);
       singleEditors = { actual: aEd, plan: pEd };
