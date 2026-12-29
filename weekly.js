@@ -38,6 +38,8 @@
     authorName: '',
     dirtyMap: {}, // secKey -> true when edited in current view
     draftMap: {}, // secKey -> { actualText, planText, blocks, prog, photos, commonKpi } preserved across tab switches
+    aiResultBySec: {}, // secKey -> { model, summary, issues, costUsd, dismissed }
+    aiCheckingKey: '',
   };
 
   try { WR.authorName = localStorage.getItem('decv_wr_note_author') || localStorage.getItem('decv_wr_author') || ''; } catch (_) {}
@@ -1111,12 +1113,40 @@
     bRev.hidden = WR.openMode;
     bRev.onclick = () => openRevisionsModal(WR.curWeek, sec);
 
+    const isCheckingThis = WR.aiCheckingKey === sec.key;
+    const bAiProof = h('button', 'wr-aibtn', isCheckingThis ? '✦ 검사 중...' : '✦ AI 맞춤법 검사');
+    bAiProof.type = 'button';
+    bAiProof.disabled = isReadOnly || isCheckingThis;
+    bAiProof.title = 'Claude Opus로 오타 · 띄어쓰기 · 맞춤법 · 날짜/수치 오류를 검사합니다.';
+
     const bSave = h('button', 'primary', '저장 · 작성완료');
     bSave.type = 'button';
     bSave.disabled = isReadOnly;
 
-    edHead.append(titleBox, h('span', 'grow'), bNote, bCopyPlan, bNoChange, bRev, bSave);
+    edHead.append(titleBox, h('span', 'grow'), bNote, bCopyPlan, bNoChange, bRev, bAiProof, bSave);
     ed.append(edHead);
+
+    // Subtle tip banner reminding contributors that Excel auto-indents □/ㅇ/-
+    ed.append(h('div', 'wr-indent-tip', '편하게 내용만 입력하세요 : 엑셀 다운로드 시 정본 양식의 앞 띄어쓰기(□ · ㅇ · -)와 소제목 굵기가 자동 정렬됩니다.'));
+
+    // AI proofread result banner (shown when background auto-check finds suggestions)
+    const curAiRes = WR.aiResultBySec[sec.key];
+    let applyAiFixesFromState = () => {};
+    if (curAiRes && !curAiRes.dismissed && Array.isArray(curAiRes.issues) && curAiRes.issues.length > 0) {
+      const aiBar = h('div', 'wr-ai-bar');
+      aiBar.append(
+        h('b', '', `✦ AI 맞춤법 · 오류 제안 ${curAiRes.issues.length}건`),
+        h('span', 'note', curAiRes.summary || '')
+      );
+      const bOpenAi = h('button', 'wr-aibtn', '확인 · 1클릭 수정');
+      bOpenAi.type = 'button';
+      bOpenAi.onclick = () => openProofreadModal(sec, curAiRes, (checked, saveNow) => applyAiFixesFromState(checked, saveNow));
+      const bDismissAi = h('button', 'icon', '닫기');
+      bDismissAi.type = 'button';
+      bDismissAi.onclick = () => { curAiRes.dismissed = true; renderWeekly(); };
+      aiBar.append(h('span', 'grow'), bOpenAi, bDismissAi);
+      ed.append(aiBar);
+    }
 
     // --- Split Post-it notes: section-wide vs line/phrase-anchored ---
     const sectionWideNotes = secNotes.filter((n) => !n.targetCol);
@@ -2040,9 +2070,118 @@
       ed.append(phSec);
     }
 
+    // --- AI Proofread helper (manual button + non-blocking auto-check after save) ---
+    const getEditorContentsPayload = () => {
+      const out = { weekStart: WR.curWeek, sectionKey: sec.key };
+      if (blockEditors && schema.blocks) {
+        out.blocks = {};
+        schema.blocks.forEach((b) => {
+          out.blocks[b.key] = {
+            actual: blockEditors[b.key].actual.ta.value,
+            plan: blockEditors[b.key].plan.ta.value,
+          };
+        });
+      } else if (singleEditors) {
+        out.actualText = singleEditors.actual.ta.value;
+        out.planText = singleEditors.plan.ta.value;
+      }
+      return out;
+    };
+
+    const applyCheckedIssues = async (checkedIssues, saveNow) => {
+      if (!Array.isArray(checkedIssues) || !checkedIssues.length) return;
+      const replaceLine = (ta, lineNo, original, suggested) => {
+        const arr = String(ta.value || '').replace(/\r\n/g, '\n').split('\n');
+        let idx = lineNo - 1;
+        if (idx < 0 || idx >= arr.length || arr[idx].trim() !== original.trim()) {
+          const found = arr.findIndex((ln) => ln.trim() === original.trim());
+          if (found < 0) return false;
+          idx = found;
+        }
+        const lead = (arr[idx].match(/^\s*/) || [''])[0];
+        arr[idx] = lead + suggested;
+        ta.value = arr.join('\n');
+        return true;
+      };
+      let applied = 0;
+      const touched = new Set();
+      checkedIssues.forEach((it) => {
+        let edPair = null;
+        if (blockEditors && it.blockKey && blockEditors[it.blockKey]) {
+          edPair = blockEditors[it.blockKey][it.col === 'plan' ? 'plan' : 'actual'];
+        } else if (singleEditors) {
+          edPair = singleEditors[it.col === 'plan' ? 'plan' : 'actual'];
+        }
+        if (edPair && replaceLine(edPair.ta, it.lineNo, it.original, it.suggested)) {
+          applied++;
+          touched.add(edPair);
+        }
+      });
+      if (applied > 0) {
+        touched.forEach((edp) => edp.syncCnt());
+        markEditing();
+        delete WR.aiResultBySec[sec.key];
+        if (saveNow) {
+          await doSave({ skipAutoProofread: true });
+        } else {
+          notifyMsg(`AI 수정 제안 ${applied}건을 반영했습니다. [저장 · 작성완료]를 눌러 확정하세요.`);
+        }
+      }
+    };
+    applyAiFixesFromState = applyCheckedIssues;
+
+    const runProofread = async (payloadOverride, opts) => {
+      const { openModalOnDone, secName } = opts || {};
+      const targetKey = (payloadOverride && payloadOverride.sectionKey) || sec.key;
+      WR.aiCheckingKey = targetKey;
+      if (openModalOnDone) {
+        bAiProof.disabled = true;
+        bAiProof.textContent = '✦ 검사 중...';
+        notifyMsg(`✦ Claude Opus가 [${secName || sec.name}] 오타 · 띄어쓰기 · 날짜를 검사 중입니다...`);
+      }
+      try {
+        const act = WR.openMode ? 'wr_public_proofread' : 'wr_proofread';
+        const r = await wrApi(act, payloadOverride || getEditorContentsPayload(), { flow: 'AI 맞춤법 검사', bg: !openModalOnDone });
+        const resultObj = {
+          model: r.model || 'claude-opus-5-6',
+          summary: r.summary || '',
+          issues: Array.isArray(r.issues) ? r.issues : [],
+          costUsd: Number(r.costUsd || 0),
+          dismissed: false,
+        };
+        WR.aiResultBySec[targetKey] = resultObj;
+        WR.aiCheckingKey = '';
+        if (openModalOnDone) {
+          notifyMsg(resultObj.issues.length ? `✦ AI 검사 완료 : 수정 제안 ${resultObj.issues.length}건` : '✦ AI 검사 완료 : 오류 없음!');
+          openProofreadModal(sec, resultObj, (checked, saveNow) => applyCheckedIssues(checked, saveNow));
+        } else {
+          if (resultObj.issues.length) {
+            notifyMsg(`저장 완료 · ✦ AI 수정 제안 ${resultObj.issues.length}건 (상단 배지에서 1클릭 적용)`);
+          } else {
+            notifyMsg(`[${secName || sec.name}] 저장 완료 · ✦ AI 검사 오류 없음!`);
+          }
+          renderWeekly();
+        }
+      } catch (e) {
+        WR.aiCheckingKey = '';
+        if (openModalOnDone) {
+          notifyMsg('AI 맞춤법 검사 실패: ' + ((e && e.message) || ''), true);
+        }
+      } finally {
+        if (openModalOnDone) {
+          bAiProof.disabled = isReadOnly;
+          bAiProof.textContent = '✦ AI 맞춤법 검사';
+        }
+      }
+    };
+
+    bAiProof.onclick = () => runProofread(getEditorContentsPayload(), { openModalOnDone: true, secName: sec.name });
+
     // --- Unified Save Handler (both [저장 · 작성완료] and [변동 없음 · 완료 처리]) ---
-    const doSave = async () => {
+    const doSave = async (opts) => {
       if (isReadOnly) return;
+      const hadChanges = Boolean(WR.dirtyMap[sec.key]);
+      const proofPayload = getEditorContentsPayload();
 
       bSave.disabled = true;
       bNoChange.disabled = true;
@@ -2085,7 +2224,9 @@
         if (r.commonKpi && WR.report) WR.report.commonKpi = r.commonKpi;
         delete WR.dirtyMap[sec.key];
         delete WR.draftMap[sec.key];
-        notifyMsg(`[${sec.name}] 작성 완료로 저장했습니다!`);
+        notifyMsg(hadChanges && !(opts && opts.skipAutoProofread)
+          ? `[${sec.name}] 저장 완료! ✦ AI가 맞춤법을 자동 확인 중...`
+          : `[${sec.name}] 작성 완료로 저장했습니다!`);
         if (!WR.openMode) {
           api('wr_list', {}, { flow: '주간보고 목록', bg: true }).then((lr) => {
             if (lr && Array.isArray(lr.weeks)) WR.weeks = lr.weeks;
@@ -2093,6 +2234,9 @@
           }).catch(() => {});
         }
         renderWeekly();
+        if (hadChanges && !(opts && opts.skipAutoProofread) && !isReadOnly) {
+          runProofread(proofPayload, { openModalOnDone: false, secName: sec.name });
+        }
       } catch (e) {
         notifyMsg((e && e.message) || '저장에 실패했습니다.', true);
         bSave.disabled = false;
@@ -2105,6 +2249,74 @@
 
     grid.append(navWrap, ed);
     wrap.append(grid);
+  }
+
+  /* ==================== AI Proofread Review Modal (Claude Opus, R10.8) ==================== */
+  function openProofreadModal(sec, res, onApply) {
+    let dlg = document.getElementById('wr-aidlg');
+    if (dlg) dlg.remove();
+    dlg = h('dialog', 'wr-xlsdlg');
+    dlg.id = 'wr-aidlg';
+
+    const issues = Array.isArray(res && res.issues) ? res.issues : [];
+    const hd = h('div', 'mfield-hd');
+    hd.append(h('b', '', `✦ AI 맞춤법 · 오류 검수 : ${sec.name}`), h('span', 'grow'));
+    const xb = h('button', 'icon', '✕'); xb.type = 'button'; xb.onclick = () => dlg.close();
+    hd.append(xb);
+
+    const body = h('div', 'mfield-body');
+    const costTxt = res && res.costUsd ? ` · \$${Number(res.costUsd).toFixed(4)}` : '';
+    body.append(h('div', 'note', `${(res && res.summary) || '검사 완료'} (${(res && res.model) || 'claude-opus-5-6'}${costTxt})`));
+
+    const chkItems = [];
+    if (!issues.length) {
+      body.append(h('div', 'wr-ai-clean', '발견된 오타 · 띄어쓰기 · 맞춤법 · 날짜 오류가 없습니다!'));
+    } else {
+      issues.forEach((it) => {
+        const card = h('label', 'wr-ai-item');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        chkItems.push({ cb, it });
+
+        const content = h('div', 'wr-ai-body');
+        const meta = h('div', 'wr-ai-meta');
+        meta.append(
+          h('span', 'wr-ai-type', it.type || '맞춤법'),
+          h('span', 'wr-ai-loc', `${it.colLabel || (it.col === 'plan' ? '차주 계획' : '금주 실적')} · ${it.lineNo}줄`),
+          h('span', 'note', it.reason || '')
+        );
+        const diff = h('div', 'wr-ai-diff');
+        diff.append(h('del', '', it.original), h('ins', '', it.suggested));
+        content.append(meta, diff);
+        card.append(cb, content);
+        body.append(card);
+      });
+    }
+
+    const ft = h('div', 'mfield-ft');
+    const cBtn = h('button', '', '닫기'); cBtn.type = 'button'; cBtn.onclick = () => dlg.close();
+    ft.append(cBtn);
+    if (issues.length) {
+      const bFill = h('button', '', '편집창에만 반영');
+      bFill.type = 'button';
+      bFill.onclick = async () => {
+        const picked = chkItems.filter((x) => x.cb.checked).map((x) => x.it);
+        dlg.close();
+        if (picked.length && onApply) await onApply(picked, false);
+      };
+      const bSaveFix = h('button', 'primary', '선택 항목 적용 후 저장');
+      bSaveFix.type = 'button';
+      bSaveFix.onclick = async () => {
+        const picked = chkItems.filter((x) => x.cb.checked).map((x) => x.it);
+        dlg.close();
+        if (picked.length && onApply) await onApply(picked, true);
+      };
+      ft.append(bFill, bSaveFix);
+    }
+    dlg.append(hd, body, ft);
+    document.body.append(dlg);
+    dlg.showModal();
   }
 
   /* ==================== Admin Portal Visibility & Dual-Link Config Modal (R10.7) ==================== */

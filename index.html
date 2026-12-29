@@ -802,6 +802,33 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-vis-lrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .wr-vis-llb{min-width:130px;font-weight:700;color:var(--ink)}
 .wr-vis-lrow code{flex:1 1 220px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;padding:3px 6px;border-radius:4px;background:var(--surface);border:1px solid var(--rule)}
+/* R10.8: Claude Opus AI 맞춤법 검사 · 엑셀 자동 들여쓰기 안내 */
+.wr-aibtn{border-color:#7c3aed!important;color:#6d28d9!important;background:#f5f3ff!important;font-weight:700}
+.wr-aibtn:hover:not(:disabled){background:#ede9fe!important;border-color:#5b21b6!important}
+.wr-indent-tip{font-size:12px;color:var(--muted);background:var(--bg);border:1px dashed var(--rule);border-radius:7px;padding:5px 10px}
+.wr-ai-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border:1px solid #a78bfa;border-left:4px solid #7c3aed;border-radius:8px;background:#f5f3ff;font-size:13px;color:#3b0764}
+.wr-ai-clean{padding:16px;text-align:center;font-weight:700;color:#15803d;background:#dcfce7;border:1px solid #86efac;border-radius:8px}
+.wr-ai-item{display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);cursor:pointer}
+.wr-ai-item input[type="checkbox"]{margin-top:3px;flex:none}
+.wr-ai-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.wr-ai-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}
+.wr-ai-type{font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;background:#ede9fe;color:#5b21b6}
+.wr-ai-loc{font-weight:700;color:var(--ink)}
+.wr-ai-diff{display:flex;flex-direction:column;gap:3px;font-size:12.5px;line-height:1.45;word-break:break-word}
+.wr-ai-diff del{background:#fee2e2;color:#991b1b;text-decoration:line-through;padding:2px 6px;border-radius:4px}
+.wr-ai-diff ins{background:#dcfce7;color:#166534;text-decoration:none;font-weight:600;padding:2px 6px;border-radius:4px}
+:root[data-theme="dark"] .wr-aibtn{background:rgba(124,58,237,.22)!important;color:#ddd6fe!important;border-color:#8b5cf6!important}
+:root[data-theme="dark"] .wr-ai-bar{background:rgba(124,58,237,.18);color:#ede9fe;border-color:#8b5cf6}
+:root[data-theme="dark"] .wr-ai-diff del{background:rgba(220,38,38,.25);color:#fecaca}
+:root[data-theme="dark"] .wr-ai-diff ins{background:rgba(22,163,74,.25);color:#bbf7d0}
+:root[data-theme="dark"] .wr-ai-type{background:rgba(124,58,237,.3);color:#ddd6fe}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .wr-aibtn{background:rgba(124,58,237,.22)!important;color:#ddd6fe!important;border-color:#8b5cf6!important}
+  :root:not([data-theme="light"]) .wr-ai-bar{background:rgba(124,58,237,.18);color:#ede9fe;border-color:#8b5cf6}
+  :root:not([data-theme="light"]) .wr-ai-diff del{background:rgba(220,38,38,.25);color:#fecaca}
+  :root:not([data-theme="light"]) .wr-ai-diff ins{background:rgba(22,163,74,.25);color:#bbf7d0}
+  :root:not([data-theme="light"]) .wr-ai-type{background:rgba(124,58,237,.3);color:#ddd6fe}
+}
 .wr-kpitbl.hc input{width:46px;text-align:center}
 .wr-phslot{border:1.5px dashed var(--rule);border-radius:8px;padding:8px;background:var(--bg);display:flex;flex-direction:column;gap:6px;transition:border-color .15s,background .15s}
 .wr-phslot:focus-within,.wr-phslot.drag{border-color:var(--accent);background:var(--accent-soft)}
@@ -905,8 +932,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12291735">
-<link rel="stylesheet" href="lessons.css?v=12291735">
+<link rel="stylesheet" href="design.css?v=12291750">
+<link rel="stylesheet" href="lessons.css?v=12291750">
 </head>
 <body class="home">
 <div class="top">
@@ -4850,12 +4877,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12291735"></script>
-<script src="wizard.js?v=12291735"></script>
-<script src="lessons.js?v=12291735"></script>
-<script src="field.js?v=12291735"></script>
-<script src="search.js?v=12291735"></script>
-<script src="weekly.js?v=12291735"></script>
-<script src="coach.js?v=12291735"></script>
+<script src="design.js?v=12291750"></script>
+<script src="wizard.js?v=12291750"></script>
+<script src="lessons.js?v=12291750"></script>
+<script src="field.js?v=12291750"></script>
+<script src="search.js?v=12291750"></script>
+<script src="weekly.js?v=12291750"></script>
+<script src="coach.js?v=12291750"></script>
 </body>
 </html>
