@@ -518,7 +518,7 @@ dialog.gs-dlg::backdrop{background:rgba(15,23,42,.55)}
 .gs-empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}
 .gs-foot{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--rule);background:var(--bg)}
 /* R08: 협업 주간업무보고 · 공정 S-Curve · 회의 안건 · 설계 엑셀 일괄 업로드 */
-.wr-wrap{max-width:1420px;margin:0 auto;padding:18px 24px 36px}
+.wr-wrap{max-width:1760px;margin:0 auto;padding:18px 24px 36px}
 .wr-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 18px;margin-bottom:14px}
 .wr-head h2{margin:0;font-family:var(--font-display);font-size:21px}
 .wr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
@@ -569,6 +569,8 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-open-bar .wr-authorbox input{width:130px;padding:4px 9px;border-radius:6px;border:1px solid #475569;background:#fff;color:#18222d;font-weight:600}
 .wr-open-bar button{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.28)}
 .wr-open-bar button:hover:not(:disabled){background:rgba(255,255,255,.22);border-color:#fff}
+.wr-open-bar button.wr-open-xlsx{background:#16a34a;border-color:#22c55e;color:#fff;font-weight:700}
+.wr-open-bar button.wr-open-xlsx:hover:not(:disabled){background:#15803d;border-color:#4ade80}
 .wr-toast{font-size:12.5px;padding:5px 12px;border-radius:6px;background:var(--done-soft);color:var(--done);font-weight:600}
 .wr-toast.bad{background:var(--late-soft);color:var(--late)}
 .wr-grid.wr-portal{grid-template-columns:224px minmax(0,1fr);gap:14px}
@@ -719,11 +721,11 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-ta-stack.is-editing{border-color:#3b82f6;background:var(--surface)}
 .wr-ta-stack.is-done{border-color:rgba(22,163,74,.45);background:var(--surface)}
 .wr-ta-stack:focus-within{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.15);background:var(--surface)}
-.wr-ta-bg,.wr-ta-fg{font-family:var(--font-body);font-size:13px;font-weight:400;line-height:1.55;letter-spacing:normal;word-spacing:normal;tab-size:4;padding:9px 56px 9px 10px;border:0;margin:0;box-sizing:border-box;width:100%;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;overflow-y:scroll;overflow-x:hidden;scrollbar-width:thin}
+.wr-ta-bg,.wr-ta-fg{font-family:var(--font-body);font-size:13px;font-weight:400;line-height:1.55;letter-spacing:normal;word-spacing:normal;tab-size:4;padding:9px 48px 9px 10px;border:0;margin:0;box-sizing:border-box;width:100%;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;overflow-y:hidden;overflow-x:hidden;scrollbar-width:thin}
 .wr-ta-bg::-webkit-scrollbar,.wr-ta-fg::-webkit-scrollbar{width:8px}
 .wr-ta-bg::-webkit-scrollbar-thumb,.wr-ta-fg::-webkit-scrollbar-thumb{background:rgba(100,116,139,.35);border-radius:4px}
 .wr-ta-bg{position:absolute;inset:0;z-index:0;pointer-events:none;color:transparent;user-select:none}
-.wr-ta-fg{position:relative;z-index:1;display:block;resize:vertical;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:#1d4ed8;outline:none;border-radius:0}
+.wr-ta-fg{position:relative;z-index:1;display:block;resize:none;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:#1d4ed8;outline:none;border-radius:0}
 .wr-ta-fg::selection{background:rgba(37,99,235,.22);color:transparent;-webkit-text-fill-color:transparent}
 .wr-ta-stack.is-muted .wr-ln-same{color:#8694a4}
 .wr-ta-stack.is-editing .wr-ln-same,.wr-ta-stack.is-done .wr-ln-same{color:#475569}
@@ -748,7 +750,7 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-hl-note.c-pink,.wr-ln-note.c-pink{background:rgba(244,114,182,.26);border-bottom:2px solid #ec4899}
 .wr-hl-note.c-blue,.wr-ln-note.c-blue{background:rgba(96,165,250,.28);border-bottom:2px solid #3b82f6}
 .wr-hl-note.c-green,.wr-ln-note.c-green{background:rgba(74,222,128,.26);border-bottom:2px solid #22c55e}
-.wr-ta-gutter{position:absolute;top:0;right:8px;bottom:0;width:46px;z-index:2;pointer-events:none;overflow:hidden}
+.wr-ta-gutter{position:absolute;top:0;right:4px;bottom:0;width:42px;z-index:2;pointer-events:none;overflow:hidden}
 .wr-gpin,.wr-gadd{position:absolute;right:2px;pointer-events:auto;border-radius:999px;font-size:11px;font-weight:700;line-height:1;padding:3px 6px;min-height:20px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.16);transition:transform .12s}
 .wr-gpin:hover,.wr-gadd:hover{transform:scale(1.06)}
 .wr-gpin.c-yellow{background:#fef08a;border:1px solid #ca8a04;color:#422006}
@@ -889,8 +891,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12291656">
-<link rel="stylesheet" href="lessons.css?v=12291656">
+<link rel="stylesheet" href="design.css?v=12291725">
+<link rel="stylesheet" href="lessons.css?v=12291725">
 </head>
 <body class="home">
 <div class="top">
@@ -4834,12 +4836,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12291656"></script>
-<script src="wizard.js?v=12291656"></script>
-<script src="lessons.js?v=12291656"></script>
-<script src="field.js?v=12291656"></script>
-<script src="search.js?v=12291656"></script>
-<script src="weekly.js?v=12291656"></script>
-<script src="coach.js?v=12291656"></script>
+<script src="design.js?v=12291725"></script>
+<script src="wizard.js?v=12291725"></script>
+<script src="lessons.js?v=12291725"></script>
+<script src="field.js?v=12291725"></script>
+<script src="search.js?v=12291725"></script>
+<script src="weekly.js?v=12291725"></script>
+<script src="coach.js?v=12291725"></script>
 </body>
 </html>

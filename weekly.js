@@ -692,11 +692,30 @@
       toast.id = 'wr-open-toast';
       toast.hidden = !WR.toastMsg;
 
+      const bOpenXlsx = h('button', 'wr-open-xlsx', '엑셀 다운로드 (.xlsx)');
+      bOpenXlsx.type = 'button';
+      bOpenXlsx.disabled = !WR.report;
+      bOpenXlsx.title = '현재 작성된 내용을 원본 8시트 DECV 법인 엑셀 양식(.xlsx)으로 내려받습니다. (포스트잇 제외)';
+      bOpenXlsx.onclick = async () => {
+        bOpenXlsx.disabled = true;
+        bOpenXlsx.textContent = '8시트 취합 중...';
+        try {
+          const r = await publicApi('wr_public_export_xlsx', {});
+          b64Download(r.dataB64, r.fileName, r.mime);
+          notifyMsg(`원본 양식 엑셀을 내려받았습니다: ${r.fileName}`);
+        } catch (e) {
+          notifyMsg('엑셀 생성 실패: ' + ((e && e.message) || ''), true);
+        } finally {
+          bOpenXlsx.disabled = !WR.report;
+          bOpenXlsx.textContent = '엑셀 다운로드 (.xlsx)';
+        }
+      };
+
       const bRef = h('button', 'icon', '새로 고침');
       bRef.type = 'button';
       bRef.onclick = () => loadOpenPortal();
 
-      ob.append(h('span', 'grow'), toast, bRef);
+      ob.append(h('span', 'grow'), toast, bOpenXlsx, bRef);
       root.append(ob);
     }
 
@@ -1468,13 +1487,14 @@
       const gutter = h('div', 'wr-ta-gutter');
       const ta = h('textarea', 'wr-ta wr-ta-fg');
       ta.spellcheck = false;
-      ta.rows = Math.max(4, Math.min(20, rowsHint || Math.min(maxLines + 1, 14)));
+      ta.rows = Math.max(4, Math.min(maxLines, 6));
       ta.value = value || '';
       ta.disabled = isReadOnly;
 
       let activeLineIdx = -1;
       let curLines = [];
       let bucketByLine = new Map();
+      let pairSync = null;
 
       const openForLine = (lnIdx, anchorEl, compose, overrideText) => {
         const lineText = String(overrideText || curLines[lnIdx] || '').trim().slice(0, 120);
@@ -1496,15 +1516,12 @@
       const syncGutter = () => {
         gutter.replaceChildren();
         const spans = bg.querySelectorAll('span[data-ln]');
-        const scrollTop = ta.scrollTop;
-        const maxH = ta.clientHeight || 9999;
 
         const pins = new Set();
         bucketByLine.forEach((arr, lnIdx) => {
           const sp = spans[lnIdx];
           if (!sp) return;
-          const top = Math.round(sp.offsetTop - scrollTop);
-          if (top < -24 || top > maxH + 4) return;
+          const top = Math.max(2, Math.round(sp.offsetTop));
           const openList = arr.filter((n) => !n.resolved);
           const topNote = openList[0] || arr[0];
           const isAllDone = openList.length === 0;
@@ -1515,7 +1532,7 @@
           );
           btn.type = 'button';
           btn.dataset.ln = String(lnIdx);
-          btn.style.top = Math.max(2, top) + 'px';
+          btn.style.top = top + 'px';
           btn.title = `[${NOTE_COLOR_LABEL[topNote.color] || '메모'} · ${topNote.authorName || '익명'}] ${topNote.body}`;
           btn.onmousedown = (ev) => {
             ev.preventDefault();
@@ -1529,19 +1546,17 @@
         // Focused line quick "+ 메모" button (desktop & mobile non-drag fallback)
         if (!isReadOnly && activeLineIdx >= 0 && activeLineIdx < spans.length && !pins.has(activeLineIdx)) {
           const sp = spans[activeLineIdx];
-          const top = Math.round(sp.offsetTop - scrollTop);
-          if (top >= -12 && top <= maxH - 8) {
-            const addBtn = h('button', 'wr-gadd', '+');
-            addBtn.type = 'button';
-            addBtn.title = `${activeLineIdx + 1}줄에 포스트잇 붙이기`;
-            addBtn.style.top = Math.max(2, top) + 'px';
-            addBtn.onmousedown = (ev) => {
-              ev.preventDefault();
-              ev.stopPropagation();
-              openForLine(activeLineIdx, addBtn, true, curLines[activeLineIdx]);
-            };
-            gutter.append(addBtn);
-          }
+          const top = Math.max(2, Math.round(sp.offsetTop));
+          const addBtn = h('button', 'wr-gadd', '+');
+          addBtn.type = 'button';
+          addBtn.title = `${activeLineIdx + 1}줄에 포스트잇 붙이기`;
+          addBtn.style.top = top + 'px';
+          addBtn.onmousedown = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openForLine(activeLineIdx, addBtn, true, curLines[activeLineIdx]);
+          };
+          gutter.append(addBtn);
         }
       };
 
@@ -1612,6 +1627,7 @@
           modCnt.textContent = '';
           modCnt.hidden = true;
         }
+        if (pairSync) pairSync();
       };
 
       const checkSelectionPill = (clientX, clientY) => {
@@ -1706,7 +1722,48 @@
       taStacks.push(stack);
       stack.append(bg, gutter, ta);
       box.append(hd, stack);
-      return { box, ta, syncCnt };
+      return {
+        box,
+        ta,
+        syncCnt,
+        syncGutter,
+        maxLines,
+        setPairSync(fn) { pairSync = fn; },
+      };
+    };
+
+    const bindPairAutoSize = (aEd, pEd, colsEl) => {
+      const run = () => {
+        const wrRoot = document.getElementById('wr-root');
+        const prevRootTop = wrRoot ? wrRoot.scrollTop : 0;
+        const prevWinY = window.scrollY;
+        const minH = Math.max(110, Math.min(aEd.maxLines || 6, 6) * 21 + 22);
+
+        aEd.ta.style.height = 'auto';
+        pEd.ta.style.height = 'auto';
+
+        if (window.innerWidth > 800) {
+          const targetH = Math.max(minH, aEd.ta.scrollHeight + 8, pEd.ta.scrollHeight + 8);
+          aEd.ta.style.height = targetH + 'px';
+          pEd.ta.style.height = targetH + 'px';
+        } else {
+          aEd.ta.style.height = Math.max(minH, aEd.ta.scrollHeight + 8) + 'px';
+          pEd.ta.style.height = Math.max(minH, pEd.ta.scrollHeight + 8) + 'px';
+        }
+
+        if (wrRoot) wrRoot.scrollTop = prevRootTop;
+        if (window.scrollY !== prevWinY) window.scrollTo(0, prevWinY);
+        aEd.syncGutter();
+        pEd.syncGutter();
+      };
+      aEd.setPairSync(run);
+      pEd.setPairSync(run);
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+      else setTimeout(run, 0);
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => run());
+        ro.observe(colsEl);
+      }
     };
 
     let singleEditors = null;
@@ -1733,6 +1790,7 @@
         cols.append(aEd.box, pEd.box);
         card.append(cols);
         ed.append(card);
+        bindPairAutoSize(aEd, pEd, cols);
         blockEditors[b.key] = { actual: aEd, plan: pEd };
       });
     } else {
@@ -1746,6 +1804,7 @@
       const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18), pvPln, { targetCol: 'plan', blockKey: '', colLabel: '차주 계획' });
       cols.append(aEd.box, pEd.box);
       ed.append(cols);
+      bindPairAutoSize(aEd, pEd, cols);
       singleEditors = { actual: aEd, plan: pEd };
     }
 

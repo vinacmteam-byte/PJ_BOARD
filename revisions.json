@@ -412,6 +412,26 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R10.6",
+      "status": "deployed",
+      "deployedAt": "2026-12-29T17:25:00+07:00",
+      "server": "CloudRun-R10.6",
+      "front": null,
+      "cache": "12291725",
+      "title": "오픈 페이지 내 엑셀 다운로드 통합 · 입력칸 전체 높이 자동 확장",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "오픈 주간보고(?wr=weekly) 상단에 [엑셀 다운로드 (.xlsx)] 버튼 추가(wr_public_export_xlsx, 활성 주차 전용, 포스트잇 제외)로 한 페이지 내 작성부터 취합 다운로드까지 종결"
+        },
+        {
+          "type": "feat",
+          "text": "입력칸 내부 스크롤 제거 및 전체 줄 자동 확장(본사 BD 50줄·빌라 1단계 13줄 등 한눈에 표시), 데스크톱 좌/우 높이 균형 정렬, 화면 최대 폭 1420px -> 1760px 확대"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }
