@@ -672,7 +672,7 @@ function loadDesign(opt){
 }
 async function showDesign(){
   if(D_ADMIN[DS.page])DS.page=DS.back&&!D_ADMIN[DS.back.page]?DS.back.page:'list';document.body.classList.remove('admin');
-  view='design';document.body.classList.remove('home','lessons');document.body.classList.add('design');if(typeof llLbClose==='function')llLbClose();setTabs();   // T014: 레슨스런드에서 오면 그 화면을 닫는다
+  view='design';document.body.classList.remove('home','lessons','weekly');document.body.classList.add('design');if(typeof llLbClose==='function')llLbClose();setTabs();   // T014: 레슨스런드에서 오면 그 화면을 닫는다
   if(!DS.recs)await loadDesign();
   renderDesign();if(typeof navPush==='function')navPush();
   if(DS.recs&&typeof SRV_T162!=='undefined'&&SRV_T162&&DS.since&&!(typeof CACHE_STATE!=='undefined'&&CACHE_STATE.revalidating))dSyncSince('탭 이동');
@@ -683,7 +683,7 @@ function showAdmin(page){
   if(!dP().all)return;
   if(!D_ADMIN[DS.page]){DS.back={view:view,page:DS.page||'list'};DS.keysAt=0;DS.keysP=null}   // T001-V1-03 · T001-V1R3-02 (받는 중 요청도 버림): 바깥에서 새로 들어오면 열쇠 목록을 새로 받는다
   else if(page===DS.page){DS.keysAt=0;DS.keysP=null}   // T001-V1R2-03 · T001-V1R3-02: 보고 있는 메뉴를 다시 누르면 새로 받는다 (원본과 같음)
-  DS.page=page;view='design';document.body.classList.remove('home','lessons');document.body.classList.add('design','admin');if(typeof llLbClose==='function')llLbClose();
+  DS.page=page;view='design';document.body.classList.remove('home','lessons','weekly');document.body.classList.add('design','admin');if(typeof llLbClose==='function')llLbClose();
   $('tabPM').setAttribute('aria-pressed','false');$('tabDS').setAttribute('aria-pressed','false');updHomeGo();renderDesign();$('design').scrollTop=0;   // T016: 관리자 화면에서도 [프로젝트] 탭 = 전체 현황 표시
 }
 function adminBack(){const b=DS.back||{view:'home',page:'list'};document.body.classList.remove('admin');DS.page=b.page;
@@ -1151,6 +1151,10 @@ function dSite(box){
     const moreBtn=dMenuBtn('더보기 ▾',moreTabs.map(([k,l])=>({text:l,active:DS.sub===k,fn:()=>dGo('site',s.id,k)})),{left:true,title:'비교 · 변경 이력 · 설계개요'+(ext?'':' · AI 검토')});
     if(!ext&&moreTabs.some(([k])=>k==='req')){const mb=moreBtn.querySelector('button');if(mb)mb.dataset.moreSite=s.id}
     subWrap.append(moreBtn);
+  }
+  if(!ext&&typeof openDesignExcelUpload==='function'){
+    const xb=dBtn('엑셀 일괄 업로드','',()=>openDesignExcelUpload(s.id,DS.sub==='issue'?'issue':DS.sub==='permit'?'permit':'drawing'),'도면목록 · 오류대장 · 인허가를 표준 엑셀(.xlsx/.csv)로 일괄 등록');
+    subWrap.append(el('span','grow'),xb);
   }
   box.append(subWrap);
   dUpdateQuickBadges();

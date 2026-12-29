@@ -116,7 +116,7 @@ function llRoot(){return document.getElementById('ll-root')}
 function llEnterView(){
   if(typeof view!=='undefined')view='lessons';
   if(typeof PREVIEW!=='undefined')PREVIEW=null;
-  document.body.classList.remove('home','design','admin');document.body.classList.add('lessons');
+  document.body.classList.remove('home','design','admin','weekly');document.body.classList.add('lessons');
   if(typeof setTabs==='function')setTabs();
 }
 /** 레슨스런드 경로로 간다. opt.replace = 기록을 새로 쌓지 않음, opt.nav = 뒤로 · 앞으로 가기에서 옴 (기록 손대지 않음) */

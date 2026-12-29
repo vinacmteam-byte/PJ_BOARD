@@ -285,10 +285,12 @@ body.home .tabs{background:rgba(255,255,255,.08);border-color:#5c6b87}
 body.home .tabs button{color:#c5cedd;border:0} body.home .tabs button[aria-pressed="true"]{background:#fff;color:#14213a}
 body.ext .tabs #tabPM{display:none}
 body.ext .tabs #tabLL{display:none}
+body.ext .tabs #tabWR{display:none}
 /* T014 레슨스런드 (lessons.js · lessons.css) : 화면 전환만 여기, 안쪽 모양은 #ll-root 로 격리 */
-#ll-root{display:none;flex:1;min-height:0;overflow:auto}
-body.lessons #ll-root{display:block}
-body.lessons #home,body.lessons #design,body.lessons .main,body.lessons .bar2,body.lessons .bar3,body.lessons .boardonly{display:none}
+#ll-root,#wr-root{display:none;flex:1;min-height:0;overflow:auto}
+body.lessons #ll-root,body.weekly #wr-root{display:block}
+body.lessons #home,body.lessons #design,body.lessons #wr-root,body.lessons .main,body.lessons .bar2,body.lessons .bar3,body.lessons .boardonly{display:none}
+body.weekly #home,body.weekly #design,body.weekly #ll-root,body.weekly .main,body.weekly .bar2,body.weekly .bar3,body.weekly .boardonly{display:none}
 body:not(.lessons) .llonly{display:none}
 #design{display:none;flex:1;min-height:0;overflow:auto;padding:20px 28px 32px}
 body.design #design{display:block}
@@ -515,15 +517,69 @@ dialog.gs-dlg::backdrop{background:rgba(15,23,42,.55)}
 .gs-snip{font-size:12px;color:var(--muted);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gs-empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}
 .gs-foot{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--rule);background:var(--bg)}
+/* R08: 협업 주간업무보고 · 공정 S-Curve · 회의 안건 · 설계 엑셀 일괄 업로드 */
+.wr-wrap{max-width:1420px;margin:0 auto;padding:18px 24px 36px}
+.wr-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 18px;margin-bottom:14px}
+.wr-head h2{margin:0;font-family:var(--font-display);font-size:21px}
+.wr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.wr-pbadge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--accent-soft);color:var(--ink)}
+.wr-grid{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:start}
+@media (max-width:900px){.wr-grid{grid-template-columns:1fr}}
+.wr-nav{padding:10px;display:flex;flex-direction:column;gap:4px}
+.wr-navh{font-size:12px;font-weight:700;color:var(--muted);padding:4px 6px 8px}
+.wr-sitem{width:100%;text-align:left;border:1px solid transparent;border-radius:8px;padding:8px 10px;background:transparent;display:flex;flex-direction:column;gap:2px;white-space:normal}
+.wr-sitem:hover{background:var(--bg)}
+.wr-sitem.on{background:var(--accent-soft);border-color:var(--accent)}
+.wr-sitop{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.wr-sname{font-weight:600;font-size:13.5px}
+.wr-sst{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg);color:var(--muted)}
+.wr-sst.ok{background:var(--done-soft);color:var(--done);font-weight:700}
+.wr-smeta{font-size:11.5px;color:var(--muted)}
+.wr-ed{display:flex;flex-direction:column;gap:12px}
+.wr-edh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.wr-edh h3{margin:0;font-size:17px}
+.wr-progbox{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding:10px 12px;background:var(--bg);border-radius:8px;border:1px solid var(--rule)}
+.wr-pfld{display:flex;flex-direction:column;gap:3px;font-size:11.5px;font-weight:600;color:var(--muted)}
+.wr-pfld input{width:100%;padding:6px 8px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-family:var(--font-mono)}
+.wr-gap{font-size:12.5px;font-weight:600;color:var(--muted)}
+.wr-gap.ok,.wr-ok{color:var(--done);font-weight:700}
+.wr-gap.warn,.wr-warn{color:var(--push);font-weight:700}
+.wr-gap.bad,.wr-bad{color:var(--late);font-weight:700}
+.wr-cols2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:800px){.wr-cols2{grid-template-columns:1fr}}
+.wr-tafld{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:700;color:var(--ink)}
+.wr-ta{width:100%;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg);color:var(--ink);font-size:13px;line-height:1.5;resize:vertical;font-family:var(--font-body)}
+.wr-agta{font-family:var(--font-mono);font-size:12.5px}
+.wr-phsec{border-top:1px solid var(--rule);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.wr-phhd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wr-phgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.wr-phcard{border:1px solid var(--rule);border-radius:8px;padding:8px;background:var(--bg);display:flex;flex-direction:column;gap:6px}
+.wr-phimg{height:126px;background:var(--surface);border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:12px;color:var(--muted)}
+.wr-phimg img{width:100%;height:100%;object-fit:cover}
+.wr-phcap{width:100%;padding:5px 7px;border:1px solid var(--rule);border-radius:6px;background:var(--surface);font-size:12px}
+.wr-schips{margin:12px 0 8px}
+.wr-leg{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.wr-leg span{display:inline-flex;align-items:center;gap:6px}
+.wr-leg i{display:inline-block;width:16px;height:3px;border-radius:2px}
+.wr-svgbox{width:100%;overflow-x:auto}
+.wr-svg{width:100%;max-width:860px;height:auto;display:block}
+.wr-pbar{position:relative;width:120px;height:10px;background:var(--bg);border:1px solid var(--rule);border-radius:999px;overflow:visible}
+.wr-pbar-pr{display:block;height:100%;background:var(--accent);border-radius:999px}
+.wr-pbar-el{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.wr-agkpis{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.wr-agchip{padding:4px 10px;border:1px solid var(--rule);border-radius:999px;background:var(--bg);font-size:12.5px}
+dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 16px 40px rgba(0,0,0,.28);overflow:hidden}
+dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
+.wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12281652">
-<link rel="stylesheet" href="lessons.css?v=12281652">
+<link rel="stylesheet" href="design.css?v=12290742">
+<link rel="stylesheet" href="lessons.css?v=12290742">
 </head>
 <body class="home">
 <div class="top">
   <div class="bar1">
     <h1><span class="h1go">DECV 프로젝트 관리</span></h1>
-    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트</button><button id="tabDS" type="button" aria-pressed="false">설계도서</button><button id="tabLL" type="button" aria-pressed="false" hidden title="현장 실패 · 우수 사례 검색 (사내 전용)">Lessons Learned</button></nav>
+    <nav class="tabs" aria-label="화면"><button id="tabPM" type="button" aria-pressed="true">프로젝트</button><button id="tabDS" type="button" aria-pressed="false">설계도서</button><button id="tabLL" type="button" aria-pressed="false" hidden title="현장 실패 · 우수 사례 검색 (사내 전용)">Lessons Learned</button><button id="tabWR" type="button" aria-pressed="false" hidden title="협업 주간업무보고 · 엑셀(사진 포함) · 공정 S-Curve · 회의 안건">주간보고</button></nav>
     <span class="grow"></span>
     <span id="save" role="status">불러오는 중</span>
     <span id="syncind" class="cache-sync" role="status" hidden>새로 확인 중</span>
@@ -620,6 +676,7 @@ dialog.gs-dlg::backdrop{background:rgba(15,23,42,.55)}
 <div id="sr-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 <div id="design"></div>
 <div id="ll-root"></div>
+<div id="wr-root"></div>
 <div id="home">
   <section class="hero" id="hero" aria-label="전체 요약"></section>
   <div class="hwrap">
@@ -771,7 +828,7 @@ setCal(CAL);
 function planOf(t){const S=C.next(t.s);if(isMs(t))return {S,E:S,D:1};const E=Math.max(S,C.prev(t.e));return {S,E,D:Math.max(1,C.count(S,E))}}
 
 /* 읽기 요청은 연결이 끊기면 두 번까지 다시 시도 (모바일 망 전환, Apps Script 첫 실행 지연 대비). 쓰기 요청은 중복 저장을 막기 위해 다시 보내지 않음 */
-const API_READ=['boot','data','d_data','d_keys','d_history','d_dl','d_drive_list','baseline_get','req_list','ll_sites','ll_list','ll_get','ll_media','ll_dl','rev_list','notify_status','notify_preview_daily'];   // T014: 레슨스런드 읽기 5종만 (쓰기는 넣지 않음). T017 fix1 (V1R1-10): 리비전 로그 읽기 rev_list (rev_note_save 는 넣지 않음)
+const API_READ=['boot','data','d_data','d_keys','d_history','d_dl','d_drive_list','baseline_get','req_list','ll_sites','ll_list','ll_get','ll_media','ll_dl','rev_list','notify_status','notify_preview_daily','wr_list','wr_get','wr_photo_get','wr_pull_board'];   // T014: 레슨스런드 읽기 5종만 (쓰기는 넣지 않음). T017 fix1 (V1R1-10): 리비전 로그 읽기 rev_list (rev_note_save 는 넣지 않음)
 /* ---------- T010: 관리자 실측용 걸린 시간 (흐름별 요청 수 · 기다린 ms) ---------- */
 const BRD_PERF={reqs:[],flows:[],byFlow:Object.create(null),seq:0,tot:{reqs:0,waitMs:0,srvMs:0}};   // T010 (V1R4A-03): reqs 는 최근 200건 고리, 총계는 tot 에 누적
 function perfIsAdmin(){return !!(PERMS&&PERMS.all&&!(typeof EXTERNAL!=='undefined'&&EXTERNAL))}
@@ -1830,7 +1887,7 @@ function openProject(scrollToday,noRender){   // T001-U01/U02: noRender = 바로
   updPmLink();updateDirtyBadge();if(view==='board')navPush();
   boardBandSync();   // T007 fix1 (V1R1-02): 띠는 지금 사업의 거절 · 다시 적용 대기만 보인다
 }
-function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'Lessons Learned':'프로젝트';updPmLink();updateDirtyBadge();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo();if(typeof syncMobileBar==='function')syncMobileBar()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
+function setTabs(){$('tabPM').setAttribute('aria-pressed',String(view!=='design'&&view!=='lessons'&&view!=='weekly'));$('tabDS').setAttribute('aria-pressed',String(view==='design'));if($('tabLL'))$('tabLL').setAttribute('aria-pressed',String(view==='lessons'));if($('tabWR'))$('tabWR').setAttribute('aria-pressed',String(view==='weekly'));if(typeof wrSyncTab==='function')wrSyncTab();$('croot').textContent=view==='design'?'설계도서':view==='lessons'?'Lessons Learned':view==='weekly'?'주간보고':'프로젝트';updPmLink();updateDirtyBadge();syncPreviewBand();if(typeof reqRenderTopBtn==='function')reqRenderTopBtn();if(typeof dUpdateQuickBadges==='function')dUpdateQuickBadges();if(typeof updHomeGo==='function')updHomeGo();if(typeof syncMobileBar==='function')syncMobileBar()}   // T016: [프로젝트] 탭 · 제목 = 전체 현황 표시
 /* 일정표 ↔ 설계도서 연결 칩: 같은 자리, 같은 모양 */
 function updPmLink(){const b=$('pmlink');const site=project&&siteOf(project);const ok=site&&DREADY()&&DS.recs.some(r=>r.id===site);b.hidden=!ok;if(ok){b.textContent='⇄ 설계도서 '+site;b.title='설계도서 관리에서 '+site+' 열기 (마지막에 보던 탭)';b.onclick=()=>openSite(site)}
   if(typeof llXSet==='function')llXSet($('pmll'),'p',project||'')}   // T015: 이 사업에 연결된 레슨스런드 사례 칩 (0건 · 외부면 숨김)
@@ -1860,9 +1917,9 @@ window.addEventListener('popstate',ev=>{
         project=st.p;$('proj').value=st.p;openProject(false,true);setSavedState()}   // T001-U02: 아래 showHome/showBoard 가 그린다
       if(st.v==='home')showHome();else showBoard()}}
   finally{NAVLOCK=false;uiAskCloseStale()}});   // T009 (C-01): 뒤로 · 앞으로 가기로 대상이 바뀌었으면 떠 있는 확인 창을 닫는다
-function showHome(){PREVIEW=null;view='home';document.body.classList.remove('design','admin','lessons');if(typeof llLbClose==='function')llLbClose();document.body.classList.add('home');setTabs();renderHome();navPush()}
+function showHome(){PREVIEW=null;view='home';document.body.classList.remove('design','admin','lessons','weekly');if(typeof llLbClose==='function')llLbClose();document.body.classList.add('home');setTabs();renderHome();navPush()}
 function showBoard(){if(!project){showHome();return}   // T002-B112: 사업이 하나도 없으면 일정표를 열지 않는다 (뒤로 가기 등)
-  view='board';document.body.classList.remove('home','design','admin','lessons');if(typeof llLbClose==='function')llLbClose();setTabs();render();goToday();navPush()}
+  view='board';document.body.classList.remove('home','design','admin','lessons','weekly');if(typeof llLbClose==='function')llLbClose();setTabs();render();goToday();navPush()}
 /* T004: 저장 안 한 변경이 있으면 창 (uiAsk) 으로 묻고 Promise 를 돌려준다 (묻지 않으면 바로 열고 true) */
 function openCard(p){
   if(isProjStructSaving(p)){setSave('"'+p+'" 사업 변경을 저장 중입니다. 완료된 뒤 열어 주세요.');return false}
@@ -4279,6 +4336,7 @@ if($('home-manage-btn'))$('home-manage-btn').onclick=()=>{homeManage=!homeManage
 if($('homerepbtn'))$('homerepbtn').onclick=()=>{const txt=buildHomeReportText();if(txt)copyText(txt,'주간 전체 현황 보고문을 복사했습니다.')};
 if($('homeprintbtn'))$('homeprintbtn').onclick=()=>{if(typeof openExecutiveReport==='function')openExecutiveReport()};
 if($('gsearchbtn'))$('gsearchbtn').onclick=()=>{if(typeof openGlobalSearch==='function')openGlobalSearch()};
+if($('tabWR'))$('tabWR').onclick=()=>{if(typeof showWeekly==='function')showWeekly()};
 if($('homecsvbtn'))$('homecsvbtn').onclick=exportHomeCsv;
 if($('repbtn'))$('repbtn').onclick=()=>{const txt=buildBoardReportText(false);if(txt)copyText(txt,'"'+project+'" 현황 보고문을 복사했습니다.')};
 if($('repminebtn'))$('repminebtn').onclick=()=>{const txt=buildBoardReportText(true);if(txt)copyText(txt,'"'+project+'" 내 파트 보고문을 복사했습니다.')};
@@ -4454,10 +4512,11 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12281652"></script>
-<script src="wizard.js?v=12281652"></script>
-<script src="lessons.js?v=12281652"></script>
-<script src="field.js?v=12281652"></script>
-<script src="search.js?v=12281652"></script>
+<script src="design.js?v=12290742"></script>
+<script src="wizard.js?v=12290742"></script>
+<script src="lessons.js?v=12290742"></script>
+<script src="field.js?v=12290742"></script>
+<script src="search.js?v=12290742"></script>
+<script src="weekly.js?v=12290742"></script>
 </body>
 </html>
