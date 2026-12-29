@@ -432,6 +432,26 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R10.7",
+      "status": "deployed",
+      "deployedAt": "2026-12-29T17:35:00+07:00",
+      "server": "CloudRun-R10.7",
+      "front": null,
+      "cache": "12291735",
+      "title": "주간보고 버전 분리(CM+현장 / 전체 12곳) · 부서·현장 ON/OFF 설정",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "관리자 [표시 구역 설정] 모달 추가 : 12개 부서·현장 개별 ON/OFF 및 [CM + 현장 파일럿 (5곳)] · [전체 전사 (12곳)] 1클릭 프리셋 지원 (decv.app_settings 저장, 숨김 구역도 엑셀 원본 양식 보존)"
+        },
+        {
+          "type": "feat",
+          "text": "2개 버전 동시 운영 링크 지원 : ?wr=weekly&scope=cm (CM+4개 현장 전용) / ?wr=weekly&scope=all (전체 12곳 고정) / ?wr=weekly (설정 연동)"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }

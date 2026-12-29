@@ -4,6 +4,14 @@
 
   const WR = {
     openMode: false,
+    scope: '', // '' (uses admin config) | 'cm' (CM+4 sites preset) | 'all' (full 12)
+    portalConfig: {
+      visibleSections: [],
+      presets: {
+        cm: ['hq_cm', 'site_k8hh1', 'site_k8ct1', 'site_tht', 'site_k2ct1'],
+        all: [],
+      },
+    },
     sub: 'report', // 'report' | 'scurve' | 'agenda'
     weeks: [],
     scurve: [],
@@ -180,14 +188,45 @@
     }
   }
 
+  function applyPortalConfig(pc) {
+    if (pc && typeof pc === 'object') {
+      const allFallback = WR.schema.length ? WR.schema.map((x) => x.key) : WR.sections.map((x) => x.key);
+      const presets = pc.presets && typeof pc.presets === 'object' ? pc.presets : {};
+      WR.portalConfig = {
+        visibleSections: Array.isArray(pc.visibleSections) && pc.visibleSections.length ? pc.visibleSections : allFallback,
+        presets: {
+          cm: Array.isArray(presets.cm) && presets.cm.length ? presets.cm : ['hq_cm', 'site_k8hh1', 'site_k8ct1', 'site_tht', 'site_k2ct1'],
+          all: Array.isArray(presets.all) && presets.all.length ? presets.all : allFallback,
+        },
+      };
+    }
+  }
+
+  function getVisibleSectionKeySet() {
+    const allKeys = WR.sections.map((s) => s.key);
+    const cmPreset = (WR.portalConfig && WR.portalConfig.presets && Array.isArray(WR.portalConfig.presets.cm))
+      ? WR.portalConfig.presets.cm
+      : ['hq_cm', 'site_k8hh1', 'site_k8ct1', 'site_tht', 'site_k2ct1'];
+    if (WR.openMode && WR.scope === 'cm') return new Set(cmPreset);
+    if (WR.openMode && WR.scope === 'all') return new Set(allKeys);
+    const cfgKeys = WR.portalConfig && Array.isArray(WR.portalConfig.visibleSections) && WR.portalConfig.visibleSections.length
+      ? WR.portalConfig.visibleSections
+      : allKeys;
+    const valid = cfgKeys.filter((k) => allKeys.includes(k));
+    return new Set(valid.length ? valid : allKeys);
+  }
+
   /* ==================== Standalone Open Portal Entry (?wr=weekly) ==================== */
   async function wrStartOpenPortal() {
     WR.openMode = true;
     WR.sub = 'report';
-    document.title = 'DECV 주간업무보고 작성';
+    const qs = new URLSearchParams(location.search);
+    const rawScope = String(qs.get('scope') || '').trim().toLowerCase();
+    WR.scope = (rawScope === 'cm' || rawScope === 'all') ? rawScope : '';
+    document.title = WR.scope === 'cm' ? 'DECV 주간업무보고 (CM · 현장)' : 'DECV 주간업무보고 작성';
     document.body.classList.remove('home', 'design', 'lessons', 'admin');
     document.body.classList.add('wr-open', 'weekly');
-    const urlSec = new URLSearchParams(location.search).get('sec');
+    const urlSec = qs.get('sec');
     if (urlSec) WR.selKey = urlSec;
     await loadOpenPortal();
   }
@@ -204,11 +243,14 @@
       WR.notes = Array.isArray(d.notes) ? d.notes : [];
       WR.schema = Array.isArray(d.schema) ? d.schema : [];
       WR.headcountCols = Array.isArray(d.headcountColumns) ? d.headcountColumns : [];
+      applyPortalConfig(d.portalConfig);
       WR.curWeek = WR.report ? WR.report.weekStart : '';
       WR.dirtyMap = {};
       WR.draftMap = {};
-      if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
-        WR.selKey = WR.sections[0].key;
+      const vis = getVisibleSectionKeySet();
+      const firstVis = WR.sections.find((s) => vis.has(s.key));
+      if (firstVis && (!WR.selKey || !vis.has(WR.selKey))) {
+        WR.selKey = firstVis.key;
       }
     } catch (e) {
       notifyMsg('주간보고를 불러오지 못했습니다: ' + ((e && e.message) || ''), true);
@@ -248,6 +290,7 @@
       WR.schema = Array.isArray(r.schema) ? r.schema : [];
       WR.headcountCols = Array.isArray(r.headcountColumns) ? r.headcountColumns : [];
       WR.isAdmin = !!r.isAdmin;
+      applyPortalConfig(r.portalConfig);
       if (!keepWeek || !WR.weeks.some((w) => w.weekStart === keepWeek)) {
         const openW = WR.weeks.find((w) => w.openActive);
         WR.curWeek = openW ? openW.weekStart : (WR.weeks.length ? WR.weeks[0].weekStart : '');
@@ -278,6 +321,7 @@
     if (Array.isArray(d.schema) && d.schema.length) WR.schema = d.schema;
     if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
     WR.isAdmin = !!d.isAdmin;
+    applyPortalConfig(d.portalConfig);
     WR.dirtyMap = {};
     WR.draftMap = {};
     if (WR.sections.length && !WR.sections.some((s) => s.key === WR.selKey)) {
@@ -687,6 +731,8 @@
           h('span', 'wr-wktag', `실적 ${fmtMdRange(WR.report.weekStart, wEnd)} | 계획 ${fmtMdRange(nStart, nEnd)}`),
           h('span', 'wr-lktag' + (WR.report.isLocked ? ' locked' : ''), WR.report.isLocked ? '취합 마감 (읽기 전용)' : '작성 가능')
         );
+        if (WR.scope === 'cm') ob.append(h('span', 'wr-scopetag', 'CM · 현장 전용'));
+        else if (WR.scope === 'all') ob.append(h('span', 'wr-scopetag all', '전체 12곳'));
       }
       const toast = h('span', 'wr-toast' + (WR.toastBad ? ' bad' : ''), WR.toastMsg || '');
       toast.id = 'wr-open-toast';
@@ -756,6 +802,10 @@
 
   /* ==================== Sub-tab 1 & Open Portal: 협업 주간업무보고 ==================== */
   function renderReportTab(wrap) {
+    // Compute visible section set (respects admin toggle config AND ?scope=cm|all overrides)
+    const visSet = getVisibleSectionKeySet();
+    const enabledCount = WR.sections.filter((s) => visSet.has(s.key)).length;
+
     // Admin / Board toolbar (hidden in open portal)
     if (!WR.openMode) {
       const bar = h('div', 'dbox wr-bar');
@@ -792,7 +842,15 @@
         else navigator.clipboard.writeText(link);
       };
 
-      const pendingSecs = WR.sections.filter((s) => s.status !== '완료' || s.carriedOver);
+      let bVis = null;
+      if (WR.isAdmin) {
+        bVis = h('button', '', `표시 구역 설정 (${enabledCount}/${WR.sections.length || 12})`);
+        bVis.type = 'button';
+        bVis.title = '오픈 페이지에 표시할 부서 · 현장을 켜고 끕니다. (CM+현장 파일럿 / 전체 12곳 프리셋 지원)';
+        bVis.onclick = () => openPortalConfigModal();
+      }
+
+      const pendingSecs = WR.sections.filter((s) => visSet.has(s.key) && (s.status !== '완료' || s.carriedOver));
       const bNudge = h('button', '', pendingSecs.length ? `미작성 독촉 복사 (${pendingSecs.length}곳)` : '전체 작성 완료');
       bNudge.type = 'button';
       bNudge.disabled = !WR.report || !pendingSecs.length || !!WR.report.isLocked;
@@ -850,7 +908,9 @@
         }
       };
 
-      bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'), bLink, bNudge);
+      bar.append(h('span', 'note', '보고 주차'), wSel, progBadge, h('span', 'grow'));
+      if (bVis) bar.append(bVis);
+      bar.append(bLink, bNudge);
 
       if (WR.isAdmin && WR.report) {
         if (!WR.report.openActive) {
@@ -894,7 +954,9 @@
       return;
     }
 
-    const sec = WR.sections.find((s) => s.key === WR.selKey) || WR.sections[0];
+    // Open mode filters sidebar/editor to visible sections; admin board shows all with '숨김' badge
+    const displaySections = WR.openMode ? WR.sections.filter((s) => visSet.has(s.key)) : WR.sections;
+    const sec = displaySections.find((s) => s.key === WR.selKey) || displaySections[0] || WR.sections[0];
     WR.selKey = sec.key;
     const schema = schemaFor(sec.key) || { key: sec.key, name: sec.name, group: '', maxLines: 20, photoSlots: [] };
     const prevSec = WR.prevSections[sec.key] || null;
@@ -906,9 +968,9 @@
     // --- Left Sidebar (desktop >900px) + Collapsible Switcher (mobile <=900px) ---
     const navWrap = h('div', 'wr-navwrap');
     const nav = h('div', 'dbox wr-nav wr-navy');
-    const doneTotal = WR.sections.filter((s) => s.status === '완료' && !s.carriedOver).length;
+    const doneTotal = displaySections.filter((s) => s.status === '완료' && !s.carriedOver).length;
     const navH = h('div', 'wr-navh');
-    navH.append(h('span', '', '부서 · 현장 바로가기'), h('b', 'mono', `${doneTotal}/${WR.sections.length}`));
+    navH.append(h('span', '', WR.scope === 'cm' ? 'CM · 현장 바로가기' : '부서 · 현장 바로가기'), h('b', 'mono', `${doneTotal}/${displaySections.length}`));
     nav.append(navH);
 
     const secStatusLabel = (s) => {
@@ -922,14 +984,14 @@
       h('span', 'wr-mob-cur', `${schema.group ? schema.group + ' · ' : ''}${sec.name}`),
       h('span', 'wr-mob-st ' + (WR.dirtyMap[sec.key] ? 'dirty' : (sec.status === '완료' && !sec.carriedOver ? 'ok' : '')), secStatusLabel(sec)),
       h('span', 'grow'),
-      h('span', 'mono wr-mob-cnt', `${doneTotal}/${WR.sections.length} 완료`)
+      h('span', 'mono wr-mob-cnt', `${doneTotal}/${displaySections.length} 완료`)
     );
     const mobGrid = h('div', 'wr-mob-grid');
     mobDet.append(mobSum, mobGrid);
 
     const groups = ['본사', '법인', '현장', '공통'];
-    const secByKey = new Map(WR.sections.map((s) => [s.key, s]));
-    const orderedKeys = WR.schema.length ? WR.schema.map((x) => x.key) : WR.sections.map((x) => x.key);
+    const secByKey = new Map(displaySections.map((s) => [s.key, s]));
+    const orderedKeys = WR.schema.length ? WR.schema.map((x) => x.key) : displaySections.map((x) => x.key);
 
     let captureDraft = () => {};
 
@@ -965,6 +1027,11 @@
         item.type = 'button';
         const top = h('div', 'wr-sitop');
         const rightIcons = h('span', 'wr-siicons');
+        if (!WR.openMode && !visSet.has(s.key)) {
+          const hb = h('span', 'wr-hidtag', '숨김');
+          hb.title = '오픈 기본 링크(?wr=weekly)에서 현재 숨겨져 있습니다.';
+          rightIcons.append(hb);
+        }
         if (nCnt > 0) {
           const nb = h('span', 'wr-nbadge', String(nCnt));
           nb.title = `미확인 포스트잇 메모 ${nCnt}건`;
@@ -2038,6 +2105,126 @@
 
     grid.append(navWrap, ed);
     wrap.append(grid);
+  }
+
+  /* ==================== Admin Portal Visibility & Dual-Link Config Modal (R10.7) ==================== */
+  function openPortalConfigModal() {
+    let dlg = document.getElementById('wr-visdlg');
+    if (dlg) dlg.remove();
+    dlg = h('dialog', 'wr-xlsdlg');
+    dlg.id = 'wr-visdlg';
+
+    const hd = h('div', 'mfield-hd');
+    hd.append(h('b', '', '주간보고 표시 구역 설정 (버전 · 부서 ON/OFF)'), h('span', 'grow'));
+    const xb = h('button', 'icon', '✕'); xb.type = 'button'; xb.onclick = () => dlg.close();
+    hd.append(xb);
+
+    const body = h('div', 'mfield-body');
+    body.append(h('div', 'note', '기본 오픈 링크(?wr=weekly)에 보일 부서 · 현장을 켜고 끕니다. 숨긴 구역도 엑셀 다운로드 시 원본 8시트 양식과 기존 내용이 그대로 보존됩니다.'));
+
+    const allKeys = WR.sections.map((s) => s.key);
+    const cmKeys = (WR.portalConfig && WR.portalConfig.presets && Array.isArray(WR.portalConfig.presets.cm))
+      ? WR.portalConfig.presets.cm
+      : ['hq_cm', 'site_k8hh1', 'site_k8ct1', 'site_tht', 'site_k2ct1'];
+    const curSet = new Set(
+      WR.portalConfig && Array.isArray(WR.portalConfig.visibleSections) && WR.portalConfig.visibleSections.length
+        ? WR.portalConfig.visibleSections
+        : allKeys
+    );
+
+    const chkMap = new Map();
+    const applyPreset = (keys) => {
+      const s = new Set(keys);
+      chkMap.forEach((inp, k) => { inp.checked = s.has(k); });
+    };
+
+    const pBar = h('div', 'wr-vis-presets');
+    const bCm = h('button', '', `CM + 현장 파일럿 (${cmKeys.length}곳)`);
+    bCm.type = 'button';
+    bCm.onclick = () => applyPreset(cmKeys);
+    const bAll = h('button', '', `전체 전사 (${allKeys.length}곳)`);
+    bAll.type = 'button';
+    bAll.onclick = () => applyPreset(allKeys);
+    pBar.append(h('span', 'note', '빠른 프리셋'), bCm, bAll);
+    body.append(pBar);
+
+    const groups = ['본사', '법인', '현장', '공통'];
+    const orderedKeys = WR.schema.length ? WR.schema.map((x) => x.key) : allKeys;
+    const secByKey = new Map(WR.sections.map((s) => [s.key, s]));
+    groups.forEach((grp) => {
+      const items = orderedKeys
+        .map((k) => ({ s: secByKey.get(k), sc: schemaFor(k) }))
+        .filter((x) => x.s && ((x.sc && x.sc.group) || '공통') === grp);
+      if (!items.length) return;
+      body.append(h('div', 'wr-vis-grp', grp));
+      const gWrap = h('div', 'wr-vis-grid');
+      items.forEach(({ s }) => {
+        const lbl = h('label', 'wr-vis-chk');
+        const inp = document.createElement('input');
+        inp.type = 'checkbox';
+        inp.checked = curSet.has(s.key);
+        chkMap.set(s.key, inp);
+        lbl.append(inp, h('span', '', s.name));
+        gWrap.append(lbl);
+      });
+      body.append(gWrap);
+    });
+
+    // Ready-to-share dual URLs
+    const mkUrl = (search) => {
+      const u = new URL(location.href);
+      u.search = search;
+      u.hash = '';
+      return u.toString();
+    };
+    const lBox = h('div', 'wr-vis-links');
+    lBox.append(h('b', '', '바로 쓰는 배포 주소 (2개 버전 동시 운영 가능)'));
+    [
+      ['설정 연동 기본 링크', '?wr=weekly'],
+      ['CM + 현장 전용 고정 링크', '?wr=weekly&scope=cm'],
+      ['전체 12곳 고정 링크', '?wr=weekly&scope=all'],
+    ].forEach(([lb, qs]) => {
+      const url = mkUrl(qs);
+      const row = h('div', 'wr-vis-lrow');
+      const code = h('code', 'mono', url);
+      const cp = h('button', 'icon', '복사');
+      cp.type = 'button';
+      cp.onclick = () => {
+        if (typeof copyText === 'function') copyText(url, `${lb}를 복사했습니다.`);
+        else navigator.clipboard.writeText(url);
+      };
+      row.append(h('span', 'wr-vis-llb', lb), code, cp);
+      lBox.append(row);
+    });
+    body.append(lBox);
+
+    const ft = h('div', 'mfield-ft');
+    const cBtn = h('button', '', '취소'); cBtn.type = 'button'; cBtn.onclick = () => dlg.close();
+    const sBtn = h('button', 'primary', '저장');
+    sBtn.type = 'button';
+    sBtn.onclick = async () => {
+      const next = [];
+      chkMap.forEach((inp, k) => { if (inp.checked) next.push(k); });
+      if (!next.length) {
+        notifyMsg('최소 1개 이상의 부서 · 현장을 선택해 주세요.', true);
+        return;
+      }
+      sBtn.disabled = true;
+      try {
+        const r = await api('wr_set_portal_config', { visibleSections: next }, { flow: '표시 구역 저장' });
+        applyPortalConfig(r.portalConfig);
+        notifyMsg(`오픈 주간보고 표시 구역을 저장했습니다. (${next.length}/${allKeys.length}곳 표시)`);
+        dlg.close();
+        renderWeekly();
+      } catch (e) {
+        notifyMsg((e && e.message) || '설정 저장에 실패했습니다.', true);
+        sBtn.disabled = false;
+      }
+    };
+    ft.append(cBtn, sBtn);
+    dlg.append(hd, body, ft);
+    document.body.append(dlg);
+    dlg.showModal();
   }
 
   /* ==================== Revision History & 1-Click Admin Rollback Modal ==================== */
