@@ -703,6 +703,7 @@
 
     // --- Shared 공통 (매출 · 인원 현황) Editor for 본사기획 & 본사재무 ---
     let kpiState = null;
+    let kpiDirty = !!(draft && draft.kpiDirty);
     if (schema.hasCommonKpi) {
       kpiState = (draft && draft.commonKpi)
         ? JSON.parse(JSON.stringify(draft.commonKpi))
@@ -719,9 +720,9 @@
       const inM = h('input'); inM.type = 'text'; inM.value = kpiState.salesMonthLabel || ''; inM.placeholder = '전월 (2026.11)'; inM.disabled = isReadOnly;
       const inY = h('input'); inY.type = 'text'; inY.value = kpiState.salesYearLabel || ''; inY.placeholder = "'26년 누계"; inY.disabled = isReadOnly;
       const inH = h('input'); inH.type = 'text'; inH.value = kpiState.headcountDateLabel || ''; inH.placeholder = '11/30기준 (단위 : 명)'; inH.disabled = isReadOnly;
-      inM.oninput = () => { kpiState.salesMonthLabel = inM.value; markEditing(); };
-      inY.oninput = () => { kpiState.salesYearLabel = inY.value; markEditing(); };
-      inH.oninput = () => { kpiState.headcountDateLabel = inH.value; markEditing(); };
+      inM.oninput = () => { kpiState.salesMonthLabel = inM.value; kpiDirty = true; markEditing(); };
+      inY.oninput = () => { kpiState.salesYearLabel = inY.value; kpiDirty = true; markEditing(); };
+      inH.oninput = () => { kpiState.headcountDateLabel = inH.value; kpiDirty = true; markEditing(); };
       lBar.append(h('span', 'note', '전월 라벨'), inM, h('span', 'note', '누계 라벨'), inY, h('span', 'note', '인원 기준'), inH);
       kBody.append(lBar);
 
@@ -759,7 +760,7 @@
         const mkIn = (fld) => {
           const td = h('td');
           const inp = h('input'); inp.type = 'number'; inp.step = '0.01'; inp.value = obj[fld] ?? ''; inp.disabled = isReadOnly;
-          inp.oninput = () => { obj[fld] = inp.value === '' ? 0 : Number(inp.value); markEditing(); recalcSales(); };
+          inp.oninput = () => { obj[fld] = inp.value === '' ? 0 : Number(inp.value); kpiDirty = true; markEditing(); recalcSales(); };
           td.append(inp);
           return td;
         };
@@ -806,7 +807,7 @@
             const td = h('td');
             const inp = h('input'); inp.type = 'number'; inp.step = '1'; inp.min = '0';
             inp.value = rowObj[c.key] ?? 0; inp.disabled = isReadOnly;
-            inp.oninput = () => { rowObj[c.key] = inp.value === '' ? 0 : Math.round(Number(inp.value)); markEditing(); recalcHc(); };
+            inp.oninput = () => { rowObj[c.key] = inp.value === '' ? 0 : Math.round(Number(inp.value)); kpiDirty = true; markEditing(); recalcHc(); };
             td.append(inp); tr.append(td);
           });
           tr.append(totTd);
@@ -974,7 +975,10 @@
           planProgressPct: progInputs.fPlanPr ? progInputs.fPlanPr.inp.value : '',
         };
       }
-      if (kpiState) snap.commonKpi = JSON.parse(JSON.stringify(kpiState));
+      if (kpiState) {
+        snap.commonKpi = JSON.parse(JSON.stringify(kpiState));
+        snap.kpiDirty = kpiDirty;
+      }
       WR.draftMap[sec.key] = snap;
     };
 
@@ -1128,7 +1132,7 @@
           if (progInputs.fPlanEl) payload.planElapsedPct = progInputs.fPlanEl.inp.value === '' ? null : Number(progInputs.fPlanEl.inp.value);
           if (progInputs.fPlanPr) payload.planProgressPct = progInputs.fPlanPr.inp.value === '' ? null : Number(progInputs.fPlanPr.inp.value);
         }
-        if (kpiState) payload.commonKpi = kpiState;
+        if (kpiState && kpiDirty) payload.commonKpi = kpiState;
 
         const act = WR.openMode ? 'wr_public_save' : 'wr_section_save';
         const r = await wrApi(act, payload, { flow: '주간보고 저장' });

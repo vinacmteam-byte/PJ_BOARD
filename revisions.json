@@ -1,6 +1,6 @@
 {
   "schema": "brd-revisions/1",
-  "generatedAt": "2026-12-29T10:40:00+07:00",
+  "generatedAt": "2026-12-29T15:40:00+07:00",
   "releases": [
     {
       "tag": "R00",
@@ -324,11 +324,11 @@
     {
       "tag": "R10.1",
       "status": "deployed",
-      "deployedAt": "2026-12-29T10:40:00+07:00",
+      "deployedAt": "2026-12-29T15:40:00+07:00",
       "server": "CloudRun-R10.1",
       "front": null,
-      "cache": "12291040",
-      "title": "Swarm 실전 QA 결함 수정 : AI 일정 코치 · 오픈 주간보고 모바일 · 독촉 복사 · OOXML 수식 · 보안 헤더",
+      "cache": "12291540",
+      "title": "Swarm 실전 QA 결함 수정 : AI 일정 코치 · 오픈 주간보고 모바일 · 독촉 복사 · 공통 KPI 보호 · 보안 헤더",
       "changes": [
         {
           "type": "fix",
@@ -336,11 +336,11 @@
         },
         {
           "type": "fix",
-          "text": "오픈 주간보고 P0/P1 수정 : 구역 전환 시 미저장 초안(draftMap) 자동 보존, 모바일(390px) KPI 표 가로 잘림 해소 및 접이식 부서 스위처 적용, OOXML 공유수식 캐시 제거 버그 수정, K2CT1 차주 목표(O116) 정리"
+          "text": "오픈 주간보고 P0/P1/P2 수정 : 구역 전환 시 미저장 초안(draftMap) 자동 보존, 본사기획·재무 공통 KPI 동시 저장 보호(kpiDirty), 모바일(390px) KPI 표 가로 잘림 해소 및 접이식 부서 스위처 적용, OOXML 공유수식 캐시 제거 버그 수정, K2CT1 차주 목표(O116) 정리"
         },
         {
           "type": "feat",
-          "text": "관리자 바 [미작성 독촉 복사 (N곳)] 버튼 추가(Zalo 공지용), API 보안 헤더/404/CORS 500 제거 및 Cloudflare HSTS·캐시 최적화"
+          "text": "관리자 바 [미작성 독촉 복사 (N곳)] 버튼 추가(Zalo 공지용), API 보안 헤더/404/CORS 500 제거, Cloudflare HSTS·캐시 최적화 및 R10.1 동기화"
         }
       ],
       "source": "deploy"
