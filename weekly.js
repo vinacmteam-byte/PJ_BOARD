@@ -333,8 +333,344 @@
     });
   }
 
+  /* ==================== Shared Post-it Helpers, Selection Pill & Line Popover (R10.5) ==================== */
+  const NOTE_COLORS = [
+    ['yellow', '질문/확인'],
+    ['pink', '수정요청'],
+    ['blue', '의견/참고'],
+    ['green', '답변/완료'],
+  ];
+  const NOTE_COLOR_LABEL = Object.fromEntries(NOTE_COLORS);
+
+  function fmtNoteTime(ts) {
+    const s = String(ts || '');
+    const m = s.match(/(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+    return m ? `${Number(m[1])}/${Number(m[2])} ${m[3]}` : s.slice(5, 16);
+  }
+
+  function resolveNoteLineIdx(note, lines) {
+    if (!lines || !lines.length) return 0;
+    const rawIdx = note && note.lineNo != null ? Number(note.lineNo) - 1 : 0;
+    const clamped = Math.max(0, Math.min(lines.length - 1, Number.isFinite(rawIdx) ? rawIdx : 0));
+    const anchor = String((note && note.anchorText) || '').trim();
+    if (!anchor) return clamped;
+    const prefix = anchor.length > 20 ? anchor.slice(0, 20) : anchor;
+    if (lines[clamped].includes(anchor) || lines[clamped].includes(prefix)) return clamped;
+    const exactIdx = lines.findIndex((ln) => ln.includes(anchor));
+    if (exactIdx >= 0) return exactIdx;
+    const prefIdx = lines.findIndex((ln) => ln.includes(prefix));
+    if (prefIdx >= 0) return prefIdx;
+    return clamped;
+  }
+
+  function lineIdxFromPos(text, pos) {
+    const upTo = String(text || '').slice(0, Math.max(0, pos)).replace(/\r\n/g, '\n');
+    let n = 0;
+    for (let i = 0; i < upTo.length; i++) if (upTo.charCodeAt(i) === 10) n++;
+    return n;
+  }
+
+  let _selBarEl = null;
+  let _lpopEl = null;
+  let _lpopCleanup = null;
+
+  function hideSelPill() {
+    if (_selBarEl) { _selBarEl.remove(); _selBarEl = null; }
+  }
+
+  function showSelPill(clientX, clientY, onAttach) {
+    hideSelPill();
+    const bar = h('div', 'wr-selbar');
+    const btn = h('button', 'wr-selbar-btn', '📌 포스트잇 붙이기');
+    btn.type = 'button';
+    btn.onmousedown = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideSelPill();
+      onAttach();
+    };
+    bar.append(btn);
+    document.body.append(bar);
+    const bw = bar.offsetWidth || 150;
+    const bh = bar.offsetHeight || 34;
+    const left = Math.max(8, Math.min(window.innerWidth - bw - 8, Math.round(clientX - bw / 2)));
+    const top = Math.max(8, Math.min(window.innerHeight - bh - 8, Math.round(clientY - bh - 12)));
+    bar.style.left = left + 'px';
+    bar.style.top = top + 'px';
+    _selBarEl = bar;
+  }
+
+  function closeLinePopover() {
+    if (_lpopCleanup) { _lpopCleanup(); _lpopCleanup = null; }
+    if (_lpopEl) { _lpopEl.remove(); _lpopEl = null; }
+  }
+
+  function positionPopoverNear(pop, anchorEl) {
+    const rect = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
+    const pw = Math.min(340, window.innerWidth - 16);
+    pop.style.width = pw + 'px';
+    const ph = pop.offsetHeight || 260;
+    let left = 12;
+    let top = 80;
+    if (rect) {
+      if (window.innerWidth <= 900) {
+        left = Math.max(8, Math.round((window.innerWidth - pw) / 2));
+        top = Math.max(8, Math.min(window.innerHeight - ph - 8, Math.round(rect.bottom + 8)));
+        if (rect.bottom + 8 + ph > window.innerHeight - 8 && rect.top - ph - 8 >= 8) {
+          top = Math.round(rect.top - ph - 8);
+        }
+      } else {
+        left = Math.round(rect.right + 10);
+        if (left + pw > window.innerWidth - 12) {
+          left = Math.max(12, Math.round(rect.left - pw - 10));
+        }
+        top = Math.max(12, Math.min(window.innerHeight - ph - 12, Math.round(rect.top - 10)));
+      }
+    }
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+  }
+
+  function openLinePopover(opts) {
+    closeLinePopover();
+    hideSelPill();
+    const {
+      anchorEl,
+      secKey,
+      targetCol,
+      blockKey,
+      lineNo,
+      anchorText,
+      colLabel,
+      lines,
+      openCompose,
+      isReadOnly,
+      captureBeforeMutate,
+    } = opts;
+
+    let composeVisible = Boolean(openCompose && !isReadOnly);
+
+    const buildPop = () => {
+      if (_lpopEl) { _lpopEl.remove(); _lpopEl = null; }
+      const matched = WR.notes.filter((n) => {
+        if (n.sectionKey !== secKey || n.targetCol !== targetCol) return false;
+        if ((n.blockKey || '') !== (blockKey || '')) return false;
+        return resolveNoteLineIdx(n, lines) === (lineNo - 1);
+      });
+      const openNotes = matched.filter((n) => !n.resolved);
+      const doneNotes = matched.filter((n) => n.resolved);
+
+      const pop = h('div', 'wr-lpop');
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', `${colLabel} ${lineNo}줄 포스트잇 메모`);
+
+      const hd = h('div', 'wr-lpop-hd');
+      hd.append(h('b', '', `${colLabel} · ${lineNo}줄`), h('span', 'grow'));
+      if (!isReadOnly && !composeVisible) {
+        const bAdd = h('button', 'icon', '+ 메모 추가');
+        bAdd.type = 'button';
+        bAdd.onclick = () => {
+          composeVisible = true;
+          buildPop();
+          const ta = pop.querySelector('#wr-lpop-ta') || document.getElementById('wr-lpop-ta');
+          if (ta) ta.focus();
+        };
+        hd.append(bAdd);
+      }
+      const bX = h('button', 'icon', '✕');
+      bX.type = 'button';
+      bX.onclick = closeLinePopover;
+      hd.append(bX);
+      pop.append(hd);
+
+      const qText = String(anchorText || (lines[lineNo - 1] || '')).trim();
+      if (qText) {
+        pop.append(h('div', 'wr-lpop-quote', `"${qText.slice(0, 110)}${qText.length > 110 ? '...' : ''}"`));
+      }
+
+      const renderCard = (n) => {
+        const card = h('article', `wr-postit c-${n.color || 'yellow'}` + (n.resolved ? ' done' : ''));
+        const ch = h('div', 'wr-pi-hd');
+        ch.append(
+          h('span', 'wr-pi-tag', NOTE_COLOR_LABEL[n.color] || '메모'),
+          h('span', 'wr-pi-who', n.authorName || '익명'),
+          h('span', 'grow'),
+          h('span', 'wr-pi-time', fmtNoteTime(n.createdAt))
+        );
+        card.append(ch, h('div', 'wr-pi-body', n.body));
+        if (!isReadOnly) {
+          const ft = h('div', 'wr-pi-ft');
+          const bTog = h('button', 'icon', n.resolved ? '다시 열기' : '확인완료');
+          bTog.type = 'button';
+          bTog.onclick = async () => {
+            bTog.disabled = true;
+            try {
+              if (captureBeforeMutate) captureBeforeMutate();
+              const act = WR.openMode ? 'wr_public_note_toggle' : 'wr_note_toggle';
+              const r = await wrApi(act, { weekStart: WR.curWeek, id: n.id, resolved: !n.resolved }, { flow: '포스트잇 상태 변경' });
+              if (r && r.note) {
+                const idx = WR.notes.findIndex((x) => x.id === n.id);
+                if (idx >= 0) WR.notes[idx] = r.note;
+              }
+              closeLinePopover();
+              renderWeekly();
+            } catch (e) {
+              notifyMsg((e && e.message) || '상태 변경에 실패했습니다.', true);
+              bTog.disabled = false;
+            }
+          };
+          const bDel = h('button', 'icon', '삭제');
+          bDel.type = 'button';
+          bDel.onclick = async () => {
+            bDel.disabled = true;
+            try {
+              if (captureBeforeMutate) captureBeforeMutate();
+              const act = WR.openMode ? 'wr_public_note_delete' : 'wr_note_delete';
+              await wrApi(act, { weekStart: WR.curWeek, id: n.id }, { flow: '포스트잇 삭제' });
+              WR.notes = WR.notes.filter((x) => x.id !== n.id);
+              notifyMsg('포스트잇 메모를 삭제했습니다.');
+              closeLinePopover();
+              renderWeekly();
+            } catch (e) {
+              notifyMsg((e && e.message) || '삭제에 실패했습니다.', true);
+              bDel.disabled = false;
+            }
+          };
+          ft.append(h('span', 'grow'), bTog, bDel);
+          card.append(ft);
+        }
+        return card;
+      };
+
+      if (openNotes.length) {
+        const list = h('div', 'wr-lpop-list');
+        openNotes.forEach((n) => list.append(renderCard(n)));
+        pop.append(list);
+      }
+
+      if (composeVisible && !isReadOnly) {
+        const form = h('div', 'wr-note-form wr-lpop-form');
+        const swWrap = h('div', 'wr-colors');
+        let pickedColor = WR.noteColor || 'yellow';
+        const swBtns = [];
+        NOTE_COLORS.forEach(([ck, clb]) => {
+          const sw = h('button', `wr-csw c-${ck}` + (pickedColor === ck ? ' on' : ''), clb);
+          sw.type = 'button';
+          sw.setAttribute('aria-pressed', String(pickedColor === ck));
+          sw.onclick = () => {
+            pickedColor = ck;
+            WR.noteColor = ck;
+            swBtns.forEach((b, i) => {
+              const on = NOTE_COLORS[i][0] === ck;
+              b.classList.toggle('on', on);
+              b.setAttribute('aria-pressed', String(on));
+            });
+          };
+          swBtns.push(sw);
+          swWrap.append(sw);
+        });
+        const nAuth = h('input', 'wr-note-author');
+        nAuth.type = 'text';
+        nAuth.placeholder = '이름 (비워도 됨)';
+        nAuth.maxLength = 40;
+        nAuth.value = WR.authorName;
+        nAuth.oninput = () => {
+          WR.authorName = nAuth.value.trim();
+          try { localStorage.setItem('decv_wr_note_author', WR.authorName); } catch (_) {}
+        };
+        const nTa = h('textarea', 'wr-note-ta');
+        nTa.id = 'wr-lpop-ta';
+        nTa.rows = 3;
+        nTa.maxLength = 1000;
+        nTa.placeholder = '이 문장에 대한 질문 · 수정요청 · 의견 (Ctrl+Enter 등록)';
+
+        const actRow = h('div', 'rowx');
+        const bPost = h('button', 'primary', '포스트잇 붙이기');
+        bPost.type = 'button';
+        const submit = async () => {
+          const text = nTa.value.trim();
+          if (!text) {
+            notifyMsg('포스트잇 메모 내용을 입력해 주세요.', true);
+            nTa.focus();
+            return;
+          }
+          bPost.disabled = true;
+          try {
+            if (captureBeforeMutate) captureBeforeMutate();
+            const act = WR.openMode ? 'wr_public_note_add' : 'wr_note_add';
+            const r = await wrApi(act, {
+              weekStart: WR.curWeek,
+              sectionKey: secKey,
+              targetCol,
+              blockKey: blockKey || '',
+              lineNo,
+              anchorText: qText.slice(0, 120),
+              authorName: nAuth.value.trim(),
+              color: pickedColor,
+              body: text,
+            }, { flow: '줄 포스트잇 추가' });
+            if (r && r.note) WR.notes.unshift(r.note);
+            notifyMsg(`${colLabel} ${lineNo}줄에 포스트잇을 붙였습니다.`);
+            closeLinePopover();
+            renderWeekly();
+          } catch (e) {
+            notifyMsg((e && e.message) || '메모 저장에 실패했습니다.', true);
+            bPost.disabled = false;
+          }
+        };
+        bPost.onclick = submit;
+        nTa.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+            ev.preventDefault();
+            submit();
+          }
+        });
+        actRow.append(h('span', 'note', 'Ctrl+Enter'), h('span', 'grow'), bPost);
+        form.append(swWrap, nAuth, nTa, actRow);
+        pop.append(form);
+      }
+
+      if (doneNotes.length) {
+        const dDet = h('details', 'wr-res-det');
+        dDet.append(h('summary', '', `확인 완료 (${doneNotes.length}건)`));
+        const dList = h('div', 'wr-lpop-list');
+        doneNotes.forEach((n) => dList.append(renderCard(n)));
+        dDet.append(dList);
+        pop.append(dDet);
+      }
+
+      pop.append(h('div', 'wr-lpop-foot', '포스트잇은 화면 협업용이며 엑셀 결과물에는 포함되지 않습니다.'));
+      document.body.append(pop);
+      _lpopEl = pop;
+      positionPopoverNear(pop, anchorEl);
+      if (composeVisible && !isReadOnly) {
+        const ta = pop.querySelector('#wr-lpop-ta');
+        if (ta) setTimeout(() => ta.focus(), 10);
+      }
+    };
+
+    buildPop();
+
+    const onKey = (ev) => { if (ev.key === 'Escape') closeLinePopover(); };
+    const onDocDown = (ev) => {
+      if (_lpopEl && _lpopEl.contains(ev.target)) return;
+      if (anchorEl && anchorEl.contains && anchorEl.contains(ev.target)) return;
+      closeLinePopover();
+    };
+    setTimeout(() => {
+      document.addEventListener('keydown', onKey);
+      document.addEventListener('mousedown', onDocDown);
+    }, 0);
+    _lpopCleanup = () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDocDown);
+    };
+  }
+
   /* ==================== Main Render ==================== */
   function renderWeekly() {
+    closeLinePopover();
+    hideSelPill();
     const root = document.getElementById('wr-root');
     if (!root) return;
     root.replaceChildren();
@@ -696,29 +1032,31 @@
     edHead.append(titleBox, h('span', 'grow'), bNote, bCopyPlan, bNoChange, bRev, bSave);
     ed.append(edHead);
 
-    // --- Per-Section Post-it Pinboard (shown when notes exist OR composer is open) ---
-    if (secNotes.length > 0 || WR.noteComposerOpen) {
-      const NOTE_COLORS = [
-        ['yellow', '질문/확인'],
-        ['pink', '수정요청'],
-        ['blue', '의견/참고'],
-        ['green', '답변/완료'],
-      ];
-      const colorLabel = Object.fromEntries(NOTE_COLORS);
-      const fmtNoteTime = (ts) => {
-        const s = String(ts || '');
-        const m = s.match(/(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
-        return m ? `${Number(m[1])}/${Number(m[2])} ${m[3]}` : s.slice(5, 16);
-      };
+    // --- Split Post-it notes: section-wide vs line/phrase-anchored ---
+    const sectionWideNotes = secNotes.filter((n) => !n.targetCol);
+    const openSectionWide = sectionWideNotes.filter((n) => !n.resolved);
+    const doneSectionWide = sectionWideNotes.filter((n) => n.resolved);
+    const lineNotes = secNotes.filter((n) => !!n.targetCol);
+    const editorRegistry = [];
+    const colLabelOf = (n) => {
+      const colTxt = n.targetCol === 'plan' ? '차주 계획' : '금주 실적';
+      if (n.blockKey && schema.blocks) {
+        const blk = schema.blocks.find((b) => b.key === n.blockKey);
+        if (blk) return `${blk.label} · ${colTxt}`;
+      }
+      return colTxt;
+    };
 
+    // --- Per-Section Post-it Pinboard (ONLY shown when section-wide notes exist OR header button toggled open) ---
+    if (sectionWideNotes.length > 0 || WR.noteComposerOpen) {
       const pin = h('div', 'wr-pinboard');
       const pinHd = h('div', 'wr-pin-hd');
       pinHd.append(
         h('b', '', `포스트잇 메모 · 확인 필요 ${openSecNotes.length}건`),
-        h('span', 'note', '질문이나 의견이 있으면 색깔별 포스트잇으로 붙여 두세요. (이름 비워도 됩니다)')
+        h('span', 'note', '본문 문구를 드래그하거나 줄을 클릭해 [+ 메모]를 누르면 해당 줄에 바로 붙습니다. (엑셀 미포함)')
       );
       if (!isReadOnly && !WR.noteComposerOpen) {
-        const bAddMore = h('button', 'icon', '+ 메모 추가');
+        const bAddMore = h('button', 'icon', '+ 구역 메모 추가');
         bAddMore.type = 'button';
         bAddMore.onclick = () => {
           if (WR.dirtyMap[sec.key]) captureDraft();
@@ -730,6 +1068,28 @@
         pinHd.append(h('span', 'grow'), bAddMore);
       }
       pin.append(pinHd);
+
+      // Clickable jump list for all line/phrase-anchored Post-its in this section
+      if (WR.noteComposerOpen && lineNotes.length > 0) {
+        const jumpWrap = h('div', 'wr-jumps');
+        lineNotes.forEach((ln) => {
+          const btn = h('button', `wr-jumpchip c-${ln.color || 'yellow'}` + (ln.resolved ? ' done' : ''));
+          btn.type = 'button';
+          const tagTxt = `${colLabelOf(ln)} · ${ln.lineNo || 1}줄`;
+          const snippet = ln.anchorText ? `"${ln.anchorText.slice(0, 22)}${ln.anchorText.length > 22 ? '...' : ''}" ` : '';
+          btn.append(
+            h('span', 'wr-jc-loc', tagTxt),
+            h('span', 'wr-jc-txt', `${snippet}: ${ln.body.slice(0, 34)}${ln.body.length > 34 ? '...' : ''}`),
+            h('span', 'wr-jc-go', '해당 줄 보기 ->')
+          );
+          btn.onclick = () => {
+            const reg = editorRegistry.find((e) => e.targetCol === ln.targetCol && (e.blockKey || '') === (ln.blockKey || ''));
+            if (reg) reg.jumpToNote(ln);
+          };
+          jumpWrap.append(btn);
+        });
+        pin.append(jumpWrap);
+      }
 
       if (WR.noteComposerOpen && !isReadOnly) {
         const form = h('div', 'wr-note-form');
@@ -767,9 +1127,9 @@
 
         const nTa = h('textarea', 'wr-note-ta');
         nTa.id = 'wr-note-ta';
-        nTa.rows = 3;
+        nTa.rows = 2;
         nTa.maxLength = 1000;
-        nTa.placeholder = '예: 빌라 1단계 분양가 시장조사 완료 일정이 언제인가요? (Ctrl+Enter 로 바로 붙이기)';
+        nTa.placeholder = '구역 전체 공통 메모 (특정 문장은 본문 드래그 후 [📌 포스트잇 붙이기]를 쓰세요)';
 
         const actRow = h('div', 'rowx');
         const bCancel = h('button', '', '닫기');
@@ -779,7 +1139,7 @@
           WR.noteComposerOpen = false;
           renderWeekly();
         };
-        const bPost = h('button', 'primary', '포스트잇 붙이기');
+        const bPost = h('button', 'primary', '구역 메모 붙이기');
         bPost.type = 'button';
         const submitNote = async () => {
           const text = nTa.value.trim();
@@ -815,7 +1175,7 @@
             submitNote();
           }
         });
-        actRow.append(h('span', 'note', 'Ctrl+Enter 바로 등록'), h('span', 'grow'), bCancel, bPost);
+        actRow.append(h('span', 'note', 'Ctrl+Enter 바로 등록 · 엑셀 미포함'), h('span', 'grow'), bCancel, bPost);
         form.append(topRow, nTa, actRow);
         pin.append(form);
       }
@@ -824,7 +1184,7 @@
         const card = h('article', `wr-postit c-${n.color || 'yellow'}` + (n.resolved ? ' done' : ''));
         const head = h('div', 'wr-pi-hd');
         head.append(
-          h('span', 'wr-pi-tag', colorLabel[n.color] || '메모'),
+          h('span', 'wr-pi-tag', NOTE_COLOR_LABEL[n.color] || '메모'),
           h('span', 'wr-pi-who', n.authorName || '익명'),
           h('span', 'grow'),
           h('span', 'wr-pi-time', fmtNoteTime(n.createdAt))
@@ -873,17 +1233,17 @@
         return card;
       };
 
-      if (openSecNotes.length) {
+      if (openSectionWide.length) {
         const gridEl = h('div', 'wr-postits');
-        openSecNotes.forEach((n) => gridEl.append(renderNoteCard(n)));
+        openSectionWide.forEach((n) => gridEl.append(renderNoteCard(n)));
         pin.append(gridEl);
       }
 
-      if (doneSecNotes.length) {
+      if (doneSectionWide.length) {
         const rDet = h('details', 'wr-res-det');
-        rDet.append(h('summary', '', `확인 완료된 포스트잇 (${doneSecNotes.length}건)`));
+        rDet.append(h('summary', '', `확인 완료된 구역 메모 (${doneSectionWide.length}건)`));
         const rGrid = h('div', 'wr-postits');
-        doneSecNotes.forEach((n) => rGrid.append(renderNoteCard(n)));
+        doneSectionWide.forEach((n) => rGrid.append(renderNoteCard(n)));
         rDet.append(rGrid);
         pin.append(rDet);
       }
@@ -1080,9 +1440,13 @@
       progInputs = { fElDays, fTotDays, fElPct, fPrPct, fPlanEl, fPlanPr };
     }
 
-    // --- 2-Column Editor (금주 실적 | 차주 계획) with Live Row Guardrail & Vivid Blue Diff Highlight ---
+    // --- 2-Column Editor (금주 실적 | 차주 계획) with Blue Diff + Drag-Select & Row-Pinned Post-its ---
     const stackStateCls = isInitiallyDone ? 'is-done' : isInitiallyMuted ? 'is-muted' : 'is-editing';
-    const makeTaWithCounter = (label, value, maxLines, rowsHint, prevValue) => {
+    const makeTaWithCounter = (label, value, maxLines, rowsHint, prevValue, meta) => {
+      const targetCol = (meta && meta.targetCol) || 'actual';
+      const blockKey = (meta && meta.blockKey) || '';
+      const shortColLabel = (meta && meta.colLabel) || (targetCol === 'plan' ? '차주 계획' : '금주 실적');
+
       const box = h('div', 'wr-tafld');
       const hd = h('div', 'wr-ta-head');
       const modCnt = h('span', 'wr-modcnt');
@@ -1101,15 +1465,91 @@
       const stack = h('div', 'wr-ta-stack ' + stackStateCls);
       const bg = h('div', 'wr-ta-bg');
       bg.setAttribute('aria-hidden', 'true');
+      const gutter = h('div', 'wr-ta-gutter');
       const ta = h('textarea', 'wr-ta wr-ta-fg');
       ta.spellcheck = false;
       ta.rows = Math.max(4, Math.min(20, rowsHint || Math.min(maxLines + 1, 14)));
       ta.value = value || '';
       ta.disabled = isReadOnly;
 
+      let activeLineIdx = -1;
+      let curLines = [];
+      let bucketByLine = new Map();
+
+      const openForLine = (lnIdx, anchorEl, compose, overrideText) => {
+        const lineText = String(overrideText || curLines[lnIdx] || '').trim().slice(0, 120);
+        openLinePopover({
+          anchorEl: anchorEl || ta,
+          secKey: sec.key,
+          targetCol,
+          blockKey,
+          lineNo: lnIdx + 1,
+          anchorText: lineText,
+          colLabel: shortColLabel,
+          lines: curLines,
+          openCompose: compose,
+          isReadOnly,
+          captureBeforeMutate: () => { if (WR.dirtyMap[sec.key]) captureDraft(); },
+        });
+      };
+
+      const syncGutter = () => {
+        gutter.replaceChildren();
+        const spans = bg.querySelectorAll('span[data-ln]');
+        const scrollTop = ta.scrollTop;
+        const maxH = ta.clientHeight || 9999;
+
+        const pins = new Set();
+        bucketByLine.forEach((arr, lnIdx) => {
+          const sp = spans[lnIdx];
+          if (!sp) return;
+          const top = Math.round(sp.offsetTop - scrollTop);
+          if (top < -24 || top > maxH + 4) return;
+          const openList = arr.filter((n) => !n.resolved);
+          const topNote = openList[0] || arr[0];
+          const isAllDone = openList.length === 0;
+          const btn = h(
+            'button',
+            `wr-gpin c-${topNote.color || 'yellow'}` + (isAllDone ? ' done' : ''),
+            openList.length > 1 ? `📌${openList.length}` : '📌'
+          );
+          btn.type = 'button';
+          btn.dataset.ln = String(lnIdx);
+          btn.style.top = Math.max(2, top) + 'px';
+          btn.title = `[${NOTE_COLOR_LABEL[topNote.color] || '메모'} · ${topNote.authorName || '익명'}] ${topNote.body}`;
+          btn.onmousedown = (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openForLine(lnIdx, btn, false, topNote.anchorText);
+          };
+          gutter.append(btn);
+          pins.add(lnIdx);
+        });
+
+        // Focused line quick "+ 메모" button (desktop & mobile non-drag fallback)
+        if (!isReadOnly && activeLineIdx >= 0 && activeLineIdx < spans.length && !pins.has(activeLineIdx)) {
+          const sp = spans[activeLineIdx];
+          const top = Math.round(sp.offsetTop - scrollTop);
+          if (top >= -12 && top <= maxH - 8) {
+            const addBtn = h('button', 'wr-gadd', '+');
+            addBtn.type = 'button';
+            addBtn.title = `${activeLineIdx + 1}줄에 포스트잇 붙이기`;
+            addBtn.style.top = Math.max(2, top) + 'px';
+            addBtn.onmousedown = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openForLine(activeLineIdx, addBtn, true, curLines[activeLineIdx]);
+            };
+            gutter.append(addBtn);
+          }
+        }
+      };
+
       const syncScroll = () => {
         bg.scrollTop = ta.scrollTop;
         bg.scrollLeft = ta.scrollLeft;
+        hideSelPill();
+        syncGutter();
       };
 
       const syncCnt = () => {
@@ -1117,17 +1557,48 @@
         cnt.textContent = `${n} / ${maxLines}줄`;
         cnt.className = 'wr-rowcnt' + (n > maxLines ? ' over' : n >= maxLines - 1 ? ' warn' : '');
 
-        const lines = String(ta.value || '').replace(/\r\n/g, '\n').split('\n');
+        curLines = String(ta.value || '').replace(/\r\n/g, '\n').split('\n');
+        bucketByLine = new Map();
+        const edNotes = lineNotes.filter((nt) => nt.targetCol === targetCol && (nt.blockKey || '') === blockKey);
+        edNotes.forEach((nt) => {
+          const li = resolveNoteLineIdx(nt, curLines);
+          if (!bucketByLine.has(li)) bucketByLine.set(li, []);
+          bucketByLine.get(li).push(nt);
+        });
+
         const frag = document.createDocumentFragment();
         let modCount = 0;
-        for (let i = 0; i < lines.length; i++) {
-          const ln = lines[i];
+        for (let i = 0; i < curLines.length; i++) {
+          const ln = curLines[i];
           const trimmed = ln.trim();
           const isMod = Boolean(trimmed && (!prevSec || !prevLineSet.has(trimmed)));
+          const lineBucket = bucketByLine.get(i) || [];
+          const topOpen = lineBucket.find((x) => !x.resolved) || null;
+
           const sp = document.createElement('span');
+          sp.dataset.ln = String(i);
           sp.className = isMod ? 'wr-ln-mod' : 'wr-ln-same';
-          sp.textContent = ln;
           if (isMod) modCount++;
+
+          if (topOpen) {
+            const phrase = String(topOpen.anchorText || '').trim();
+            const matchIdx = (phrase && ln) ? ln.indexOf(phrase) : -1;
+            if (matchIdx >= 0) {
+              if (matchIdx > 0) sp.appendChild(document.createTextNode(ln.slice(0, matchIdx)));
+              const mk = document.createElement('mark');
+              mk.className = `wr-hl-note c-${topOpen.color || 'yellow'}`;
+              mk.textContent = phrase;
+              sp.appendChild(mk);
+              const after = ln.slice(matchIdx + phrase.length);
+              if (after) sp.appendChild(document.createTextNode(after));
+            } else {
+              sp.classList.add('wr-ln-note', `c-${topOpen.color || 'yellow'}`);
+              sp.textContent = ln;
+            }
+          } else {
+            sp.textContent = ln;
+          }
+
           frag.appendChild(sp);
           frag.appendChild(document.createTextNode('\n'));
         }
@@ -1143,11 +1614,97 @@
         }
       };
 
+      const checkSelectionPill = (clientX, clientY) => {
+        if (isReadOnly) return;
+        const s = ta.selectionStart;
+        const e = ta.selectionEnd;
+        if (typeof s !== 'number' || typeof e !== 'number' || e <= s) {
+          hideSelPill();
+          return;
+        }
+        const rawSel = ta.value.slice(s, e);
+        const firstNonEmpty = rawSel.replace(/\r\n/g, '\n').split('\n').map((x) => x.trim()).find(Boolean) || '';
+        const cleanSel = firstNonEmpty.replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!cleanSel) {
+          hideSelPill();
+          return;
+        }
+        const lnIdx = lineIdxFromPos(ta.value, s);
+        activeLineIdx = lnIdx;
+        syncGutter();
+
+        let cx = clientX;
+        let cy = clientY;
+        if (!cx || !cy) {
+          const rect = ta.getBoundingClientRect();
+          const sp = bg.querySelector(`span[data-ln="${lnIdx}"]`);
+          cx = rect.left + Math.min(220, rect.width / 2);
+          cy = rect.top + (sp ? (sp.offsetTop - ta.scrollTop) : 20);
+        }
+        showSelPill(cx, cy, () => {
+          const sp = bg.querySelector(`span[data-ln="${lnIdx}"]`);
+          const pinAnchor = gutter.querySelector(`[data-ln="${lnIdx}"]`) || sp || ta;
+          openForLine(lnIdx, pinAnchor, true, cleanSel);
+        });
+      };
+
+      const updateActiveLine = () => {
+        if (typeof ta.selectionStart !== 'number') return;
+        const nextIdx = lineIdxFromPos(ta.value, ta.selectionStart);
+        if (nextIdx !== activeLineIdx) {
+          activeLineIdx = nextIdx;
+          syncGutter();
+        }
+      };
+
       syncCnt();
-      ta.addEventListener('input', () => { syncCnt(); markEditing(); });
+      ta.addEventListener('input', () => { updateActiveLine(); syncCnt(); markEditing(); });
       ta.addEventListener('scroll', syncScroll);
+      ta.addEventListener('click', () => { updateActiveLine(); });
+      ta.addEventListener('focus', () => { updateActiveLine(); });
+      ta.addEventListener('mouseup', (ev) => {
+        updateActiveLine();
+        setTimeout(() => checkSelectionPill(ev.clientX, ev.clientY), 0);
+      });
+      ta.addEventListener('keyup', (ev) => {
+        updateActiveLine();
+        if (ev.key === 'Escape') { hideSelPill(); return; }
+        if (ev.shiftKey) checkSelectionPill(0, 0);
+        else if (ta.selectionEnd === ta.selectionStart) hideSelPill();
+      });
+      ta.addEventListener('blur', () => {
+        setTimeout(() => {
+          activeLineIdx = -1;
+          syncGutter();
+          hideSelPill();
+        }, 160);
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => syncGutter());
+        ro.observe(ta);
+      }
+
+      editorRegistry.push({
+        targetCol,
+        blockKey,
+        jumpToNote(note) {
+          const lnIdx = resolveNoteLineIdx(note, curLines);
+          const sp = bg.querySelector(`span[data-ln="${lnIdx}"]`);
+          if (sp) {
+            ta.scrollTop = Math.max(0, sp.offsetTop - Math.round((ta.clientHeight || 200) / 3));
+            syncScroll();
+          }
+          if (stack.scrollIntoView) stack.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          setTimeout(() => {
+            const pinEl = gutter.querySelector(`[data-ln="${lnIdx}"]`) || stack;
+            openForLine(lnIdx, pinEl, false, note.anchorText);
+          }, 220);
+        },
+      });
+
       taStacks.push(stack);
-      stack.append(bg, ta);
+      stack.append(bg, gutter, ta);
       box.append(hd, stack);
       return { box, ta, syncCnt };
     };
@@ -1171,8 +1728,8 @@
         const cols = h('div', 'wr-cols2');
         const curB = blkData[b.key] || { actual: '', plan: '' };
         const pvB = prevBlks[b.key] || { actual: '', plan: '' };
-        const aEd = makeTaWithCounter(actRangeLb, curB.actual, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.actual);
-        const pEd = makeTaWithCounter(plnRangeLb, curB.plan, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.plan);
+        const aEd = makeTaWithCounter(actRangeLb, curB.actual, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.actual, { targetCol: 'actual', blockKey: b.key, colLabel: `${b.label} · 금주 실적` });
+        const pEd = makeTaWithCounter(plnRangeLb, curB.plan, b.maxLines, Math.min(b.maxLines + 1, 9), pvB.plan, { targetCol: 'plan', blockKey: b.key, colLabel: `${b.label} · 차주 계획` });
         cols.append(aEd.box, pEd.box);
         card.append(cols);
         ed.append(card);
@@ -1185,8 +1742,8 @@
       const pVal = draft && draft.planText !== undefined ? draft.planText : sec.planText;
       const pvAct = prevSec ? (prevSec.actualText || '') : '';
       const pvPln = prevSec ? (prevSec.planText || '') : '';
-      const aEd = makeTaWithCounter(actRangeLb, aVal, maxL, Math.min(Math.max(12, maxL), 18), pvAct);
-      const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18), pvPln);
+      const aEd = makeTaWithCounter(actRangeLb, aVal, maxL, Math.min(Math.max(12, maxL), 18), pvAct, { targetCol: 'actual', blockKey: '', colLabel: '금주 실적' });
+      const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18), pvPln, { targetCol: 'plan', blockKey: '', colLabel: '차주 계획' });
       cols.append(aEd.box, pEd.box);
       ed.append(cols);
       singleEditors = { actual: aEd, plan: pEd };

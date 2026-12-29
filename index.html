@@ -719,7 +719,7 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-ta-stack.is-editing{border-color:#3b82f6;background:var(--surface)}
 .wr-ta-stack.is-done{border-color:rgba(22,163,74,.45);background:var(--surface)}
 .wr-ta-stack:focus-within{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.15);background:var(--surface)}
-.wr-ta-bg,.wr-ta-fg{font-family:var(--font-body);font-size:13px;font-weight:400;line-height:1.55;letter-spacing:normal;word-spacing:normal;tab-size:4;padding:9px 10px;border:0;margin:0;box-sizing:border-box;width:100%;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;overflow-y:scroll;overflow-x:hidden;scrollbar-width:thin}
+.wr-ta-bg,.wr-ta-fg{font-family:var(--font-body);font-size:13px;font-weight:400;line-height:1.55;letter-spacing:normal;word-spacing:normal;tab-size:4;padding:9px 56px 9px 10px;border:0;margin:0;box-sizing:border-box;width:100%;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;overflow-y:scroll;overflow-x:hidden;scrollbar-width:thin}
 .wr-ta-bg::-webkit-scrollbar,.wr-ta-fg::-webkit-scrollbar{width:8px}
 .wr-ta-bg::-webkit-scrollbar-thumb,.wr-ta-fg::-webkit-scrollbar-thumb{background:rgba(100,116,139,.35);border-radius:4px}
 .wr-ta-bg{position:absolute;inset:0;z-index:0;pointer-events:none;color:transparent;user-select:none}
@@ -741,6 +741,49 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
   :root:not([data-theme="light"]) .wr-ln-mod{color:#60a5fa;background:rgba(59,130,246,.20);text-shadow:0 0 .35px currentColor}
   :root:not([data-theme="light"]) .wr-ta-fg{caret-color:#60a5fa}
   :root:not([data-theme="light"]) .wr-modcnt{background:rgba(37,99,235,.25);color:#93c5fd;border-color:rgba(96,165,250,.5)}
+}
+/* R10.5: 드래그 선택 · 해당 줄 고정 포스트잇 (엑셀 미포함) */
+.wr-hl-note,.wr-ln-note{color:inherit;border-radius:2px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.wr-hl-note.c-yellow,.wr-ln-note.c-yellow{background:rgba(250,204,21,.34);border-bottom:2px solid #eab308}
+.wr-hl-note.c-pink,.wr-ln-note.c-pink{background:rgba(244,114,182,.26);border-bottom:2px solid #ec4899}
+.wr-hl-note.c-blue,.wr-ln-note.c-blue{background:rgba(96,165,250,.28);border-bottom:2px solid #3b82f6}
+.wr-hl-note.c-green,.wr-ln-note.c-green{background:rgba(74,222,128,.26);border-bottom:2px solid #22c55e}
+.wr-ta-gutter{position:absolute;top:0;right:8px;bottom:0;width:46px;z-index:2;pointer-events:none;overflow:hidden}
+.wr-gpin,.wr-gadd{position:absolute;right:2px;pointer-events:auto;border-radius:999px;font-size:11px;font-weight:700;line-height:1;padding:3px 6px;min-height:20px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.16);transition:transform .12s}
+.wr-gpin:hover,.wr-gadd:hover{transform:scale(1.06)}
+.wr-gpin.c-yellow{background:#fef08a;border:1px solid #ca8a04;color:#422006}
+.wr-gpin.c-pink{background:#fbcfe8;border:1px solid #db2777;color:#831843}
+.wr-gpin.c-blue{background:#bfdbfe;border:1px solid #2563eb;color:#1e3a8a}
+.wr-gpin.c-green{background:#bbf7d0;border:1px solid #16a34a;color:#14532d}
+.wr-gpin.done{opacity:.48;box-shadow:none}
+.wr-gadd{background:var(--surface);border:1px dashed #ca8a04;color:#a16207;min-width:22px;padding:2px 6px}
+.wr-gadd:hover{background:#fef9c3}
+.wr-selbar{position:fixed;z-index:980;display:flex;align-items:center;padding:3px;border-radius:999px;background:#14213a;border:1px solid #facc15;box-shadow:0 6px 20px rgba(0,0,0,.28)}
+.wr-selbar-btn{border:0;border-radius:999px;padding:5px 12px;background:#fef08a;color:#422006;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap}
+.wr-selbar-btn:hover{background:#fde047}
+.wr-lpop{position:fixed;z-index:990;background:var(--surface);color:var(--ink);border:1.5px solid #eab308;border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.26);padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 24px);overflow:auto}
+.wr-lpop-hd{display:flex;align-items:center;gap:6px;font-size:13px;border-bottom:1px solid var(--rule);padding-bottom:6px}
+.wr-lpop-quote{font-size:12px;line-height:1.4;color:#475569;background:rgba(254,249,195,.55);border-left:3px solid #eab308;padding:5px 8px;border-radius:4px;word-break:break-word}
+.wr-lpop-list{display:flex;flex-direction:column;gap:7px}
+.wr-lpop-form{padding:8px;gap:6px}
+.wr-lpop-foot{font-size:11px;color:var(--muted);border-top:1px dashed var(--rule);padding-top:5px}
+.wr-jumps{display:flex;flex-direction:column;gap:5px}
+.wr-jumpchip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;text-align:left;padding:6px 10px;border-radius:7px;font-size:12px;border:1px solid rgba(0,0,0,.1);background:var(--surface);color:var(--ink);cursor:pointer}
+.wr-jumpchip.c-yellow{border-left:4px solid #eab308}
+.wr-jumpchip.c-pink{border-left:4px solid #ec4899}
+.wr-jumpchip.c-blue{border-left:4px solid #3b82f6}
+.wr-jumpchip.c-green{border-left:4px solid #22c55e}
+.wr-jumpchip.done{opacity:.6}
+.wr-jc-loc{font-weight:700;font-size:11.5px;color:#475569;flex:none}
+.wr-jc-txt{flex:1 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wr-jc-go{font-weight:700;color:#1d4ed8;font-size:11.5px;flex:none}
+:root[data-theme="dark"] .wr-lpop-quote{color:#e2e8f0;background:rgba(234,179,8,.16)}
+:root[data-theme="dark"] .wr-jc-loc{color:#cbd5e1}
+:root[data-theme="dark"] .wr-jc-go{color:#60a5fa}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .wr-lpop-quote{color:#e2e8f0;background:rgba(234,179,8,.16)}
+  :root:not([data-theme="light"]) .wr-jc-loc{color:#cbd5e1}
+  :root:not([data-theme="light"]) .wr-jc-go{color:#60a5fa}
 }
 .wr-kpitbl.hc input{width:46px;text-align:center}
 .wr-phslot{border:1.5px dashed var(--rule);border-radius:8px;padding:8px;background:var(--bg);display:flex;flex-direction:column;gap:6px;transition:border-color .15s,background .15s}
@@ -845,8 +888,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12291635">
-<link rel="stylesheet" href="lessons.css?v=12291635">
+<link rel="stylesheet" href="design.css?v=12291655">
+<link rel="stylesheet" href="lessons.css?v=12291655">
 </head>
 <body class="home">
 <div class="top">
@@ -4790,12 +4833,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12291635"></script>
-<script src="wizard.js?v=12291635"></script>
-<script src="lessons.js?v=12291635"></script>
-<script src="field.js?v=12291635"></script>
-<script src="search.js?v=12291635"></script>
-<script src="weekly.js?v=12291635"></script>
-<script src="coach.js?v=12291635"></script>
+<script src="design.js?v=12291655"></script>
+<script src="wizard.js?v=12291655"></script>
+<script src="lessons.js?v=12291655"></script>
+<script src="field.js?v=12291655"></script>
+<script src="search.js?v=12291655"></script>
+<script src="weekly.js?v=12291655"></script>
+<script src="coach.js?v=12291655"></script>
 </body>
 </html>
