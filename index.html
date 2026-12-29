@@ -658,6 +658,58 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-kpitbl th,.wr-kpitbl td{border:1px solid var(--rule);padding:4px 6px;text-align:center}
 .wr-kpitbl th{background:var(--bg);font-weight:700;color:var(--muted)}
 .wr-kpitbl input{width:76px;text-align:right;padding:3px 5px;border:1px solid var(--rule);border-radius:4px;font-family:var(--font-mono);font-size:12px}
+/* R10.2: 오픈 주간보고 작성자 의무 제거 · 구역별 포스트잇 메모 */
+.wr-siicons{display:inline-flex;align-items:center;gap:4px;flex:none}
+.wr-nbadge{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#facc15;color:#422006;font-size:11px;font-weight:800;line-height:1;box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.wr-notebtn{background:#fef9c3;border-color:#eab308;color:#713f12;font-weight:700}
+.wr-notebtn:hover:not(:disabled){background:#fef08a;border-color:#ca8a04}
+.wr-notebtn.has{background:#fde047;border-color:#ca8a04;color:#422006}
+.wr-pinboard{border:1px dashed #eab308;border-radius:10px;background:rgba(254,249,195,.32);padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+.wr-pin-hd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px}
+.wr-note-form{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.wr-note-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.wr-colors{display:flex;flex-wrap:wrap;gap:5px}
+.wr-csw{padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;border:2px solid transparent;cursor:pointer}
+.wr-csw.c-yellow{background:#fef08a;color:#422006}
+.wr-csw.c-pink{background:#fce7f3;color:#831843}
+.wr-csw.c-blue{background:#dbeafe;color:#1e3a8a}
+.wr-csw.c-green{background:#dcfce7;color:#14532d}
+.wr-csw.on{border-color:#18222d;box-shadow:0 0 0 2px rgba(24,34,45,.15)}
+.wr-note-author{width:150px;padding:4px 8px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);font-size:12.5px}
+.wr-note-ta{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink);font-size:13px;line-height:1.45;resize:vertical;font-family:var(--font-body)}
+.wr-postits{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px}
+.wr-postit{border-radius:4px 4px 14px 4px;padding:10px 12px 8px;display:flex;flex-direction:column;gap:6px;color:#1e293b;border:1px solid rgba(0,0,0,.09);border-top-width:4px;box-shadow:0 3px 10px rgba(0,0,0,.09)}
+.wr-postit.c-yellow{background:#fef9c3;border-top-color:#eab308}
+.wr-postit.c-pink{background:#fce7f3;border-top-color:#ec4899}
+.wr-postit.c-blue{background:#e0f2fe;border-top-color:#3b82f6}
+.wr-postit.c-green{background:#dcfce7;border-top-color:#22c55e}
+.wr-postit.done{opacity:.72;box-shadow:none}
+.wr-pi-hd{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#475569}
+.wr-pi-tag{font-weight:800;font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(0,0,0,.08);color:#1e293b}
+.wr-pi-who{font-weight:700;color:#1e293b}
+.wr-pi-time{font-family:var(--font-mono);font-size:11px;opacity:.85}
+.wr-pi-body{font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word;color:#0f172a}
+.wr-pi-ft{display:flex;align-items:center;gap:5px;border-top:1px dashed rgba(0,0,0,.15);padding-top:5px}
+.wr-pi-ft button{font-size:11.5px;padding:2px 7px;background:rgba(255,255,255,.72);color:#1e293b;border:1px solid rgba(0,0,0,.15)}
+.wr-pi-ft button:hover:not(:disabled){background:#fff;border-color:rgba(0,0,0,.35)}
+.wr-res-det{border-top:1px dashed rgba(0,0,0,.16);padding-top:6px}
+.wr-res-det>summary{font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;margin-bottom:8px;user-select:none}
+:root[data-theme="dark"] .wr-pinboard{background:rgba(234,179,8,.1);border-color:rgba(250,204,21,.45)}
+:root[data-theme="dark"] .wr-notebtn{background:#422006;border-color:#ca8a04;color:#fef08a}
+:root[data-theme="dark"] .wr-notebtn.has{background:#854d0e;border-color:#facc15;color:#fef9c3}
+:root[data-theme="dark"] .wr-csw.on{border-color:#f8fafc;box-shadow:0 0 0 2px rgba(248,250,252,.22)}
+:root[data-theme="dark"] .wr-res-det{border-top-color:rgba(255,255,255,.16)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .wr-pinboard{background:rgba(234,179,8,.1);border-color:rgba(250,204,21,.45)}
+  :root:not([data-theme="light"]) .wr-notebtn{background:#422006;border-color:#ca8a04;color:#fef08a}
+  :root:not([data-theme="light"]) .wr-notebtn.has{background:#854d0e;border-color:#facc15;color:#fef9c3}
+  :root:not([data-theme="light"]) .wr-csw.on{border-color:#f8fafc;box-shadow:0 0 0 2px rgba(248,250,252,.22)}
+  :root:not([data-theme="light"]) .wr-res-det{border-top-color:rgba(255,255,255,.16)}
+}
+@media (max-width:900px){
+  .wr-postits{grid-template-columns:1fr}
+  .wr-note-author{flex:1 1 120px;width:auto}
+}
 .wr-kpitbl.hc input{width:46px;text-align:center}
 .wr-phslot{border:1.5px dashed var(--rule);border-radius:8px;padding:8px;background:var(--bg);display:flex;flex-direction:column;gap:6px;transition:border-color .15s,background .15s}
 .wr-phslot:focus-within,.wr-phslot.drag{border-color:var(--accent);background:var(--accent-soft)}
@@ -761,8 +813,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12291540">
-<link rel="stylesheet" href="lessons.css?v=12291540">
+<link rel="stylesheet" href="design.css?v=12291620">
+<link rel="stylesheet" href="lessons.css?v=12291620">
 </head>
 <body class="home">
 <div class="top">
@@ -4706,12 +4758,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12291540"></script>
-<script src="wizard.js?v=12291540"></script>
-<script src="lessons.js?v=12291540"></script>
-<script src="field.js?v=12291540"></script>
-<script src="search.js?v=12291540"></script>
-<script src="weekly.js?v=12291540"></script>
-<script src="coach.js?v=12291540"></script>
+<script src="design.js?v=12291620"></script>
+<script src="wizard.js?v=12291620"></script>
+<script src="lessons.js?v=12291620"></script>
+<script src="field.js?v=12291620"></script>
+<script src="search.js?v=12291620"></script>
+<script src="weekly.js?v=12291620"></script>
+<script src="coach.js?v=12291620"></script>
 </body>
 </html>

@@ -12,6 +12,9 @@
     prevReport: null,
     sections: [],
     prevSections: {},
+    notes: [],
+    noteComposerOpen: false,
+    noteColor: 'yellow',
     schema: [],
     headcountCols: [],
     isAdmin: false,
@@ -29,7 +32,7 @@
     draftMap: {}, // secKey -> { actualText, planText, blocks, prog, photos, commonKpi } preserved across tab switches
   };
 
-  try { WR.authorName = localStorage.getItem('decv_wr_author') || ''; } catch (_) {}
+  try { WR.authorName = localStorage.getItem('decv_wr_note_author') || localStorage.getItem('decv_wr_author') || ''; } catch (_) {}
 
   function h(tag, cls, text) {
     const n = document.createElement(tag);
@@ -198,6 +201,7 @@
       WR.prevReport = d.prevReport || null;
       WR.sections = Array.isArray(d.sections) ? d.sections : [];
       WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
+      WR.notes = Array.isArray(d.notes) ? d.notes : [];
       WR.schema = Array.isArray(d.schema) ? d.schema : [];
       WR.headcountCols = Array.isArray(d.headcountColumns) ? d.headcountColumns : [];
       WR.curWeek = WR.report ? WR.report.weekStart : '';
@@ -270,6 +274,7 @@
     WR.prevReport = d.prevReport || null;
     WR.sections = Array.isArray(d.sections) ? d.sections : [];
     WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
+    WR.notes = Array.isArray(d.notes) ? d.notes : [];
     if (Array.isArray(d.schema) && d.schema.length) WR.schema = d.schema;
     if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
     WR.isAdmin = !!d.isAdmin;
@@ -351,24 +356,11 @@
       toast.id = 'wr-open-toast';
       toast.hidden = !WR.toastMsg;
 
-      const abox = h('label', 'wr-authorbox');
-      abox.append(h('span', '', '작성자'));
-      const aIn = h('input');
-      aIn.type = 'text';
-      aIn.id = 'wr-author-in';
-      aIn.placeholder = '이름 입력 (예: 홍길동)';
-      aIn.value = WR.authorName;
-      aIn.oninput = () => {
-        WR.authorName = aIn.value.trim();
-        try { localStorage.setItem('decv_wr_author', WR.authorName); } catch (_) {}
-      };
-      abox.append(aIn);
-
       const bRef = h('button', 'icon', '새로 고침');
       bRef.type = 'button';
       bRef.onclick = () => loadOpenPortal();
 
-      ob.append(h('span', 'grow'), toast, abox, bRef);
+      ob.append(h('span', 'grow'), toast, bRef);
       root.append(ob);
     }
 
@@ -475,7 +467,7 @@
           '',
           '작성 링크 (로그인 불필요):',
           u.toString(),
-          '* 본인 구역 선택 후 우측 상단 [작성자] 이름 입력 -> [저장 · 작성완료] 클릭 부탁드립니다.',
+          '* 본인 구역 선택 후 수정하고 [저장 · 작성완료] 클릭 부탁드립니다. (질문 · 의견은 포스트잇 메모로 남겨 주세요)',
         ].join('\n');
         if (typeof copyText === 'function') copyText(msg, `미작성 ${pendingSecs.length}곳 독촉 메시지를 복사했습니다. Zalo 공지방에 붙여 넣어 주세요.`);
         else navigator.clipboard.writeText(msg);
@@ -586,8 +578,14 @@
 
     let captureDraft = () => {};
 
+    const openNoteCount = (secKey) => WR.notes.filter((n) => n.sectionKey === secKey && !n.resolved).length;
+    const secNotes = WR.notes.filter((n) => n.sectionKey === sec.key);
+    const openSecNotes = secNotes.filter((n) => !n.resolved);
+    const doneSecNotes = secNotes.filter((n) => n.resolved);
+
     const switchSection = (nextKey, fromMobile) => {
       if (nextKey !== sec.key && WR.dirtyMap[sec.key]) captureDraft();
+      if (nextKey !== sec.key) WR.noteComposerOpen = false;
       WR.selKey = nextKey;
       renderWeekly();
       if (fromMobile) {
@@ -607,24 +605,35 @@
       grpItems.forEach(({ s }) => {
         const isDone = s.status === '완료' && !s.carriedOver;
         const isDirty = !!WR.dirtyMap[s.key];
+        const nCnt = openNoteCount(s.key);
         const item = h('button', 'wr-sitem' + (s.key === sec.key ? ' on' : '') + (isDone ? ' done' : '') + (isDirty ? ' dirty' : ''));
         item.type = 'button';
         const top = h('div', 'wr-sitop');
+        const rightIcons = h('span', 'wr-siicons');
+        if (nCnt > 0) {
+          const nb = h('span', 'wr-nbadge', String(nCnt));
+          nb.title = `미확인 포스트잇 메모 ${nCnt}건`;
+          rightIcons.append(nb);
+        }
         const chk = h('span', 'wr-chk' + (isDone ? ' ok' : isDirty ? ' dirty' : ''), isDone ? '✓' : isDirty ? '●' : '');
-        top.append(h('span', 'wr-sname', s.name), chk);
+        rightIcons.append(chk);
+        top.append(h('span', 'wr-sname', s.name), rightIcons);
         const meta = [];
         if (s.type === 'site' && s.progressPct != null) meta.push(`공정 ${s.progressPct}%`);
         if (isDirty) meta.push('수정 중 (미저장)');
-        else if (isDone && s.updatedBy) meta.push(s.updatedBy);
+        else if (isDone) meta.push('작성완료');
         else if (s.carriedOver || s.status === '미작성') meta.push('전주 이월 (미작성)');
-        else if (s.updatedBy) meta.push(s.updatedBy);
+        if (nCnt > 0) meta.push(`메모 ${nCnt}`);
         item.append(top, h('div', 'wr-smeta', meta.join(' · ')));
         item.onclick = () => switchSection(s.key, false);
         nav.append(item);
 
         const mItem = h('button', 'wr-mob-btn' + (s.key === sec.key ? ' on' : '') + (isDone ? ' done' : '') + (isDirty ? ' dirty' : ''));
         mItem.type = 'button';
-        mItem.append(h('span', '', s.name), h('span', 'wr-chk' + (isDone ? ' ok' : isDirty ? ' dirty' : ''), isDone ? '✓' : isDirty ? '●' : ''));
+        const mRight = h('span', 'wr-siicons');
+        if (nCnt > 0) mRight.append(h('span', 'wr-nbadge', String(nCnt)));
+        mRight.append(h('span', 'wr-chk' + (isDone ? ' ok' : isDirty ? ' dirty' : ''), isDone ? '✓' : isDirty ? '●' : ''));
+        mItem.append(h('span', '', s.name), mRight);
         mItem.onclick = () => { mobDet.open = false; switchSection(s.key, true); };
         mobGrid.append(mItem);
       });
@@ -645,12 +654,27 @@
     const titleBox = h('div');
     const hRow = h('div'); hRow.style.display = 'flex'; hRow.style.alignItems = 'center'; hRow.style.gap = '8px'; hRow.style.flexWrap = 'wrap';
     const stPill = h('span', 'wr-stpill ' + (isInitiallyDone ? 'done' : isInitiallyMuted ? 'muted' : 'editing'),
-      isInitiallyDone ? `작성완료 · ${sec.updatedBy || '저장됨'}` : isInitiallyMuted ? '미작성 · 전주 이월 (수정하면 진해집니다)' : '수정됨 · 저장 필요');
+      isInitiallyDone ? '작성완료' : isInitiallyMuted ? '미작성 · 전주 이월 (수정하면 진해집니다)' : '수정됨 · 저장 필요');
     hRow.append(h('h3', '', schema.fullName || sec.name), stPill);
     titleBox.append(
       hRow,
-      h('div', 'note', `판 v${sec.version}${sec.updatedBy ? ` · 최근 저장: ${sec.updatedBy} (${sec.updatedAt})` : ' · 전주 내용에서 바뀐 부분만 고치고 저장하세요'}`)
+      h('div', 'note', `판 v${sec.version}${sec.updatedAt ? ` · 최근 저장: ${sec.updatedAt}` : ' · 전주 내용에서 바뀐 부분만 고치고 저장하세요'}`)
     );
+
+    const bNote = h('button', 'wr-notebtn' + (openSecNotes.length ? ' has' : ''),
+      openSecNotes.length ? `포스트잇 (${openSecNotes.length})` : '+ 포스트잇 메모');
+    bNote.type = 'button';
+    bNote.disabled = isReadOnly && !secNotes.length;
+    bNote.title = '이 구역에 질문 · 수정요청 · 의견 포스트잇을 붙입니다.';
+    bNote.onclick = () => {
+      if (WR.dirtyMap[sec.key]) captureDraft();
+      WR.noteComposerOpen = !WR.noteComposerOpen;
+      renderWeekly();
+      if (WR.noteComposerOpen) {
+        const nt = document.getElementById('wr-note-ta');
+        if (nt) nt.focus();
+      }
+    };
 
     const bCopyPlan = h('button', '', '전주 계획 -> 금주 실적 복사');
     bCopyPlan.type = 'button';
@@ -669,8 +693,203 @@
     bSave.type = 'button';
     bSave.disabled = isReadOnly;
 
-    edHead.append(titleBox, h('span', 'grow'), bCopyPlan, bNoChange, bRev, bSave);
+    edHead.append(titleBox, h('span', 'grow'), bNote, bCopyPlan, bNoChange, bRev, bSave);
     ed.append(edHead);
+
+    // --- Per-Section Post-it Pinboard (shown when notes exist OR composer is open) ---
+    if (secNotes.length > 0 || WR.noteComposerOpen) {
+      const NOTE_COLORS = [
+        ['yellow', '질문/확인'],
+        ['pink', '수정요청'],
+        ['blue', '의견/참고'],
+        ['green', '답변/완료'],
+      ];
+      const colorLabel = Object.fromEntries(NOTE_COLORS);
+      const fmtNoteTime = (ts) => {
+        const s = String(ts || '');
+        const m = s.match(/(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+        return m ? `${Number(m[1])}/${Number(m[2])} ${m[3]}` : s.slice(5, 16);
+      };
+
+      const pin = h('div', 'wr-pinboard');
+      const pinHd = h('div', 'wr-pin-hd');
+      pinHd.append(
+        h('b', '', `포스트잇 메모 · 확인 필요 ${openSecNotes.length}건`),
+        h('span', 'note', '질문이나 의견이 있으면 색깔별 포스트잇으로 붙여 두세요. (이름 비워도 됩니다)')
+      );
+      if (!isReadOnly && !WR.noteComposerOpen) {
+        const bAddMore = h('button', 'icon', '+ 메모 추가');
+        bAddMore.type = 'button';
+        bAddMore.onclick = () => {
+          if (WR.dirtyMap[sec.key]) captureDraft();
+          WR.noteComposerOpen = true;
+          renderWeekly();
+          const nt = document.getElementById('wr-note-ta');
+          if (nt) nt.focus();
+        };
+        pinHd.append(h('span', 'grow'), bAddMore);
+      }
+      pin.append(pinHd);
+
+      if (WR.noteComposerOpen && !isReadOnly) {
+        const form = h('div', 'wr-note-form');
+        const topRow = h('div', 'wr-note-top');
+        const swWrap = h('div', 'wr-colors');
+        let pickedColor = WR.noteColor || 'yellow';
+        const swBtns = [];
+        NOTE_COLORS.forEach(([ck, clb]) => {
+          const sw = h('button', `wr-csw c-${ck}` + (pickedColor === ck ? ' on' : ''), clb);
+          sw.type = 'button';
+          sw.setAttribute('aria-pressed', String(pickedColor === ck));
+          sw.onclick = () => {
+            pickedColor = ck;
+            WR.noteColor = ck;
+            swBtns.forEach((b, i) => {
+              const on = NOTE_COLORS[i][0] === ck;
+              b.classList.toggle('on', on);
+              b.setAttribute('aria-pressed', String(on));
+            });
+          };
+          swBtns.push(sw);
+          swWrap.append(sw);
+        });
+
+        const nAuth = h('input', 'wr-note-author');
+        nAuth.type = 'text';
+        nAuth.placeholder = '이름 (비워도 됨)';
+        nAuth.maxLength = 40;
+        nAuth.value = WR.authorName;
+        nAuth.oninput = () => {
+          WR.authorName = nAuth.value.trim();
+          try { localStorage.setItem('decv_wr_note_author', WR.authorName); } catch (_) {}
+        };
+        topRow.append(swWrap, h('span', 'grow'), nAuth);
+
+        const nTa = h('textarea', 'wr-note-ta');
+        nTa.id = 'wr-note-ta';
+        nTa.rows = 3;
+        nTa.maxLength = 1000;
+        nTa.placeholder = '예: 빌라 1단계 분양가 시장조사 완료 일정이 언제인가요? (Ctrl+Enter 로 바로 붙이기)';
+
+        const actRow = h('div', 'rowx');
+        const bCancel = h('button', '', '닫기');
+        bCancel.type = 'button';
+        bCancel.onclick = () => {
+          if (WR.dirtyMap[sec.key]) captureDraft();
+          WR.noteComposerOpen = false;
+          renderWeekly();
+        };
+        const bPost = h('button', 'primary', '포스트잇 붙이기');
+        bPost.type = 'button';
+        const submitNote = async () => {
+          const text = nTa.value.trim();
+          if (!text) {
+            notifyMsg('포스트잇 메모 내용을 입력해 주세요.', true);
+            nTa.focus();
+            return;
+          }
+          bPost.disabled = true;
+          try {
+            if (WR.dirtyMap[sec.key]) captureDraft();
+            const act = WR.openMode ? 'wr_public_note_add' : 'wr_note_add';
+            const r = await wrApi(act, {
+              weekStart: WR.curWeek,
+              sectionKey: sec.key,
+              authorName: nAuth.value.trim(),
+              color: pickedColor,
+              body: text,
+            }, { flow: '포스트잇 추가' });
+            if (r && r.note) WR.notes.unshift(r.note);
+            WR.noteComposerOpen = false;
+            notifyMsg('포스트잇 메모를 붙였습니다.');
+            renderWeekly();
+          } catch (e) {
+            notifyMsg((e && e.message) || '메모 저장에 실패했습니다.', true);
+            bPost.disabled = false;
+          }
+        };
+        bPost.onclick = submitNote;
+        nTa.addEventListener('keydown', (ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+            ev.preventDefault();
+            submitNote();
+          }
+        });
+        actRow.append(h('span', 'note', 'Ctrl+Enter 바로 등록'), h('span', 'grow'), bCancel, bPost);
+        form.append(topRow, nTa, actRow);
+        pin.append(form);
+      }
+
+      const renderNoteCard = (n) => {
+        const card = h('article', `wr-postit c-${n.color || 'yellow'}` + (n.resolved ? ' done' : ''));
+        const head = h('div', 'wr-pi-hd');
+        head.append(
+          h('span', 'wr-pi-tag', colorLabel[n.color] || '메모'),
+          h('span', 'wr-pi-who', n.authorName || '익명'),
+          h('span', 'grow'),
+          h('span', 'wr-pi-time', fmtNoteTime(n.createdAt))
+        );
+        const bodyEl = h('div', 'wr-pi-body', n.body);
+        card.append(head, bodyEl);
+        if (!isReadOnly) {
+          const ft = h('div', 'wr-pi-ft');
+          const bTog = h('button', 'icon', n.resolved ? '다시 열기' : '확인완료');
+          bTog.type = 'button';
+          bTog.onclick = async () => {
+            bTog.disabled = true;
+            try {
+              if (WR.dirtyMap[sec.key]) captureDraft();
+              const act = WR.openMode ? 'wr_public_note_toggle' : 'wr_note_toggle';
+              const r = await wrApi(act, { weekStart: WR.curWeek, id: n.id, resolved: !n.resolved }, { flow: '포스트잇 상태 변경' });
+              if (r && r.note) {
+                const idx = WR.notes.findIndex((x) => x.id === n.id);
+                if (idx >= 0) WR.notes[idx] = r.note;
+              }
+              renderWeekly();
+            } catch (e) {
+              notifyMsg((e && e.message) || '상태 변경에 실패했습니다.', true);
+              bTog.disabled = false;
+            }
+          };
+          const bDel = h('button', 'icon', '삭제');
+          bDel.type = 'button';
+          bDel.onclick = async () => {
+            bDel.disabled = true;
+            try {
+              if (WR.dirtyMap[sec.key]) captureDraft();
+              const act = WR.openMode ? 'wr_public_note_delete' : 'wr_note_delete';
+              await wrApi(act, { weekStart: WR.curWeek, id: n.id }, { flow: '포스트잇 삭제' });
+              WR.notes = WR.notes.filter((x) => x.id !== n.id);
+              notifyMsg('포스트잇 메모를 삭제했습니다.');
+              renderWeekly();
+            } catch (e) {
+              notifyMsg((e && e.message) || '삭제에 실패했습니다.', true);
+              bDel.disabled = false;
+            }
+          };
+          ft.append(h('span', 'grow'), bTog, bDel);
+          card.append(ft);
+        }
+        return card;
+      };
+
+      if (openSecNotes.length) {
+        const gridEl = h('div', 'wr-postits');
+        openSecNotes.forEach((n) => gridEl.append(renderNoteCard(n)));
+        pin.append(gridEl);
+      }
+
+      if (doneSecNotes.length) {
+        const rDet = h('details', 'wr-res-det');
+        rDet.append(h('summary', '', `확인 완료된 포스트잇 (${doneSecNotes.length}건)`));
+        const rGrid = h('div', 'wr-postits');
+        doneSecNotes.forEach((n) => rGrid.append(renderNoteCard(n)));
+        rDet.append(rGrid);
+        pin.append(rDet);
+      }
+
+      ed.append(pin);
+    }
 
     // Local editing state helpers -> switch muted gray to crisp dark + blue border & snapshot draft!
     const textareas = [];
@@ -1088,17 +1307,6 @@
     // --- Unified Save Handler (both [저장 · 작성완료] and [변동 없음 · 완료 처리]) ---
     const doSave = async () => {
       if (isReadOnly) return;
-      if (WR.openMode) {
-        const aIn = document.getElementById('wr-author-in');
-        const nm = (aIn ? aIn.value : WR.authorName || '').trim();
-        if (!nm) {
-          notifyMsg('오른쪽 상단 [작성자] 칸에 본인 이름을 먼저 입력해 주세요.', true);
-          if (aIn) aIn.focus();
-          return;
-        }
-        WR.authorName = nm;
-        try { localStorage.setItem('decv_wr_author', nm); } catch (_) {}
-      }
 
       bSave.disabled = true;
       bNoChange.disabled = true;
@@ -1106,7 +1314,7 @@
         const payload = {
           weekStart: WR.curWeek,
           sectionKey: sec.key,
-          authorName: WR.authorName,
+          authorName: WR.openMode ? '' : (WR.authorName || ''),
           baseVersion: sec.version,
           status: '완료',
           photos: slotDefs.length ? curPhotos : sec.photos,

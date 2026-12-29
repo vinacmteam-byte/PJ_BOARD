@@ -344,6 +344,30 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R10.2",
+      "status": "deployed",
+      "deployedAt": "2026-12-29T16:20:00+07:00",
+      "server": "CloudRun-R10.2",
+      "front": null,
+      "cache": "12291620",
+      "title": "오픈 주간보고 작성자 의무 제거 · 구역별 포스트잇 메모 추가",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "오픈 주간보고(?wr=weekly) 상단 [작성자] 입력칸 및 저장 시 이름 필수 검증 제거(익명 즉시 저장), 사이드바/상태 배지 문구 단순화"
+        },
+        {
+          "type": "feat",
+          "text": "구역별 포스트잇 메모 추가 : 질문/확인(노랑)·수정요청(분홍)·의견/참고(파랑)·답변/완료(초록) 4색 태그, 선택적 이름(비워도 됨), 확인완료/다시열기/삭제, 좌측 목록 미확인 개수 노란 배지 표시"
+        },
+        {
+          "type": "feat",
+          "text": "Supabase decv.weekly_notes 테이블(RLS 활성화) 및 공개/내부 API(wr_public_note_*, wr_note_*) 추가, 메모 조작 시 미저장 본문 초안 자동 보존"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }
