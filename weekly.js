@@ -272,7 +272,7 @@
 
     // 2-pane collaborative layout: Left section navigator + Right section editor
     const grid = h('div', 'wr-grid');
-    const nav = h('aside', 'dbox wr-nav');
+    const nav = h('div', 'dbox wr-nav');
     nav.append(h('div', 'wr-navh', '작성 섹션 (클릭하여 각자 파트 편집)'));
 
     const sec = WR.sections.find((s) => s.key === WR.selKey) || WR.sections[0];
