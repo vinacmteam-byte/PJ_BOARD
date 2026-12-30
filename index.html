@@ -1047,6 +1047,22 @@ dialog.wr-xlsdlg:not(#d-xls-dlg) .mfield-ft{flex-wrap:wrap}
 .wr-pickv{padding:10px 12px;border-radius:8px;background:var(--wr-warn-bg);font-size:17px;font-weight:600;overflow-wrap:anywhere}
 .wr-pickph{display:flex;align-items:center;justify-content:center;height:150px;border:1px solid var(--wr-line);border-radius:8px;background:var(--wr-panel);color:var(--wr-sub);overflow:hidden}
 .wr-pickph img{max-width:100%;max-height:100%;object-fit:contain}
+.wr-sname,.wr-sheet-s span{word-break:keep-all}
+.wr-revact{white-space:nowrap}
+dialog.wr-xlsdlg.wr-revdlg{width:min(1080px,calc(100vw - 20px))}
+.wr-revprev{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:160px}
+.wr-revsame{margin-top:10px}
+.wr-revact button+button{margin-left:6px}
+.wr-revtop{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px 0}
+.wr-revcard{border:1px solid var(--wr-line);border-radius:10px;padding:12px 14px;margin:0 0 12px}
+.wr-revcard-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;font-size:15px}
+.wr-revgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 18px}
+.wr-revcol{margin-top:8px;font-size:12px;font-weight:600;color:var(--wr-sub)}
+.wr-revtxt{margin-top:4px;padding:8px 10px;border-radius:8px;background:var(--wr-panel);font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.wr-revph{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+.wr-revph figure{margin:0;font-size:12px}
+.wr-revph .wr-pickph{height:96px}
+@media (max-width:640px){.wr-revgrid{grid-template-columns:minmax(0,1fr)}}
 dialog.wr-xlsdlg:not(#d-xls-dlg) .mfield-hd .icon{min-width:44px;min-height:44px}
 dialog.wr-xlsdlg.wr-pastdlg{width:min(1180px,calc(100vw - 20px))}
 .wr-pasttop{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
@@ -5240,8 +5256,8 @@ document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly_ai.js?v=12302300"></script>
-<script src="weekly.js?v=12302300"></script>
+<script src="weekly_ai.js?v=12310100"></script>
+<script src="weekly.js?v=12310100"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>

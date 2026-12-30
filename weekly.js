@@ -39,7 +39,9 @@
     authorName: '',
     dirtyMap: {}, // secKey -> true when edited in current view
     draftMap: {}, // secKey -> snap { actualText, planText | blocks, prog, photos, kpi: 바꾼 칸만 }
-    picks: {}, // secKey -> [하나만 남길 수 있는 값이 겹쳐 아직 고르지 않은 내 값 { kind: prog · photo · cap, k, label, mine }]
+    picks: {}, // secKey -> [하나만 남길 수 있는 값이 겹쳐 아직 고르지 않은 내 값 { kind: prog · photo · cap · kpi, k, label, mine }]
+    kpiSeen: {}, // secKey -> { 숫자 칸: [고치기 전에 본 값, 내가 보낸 값들] }. 서버 값이 이 가운데 없으면 그사이 다른 분이 바꾼 것이다
+    partUndo: {}, // secKey -> 이력에서 파트 하나를 되돌리기 전과 뒤의 글
     pickUndo: {}, // secKey -> [고르지 않은 쪽의 값]. [저장하기] 까지 되돌릴 수 있다
     weekMoved: false, // 이 화면을 열어 둔 사이 작성 주차가 바뀌었다
     mergeNote: {}, // secKey -> [합치면서 두 글을 모두 남긴 내 줄 { col, block, label, line, at, len }]
@@ -324,6 +326,18 @@
   }
   const hasKpi = (snap) => !!(snap && snap.kpi && Object.keys(snap.kpi).length);
 
+  const KPI_TEXT = { salesMonthLabel: '전월 이름', salesYearLabel: '누계 이름', headcountDateLabel: '인원 기준' };
+  function kpiLabel(p) {
+    const F = { mPlan: '전월 계획', mAct: '전월 실적', yPlan: '누계 계획', yAct: '누계 실적' };
+    const [g, a, b] = p.split('.');
+    const col = (WR.headcountCols || []).find((c) => c.key === b);
+    return g === 'sales' ? `${a === 'contract' ? '도급사업' : '용역 및 기타사업'} ${F[b] || b}` : g === 'headcount' ? `${a === 'ko' ? '아국인' : a === 'vn' ? '현지인' : a} ${col ? col.label : b} 인원` : KPI_TEXT[p] || p;
+  }
+  /** 숫자 칸을 고치기 시작할 때 본 값을 적어 둔다. 저장할 때 서버가 이 값과 견주어 그사이 다른 분이 바꾼 칸은 덮지 않는다 */
+  function seeKpi(key, p, v) { (WR.kpiSeen[key] = WR.kpiSeen[key] || {})[p] = [v ?? null]; }
+  /** 이 기기 기록의 숫자 칸을 되살릴 때 그때 본 값도 되살린다 */
+  function takeSeen(key, seen) { WR.kpiSeen[key] = Object.assign({}, clone(seen || {}), WR.kpiSeen[key]); }
+
   function photosOf(sec, src) {
     const slots = (schemaFor(sec.key) || {}).photoSlots || [];
     const base = Array.isArray(src) ? src : [];
@@ -592,7 +606,9 @@
   }
 
   /* ---------- 하나만 남길 수 있는 값이 겹쳤을 때: 먼저 저장된 값을 두고 글은 계속 저장한다. 내 값은 고를 때까지 따로 둔다 ---------- */
+  const kpiNow = (p) => getPath((WR.report && WR.report.commonKpi) || {}, p);
   const pickVal = (snap, x) => {
+    if (x.kind === 'kpi') { const k = (snap && snap.kpi) || {}; return String((x.k in k ? k[x.k] : kpiNow(x.k)) ?? ''); }
     if (x.kind === 'prog') return String(((snap && snap.prog) || {})[x.k] ?? '');
     const p = ((snap && snap.photos) || [])[x.k] || {};
     return x.kind === 'photo' ? p.driveFileId || '' : p.caption || '';
@@ -600,7 +616,7 @@
   const pickMine = (x) => (x.kind === 'photo' ? (x.mine || {}).driveFileId || '' : String(x.mine ?? ''));
   const pickSame = (snap, x) => {
     const [a, b] = [pickVal(snap, x), pickMine(x)];
-    return a === b || (x.kind === 'prog' && a !== '' && b !== '' && Number(a) === Number(b));
+    return a === b || ((x.kind === 'prog' || (x.kind === 'kpi' && !(x.k in KPI_TEXT))) && a !== '' && b !== '' && Number(a) === Number(b));
   };
   function addPicks(key, list) {
     if (!list.length) return;
@@ -625,6 +641,12 @@
     if (WR.picks[key]) recPut({ v: 1, id: 'pick-' + TAB_ID, kind: 'pick', week, sec: key, at: Date.now(), snap: {}, items: clone(WR.picks[key]) });
   }
   function setPickVal(snap, x) {
+    if (x.kind === 'kpi') {
+      const v = x.k in KPI_TEXT ? String(x.mine ?? '') : Number(x.mine || 0);
+      snap.kpi = Object.assign({}, snap.kpi, { [x.k]: v });
+      seeKpi(x.key, x.k, kpiNow(x.k)); // 저장된 값을 보고 골랐다
+      return;
+    }
     if (x.kind === 'prog') {
       if (!snap.prog) return;
       snap.prog[x.k] = x.mine;
@@ -642,7 +664,8 @@
     const snap = clone(currentSnap(key));
     const other = list.map((x) => Object.assign({}, x, mine ? { mine: x.kind === 'photo' ? clone(((snap.photos || [])[x.k]) || {}) : pickVal(snap, x) } : {}));
     if (mine) {
-      list.forEach((x) => setPickVal(snap, x));
+      list.forEach((x) => setPickVal(snap, Object.assign({ key }, x)));
+      snap.kpi = pruneKpi(snap.kpi);
       WR.draftMap[key] = snap;
       WR.dirtyMap[key] = true;
       WR.keepPrev[key] = true;
@@ -778,7 +801,7 @@
   /** 고르지 않은 글을 따로 남긴다 */
   function stash(key, snap, note, at, base) {
     const sec = liveSec(key);
-    recPut({ v: 1, id: 'alt-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'alt', week: reportWeek(), sec: key, baseVersion: sec ? sec.version : 0, base: base || (sec ? snapOf(sec) : null), at: at || lastInputAt[key] || Date.now(), ts: Date.now(), note: note || '', snap: clone(snap) });
+    recPut({ v: 1, id: 'alt-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'alt', week: reportWeek(), sec: key, baseVersion: sec ? sec.version : 0, base: base || (sec ? snapOf(sec) : null), at: at || lastInputAt[key] || Date.now(), ts: Date.now(), note: note || '', snap: clone(snap), kpiSeen: clone(WR.kpiSeen[key] || {}) });
   }
 
   function writeLocal(key) {
@@ -789,7 +812,7 @@
     if (!sec || !snap || !WR.dirtyMap[key]) return;
     // 원래대로 되돌려 놓았으면 수정이 없는 것으로 본다 (보내는 중이면 그대로 둔다)
     if (!queue[key] && !lastSent[key] && !hasKpi(snap) && sameBody(snap, snapOf(sec))) { clearDraft(key); return; }
-    recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(snap), sent: lastSent[key] || null });
+    recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(snap), kpiSeen: clone(WR.kpiSeen[key] || {}), sent: lastSent[key] || null });
   }
   function writeLocalAll() {
     captureCurrent();
@@ -880,7 +903,15 @@
     // 숫자표는 [저장하기] 를 누를 때만, 이 화면에서 바꾼 칸만 보낸다 (다른 구역이 고친 칸을 되돌리지 않게)
     if (full && hasKpi(snap)) {
       p.commonKpi = {};
-      Object.keys(snap.kpi).forEach((k) => setPath(p.commonKpi, k, snap.kpi[k]));
+      p.commonKpiSeen = {};
+      const seen = WR.kpiSeen[sec.key] || {};
+      Object.keys(snap.kpi).forEach((k) => {
+        setPath(p.commonKpi, k, snap.kpi[k]);
+        if (!seen[k]) seeKpi(sec.key, k, kpiNow(k));
+        const l = WR.kpiSeen[sec.key][k];
+        p.commonKpiSeen[k] = l.slice(-20);
+        if (!l.includes(snap.kpi[k])) l.push(snap.kpi[k]); // 응답이 끊겨도 내가 보낸 값은 다른 분의 값으로 보지 않는다
+      });
     }
     return p;
   }
@@ -917,8 +948,8 @@
         lastSyncAt = Date.now();
       }
       lastSent[key] = before.filter((x) => !sameAll(x.s, sent) || x.done !== full).slice(-19).concat({ s: sent, done: full, at: Date.now() });
-      if (WR.dirtyMap[key]) writeLocal(key);
       const body = buildPayload(sec, sent, full);
+      if (WR.dirtyMap[key]) writeLocal(key);
       const r = await wrApi(WR.openMode ? 'wr_public_save' : 'wr_section_save', body, { flow: '주간보고 저장', bg: !full, noReauth: !full });
       lastSyncAt = Date.now();
       delete lastSent[key];
@@ -928,12 +959,16 @@
         return { ok: true, moved: true };
       }
       if (r.commonKpi) learnKpi(r.commonKpi); // 숫자 기준을 먼저 바꿔야 그사이 되돌린 칸이 고친 것으로 남는다
+      const clash = (full && Array.isArray(r.kpiConflicts) ? r.kpiConflicts : []).filter((x) => x && sent.kpi && x.path in sent.kpi);
       adopt(key, r.section, sent, full);
       if (full && WR.draftMap[key]) {
         WR.draftMap[key].kpi = pruneKpi(WR.draftMap[key].kpi);
         writeLocal(key);
       }
-      return { ok: true, sent };
+      // 그사이 다른 분이 바꾼 숫자 칸: 먼저 저장된 값을 두고 내 값은 고르게 한다. 저장하는 동안 다시 고친 칸은 다음 저장 때 견준다
+      const kNow = (WR.draftMap[key] || {}).kpi || {};
+      addPicks(key, clash.filter((x) => !(x.path in kNow)).map((x) => ({ kind: 'kpi', k: x.path, label: kpiLabel(x.path), mine: sent.kpi[x.path] })));
+      return { ok: true, sent, clash: clash.length };
     } catch (e) {
       const kind = errKind(e);
       if (reportWeek() !== week) { delete lastSent[key]; return { ok: false, kind }; }
@@ -995,7 +1030,7 @@
     if (full) dropSentKpi(cur.kpi, sent.kpi);
     cur.kpi = pruneKpi(cur.kpi); // 이미 서버에 있는 숫자는 고친 것이 아니다
     if (sameBody(cur, sent) && !hasKpi(cur)) clearDraft(key);
-    else { recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(cur), sent: null }); }
+    else { recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(cur), kpiSeen: clone(WR.kpiSeen[key] || {}), sent: null }); }
   }
 
   const localNote = () => (localFail ? '쓰던 글은 이 화면에만 있으니 창을 닫지 마세요.' : '쓰던 글은 이 기기에 남아 있습니다.');
@@ -1049,6 +1084,7 @@
     }
     purgeAlt(week, key, pressedAt);
     delete WR.pickUndo[key];
+    delete WR.partUndo[key];
     delete WR.undo[key];
     delete WR.aiResultBySec[key];
     notifyMsg(`[${s0.name}] 저장했습니다.${tell()}`);
@@ -1080,7 +1116,7 @@
   }
   function resetDrafts() {
     [localTimers, saveTimers].forEach((t) => Object.keys(t).forEach((k) => { clearTimeout(t[k]); delete t[k]; }));
-    WR.dirtyMap = {}; WR.draftMap = {}; WR.picks = {}; WR.pickUndo = {}; WR.weekMoved = false; WR.saveErr = {}; WR.keepPrev = {};
+    WR.dirtyMap = {}; WR.draftMap = {}; WR.picks = {}; WR.pickUndo = {}; WR.weekMoved = false; WR.saveErr = {}; WR.keepPrev = {}; WR.kpiSeen = {}; WR.partUndo = {};
   }
   function hydrate() {
     lastSyncAt = Date.now();
@@ -1105,6 +1141,7 @@
       const snap = Object.assign({}, srv, clone(r.snap), { kpi: pruneKpi(r.snap.kpi) });
       if (sameBody(snap, srv) && !hasKpi(snap)) { recDel(recKey(r)); return; }
       lastInputAt[r.sec] = r.at;
+      takeSeen(r.sec, r.kpiSeen);
       placeRec(r, sec, snap, srv, !!lost);
       if (WR.dirtyMap[r.sec]) armSave(r.sec, AUTOSAVE_MS);
     });
@@ -1126,6 +1163,7 @@
     const srv = snapOf(sec);
     const now = WR.dirtyMap[key] ? clone(WR.draftMap[key]) : null;
     const snap = Object.assign({}, srv, clone(rec.snap), { kpi: pruneKpi(rec.snap.kpi) });
+    takeSeen(key, rec.kpiSeen);
     EDT = null; // 작성 칸은 아래에서 새로 그린다
     placeRec(rec, sec, snap, srv, !!findSent(rec.sent, srv));
     if (now) {
@@ -1150,6 +1188,7 @@
     stash(key, now, '바꾸기 전 내용');
     const srv = snapOf(liveSec(key));
     const old = Object.assign({}, srv, clone(alt.snap), { kpi: Object.assign({}, alt.snap.kpi, kpi) });
+    takeSeen(key, alt.kpiSeen);
     EDT = null; // 작성 칸은 아래에서 새로 그린다
     takeMerged(key, alt.baseVersion === liveSec(key).version ? { snap: old, both: [] } : Object.assign(mergeSnap(key, baseOf(key, alt), old, srv, 'mine'), { picks: [] }), srv); // 그사이 다른 분이 쓴 글은 지킨다
     lastInputAt[key] = Date.now();
@@ -2055,6 +2094,7 @@
       return w;
     }
     const v = snap ? pickVal(snap, x) : pickMine(x);
+    if (x.kind === 'kpi') return h('div', 'wr-pickv', x.k in KPI_TEXT ? v || '(비어 있음)' : Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }));
     return h('div', 'wr-pickv', x.kind === 'cap' ? v || '(설명 없음)' : v === '' ? '(없음)' : `${Number(v)}${/Pct$/.test(x.k) ? '%' : '일'}`);
   }
   function openCompareModal(key) {
@@ -2064,17 +2104,18 @@
     captureCurrent();
     const { dlg, body, ft } = openDialog('wr-cmpdlg', `비교하고 고르기 : ${sec.name}`, 'wr-xlsdlg wr-pickdlg');
     const snap = currentSnap(key);
+    const hasNum = list.some((x) => x.kind === 'kpi');
     const grid = h('div', 'wr-pickgrid');
     grid.append(h('span'), h('b', '', '내가 쓴 값'), h('b', '', '먼저 저장된 값'));
     list.forEach((x) => grid.append(h('div', 'wr-pickl', x.label), pickView(key, x, null), pickView(key, x, snap)));
-    body.append(grid, h('div', 'wr-sub', '하나만 남길 수 있는 값만 고릅니다. 글은 두 분 내용을 이미 합쳐 저장하고 있습니다. 고른 뒤에도 [저장하기]를 누르기 전에는 되돌릴 수 있습니다.'));
+    body.append(grid, h('div', 'wr-sub', '하나만 남길 수 있는 값만 고릅니다. 글은 두 분 내용을 이미 합쳐 저장하고 있습니다. ' + (hasNum ? '숫자표는 내가 쓴 값을 고른 뒤 [저장하기]를 눌러야 바뀝니다.' : '고른 뒤에도 [저장하기]를 누르기 전에는 되돌릴 수 있습니다.')));
     const done = (mine) => {
       dlg.close();
       if (WR.picks[key] !== list) return; // 그사이 값이 같아졌거나 직접 고쳤다
       applyPicks(key, list, mine);
-      notifyMsg(mine ? '내가 쓴 값으로 바꿔 저장합니다.' : '먼저 저장된 값을 그대로 둡니다.');
+      notifyMsg(mine ? (hasNum ? '내가 쓴 값으로 바꿨습니다. 숫자표는 [저장하기]를 눌러야 저장됩니다.' : '내가 쓴 값으로 바꿔 저장합니다.') : '먼저 저장된 값을 그대로 둡니다.');
     };
-    ft.append(btn('', '나중에', () => dlg.close()), btn('', '먼저 저장된 값 쓰기', () => done(false)), btn('primary', '내가 쓴 값으로 저장', () => done(true)));
+    ft.append(btn('', '나중에', () => dlg.close()), btn('', '먼저 저장된 값 쓰기', () => done(false)), btn('primary', hasNum ? '내가 쓴 값 쓰기' : '내가 쓴 값으로 저장', () => done(true)));
     dlg.showModal();
   }
 
@@ -2084,15 +2125,8 @@
     const sec = r.week === reportWeek() ? liveSec(r.sec) : null;
     const srv = sec ? snapOf(sec) : null;
     const out = [];
-    const F = { mPlan: '전월 계획', mAct: '전월 실적', yPlan: '누계 계획', yAct: '누계 실적' };
-    const T = { salesMonthLabel: '전월 이름', salesYearLabel: '누계 이름', headcountDateLabel: '인원 기준' };
     const kpi = sec ? pruneKpi(r.snap.kpi) : r.snap.kpi || {};
-    Object.keys(kpi).forEach((p) => {
-      const [g, a, b] = p.split('.');
-      const col = (WR.headcountCols || []).find((c) => c.key === b);
-      const lb = g === 'sales' ? `${a === 'contract' ? '도급사업' : '용역 및 기타사업'} ${F[b] || b}` : g === 'headcount' ? `${a === 'ko' ? '아국인' : a === 'vn' ? '현지인' : a} ${col ? col.label : b} 인원` : T[p] || p;
-      out.push(`${lb}: ${kpi[p]}`);
-    });
+    Object.keys(kpi).forEach((p) => out.push(`${kpiLabel(p)}: ${kpi[p]}`));
     const P = { elapsedDays: '경과일', totalDays: '총 공사일', elapsedPct: '경과율', progressPct: '실적 공정률', planElapsedPct: '차주 경과율', planProgressPct: '차주 공정률' };
     Object.keys(r.snap.prog || {}).forEach((k) => { if (r.snap.prog[k] !== '' && (!srv || !srv.prog || srv.prog[k] !== r.snap.prog[k])) out.push(`${P[k] || k}: ${r.snap.prog[k]}`); });
     (r.snap.photos || []).forEach((p, i) => { const q = srv && srv.photos && srv.photos[i]; if (p.caption && (!q || q.caption !== p.caption)) out.push(`사진 ${i + 1} 설명: ${p.caption}`); });
@@ -2279,6 +2313,7 @@
         ['버리기', () => { if (confirm('이 기기에 남은 내용을 버릴까요? 되돌릴 수 없습니다.')) { recDel(recKey(orphan)); refreshChrome(); } }],
       ]);
       if (WR.undo[key]) add('info', 'bring', '금주 실적을 전주 계획으로 바꿨습니다.', '', [['되돌리기', () => EDT.undoBring()]]);
+      if (WR.partUndo[key]) add('info', 'bring', `${WR.partUndo[key].label} 파트만 예전 내용으로 되돌렸습니다.`, '', [['되돌리기 취소', () => undoPart(key)]]);
       const alt = altRec(key);
       if (alt) add('info', 'none', `고르지 않은 내용이 이 기기에 있습니다${alt.note ? ` (${alt.note})` : ''}.`, '', [['되돌리기', () => swapAlt(key)], ['보기', () => openLeftoverModal(key)]]);
     }
@@ -3488,7 +3523,7 @@
     ed.append(edHead, me.alerts, me.parts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
 
     /* ---------- 매출 · 인원 숫자표 (본사기획 · 본사재무) ---------- */
-    if (schema.hasCommonKpi) ed.append(buildKpi(kpiPatch, isReadOnly, markEditing));
+    if (schema.hasCommonKpi) { const kb = buildKpi(key, kpiPatch, isReadOnly, markEditing); me.kpiPaint = kb.paint; ed.append(kb); }
 
     /* ---------- 공정률 ---------- */
     if (init.prog) {
@@ -3596,6 +3631,11 @@
         if (sel) e.ta.setSelectionRange(sel[0], sel[1]);
         e.syncText();
       });
+      if (snap.kpi && me.kpiPaint) {
+        Object.keys(kpiPatch).forEach((p) => { if (!(p in snap.kpi)) delete kpiPatch[p]; });
+        Object.assign(kpiPatch, snap.kpi);
+        me.kpiPaint();
+      }
       Object.keys(me.same).forEach((k) => { delete me.same[k]; });
       Object.assign(me.same, snap.same);
       if (init.prog && snap.prog) {
@@ -3702,10 +3742,11 @@
   }
 
   /** 매출 · 인원 숫자표: 이 화면에서 바꾼 칸만 patch 에 담는다 */
-  function buildKpi(patch, isReadOnly, onEdit) {
+  function buildKpi(key, patch, isReadOnly, onEdit) {
     const base = WR.report.commonKpi = WR.report.commonKpi || {};
     const val = (p) => (p in patch ? patch[p] : getPath(base, p));
     const set = (p, v) => {
+      if (!(p in patch)) seeKpi(key, p, getPath(base, p));
       if (!kpiUnsure(p) && kpiSame(v, getPath(base, p))) delete patch[p]; else patch[p] = v;
       onEdit();
     };
@@ -3717,8 +3758,11 @@
     det.append(sm);
     const body = h('div', 'wr-kpi-body');
     body.append(h('div', 'wr-sub', '고친 숫자는 [저장하기]를 누를 때 저장됩니다.'));
+    const all = [];
+    const calcs = [];
     const inp = (p, type, step, ph, recalc) => {
       const i = h('input');
+      all.push([p, i]);
       i.type = type; i.disabled = isReadOnly; i.dataset.fid = 'kpi:' + p;
       if (step) { i.step = step; i.inputMode = 'decimal'; }
       if (ph) i.placeholder = ph;
@@ -3766,16 +3810,17 @@
     });
     out.sum = h('tr'); st.append(out.sum);
     calcS();
+    calcs.push(calcS);
 
     const cols = WR.headcountCols || [];
     if (cols.length) {
       const ht = table(['인원 (명)', ...cols.map((c) => c.label), '계'], 'hc');
-      const cs = {}; const rs = { ko: h('td', 'mono'), vn: h('td', 'mono') }; const all = h('td', 'mono');
+      const cs = {}; const rs = { ko: h('td', 'mono'), vn: h('td', 'mono') }; const total = h('td', 'mono');
       const calcH = () => {
         const n = (r, c) => num(`headcount.${r}.${c.key}`);
         cols.forEach((c) => { cs[c.key].textContent = String(n('ko', c) + n('vn', c)); });
         const t = ['ko', 'vn'].map((r) => cols.reduce((a, c) => a + n(r, c), 0));
-        rs.ko.textContent = String(t[0]); rs.vn.textContent = String(t[1]); all.textContent = String(t[0] + t[1]);
+        rs.ko.textContent = String(t[0]); rs.vn.textContent = String(t[1]); total.textContent = String(t[0] + t[1]);
       };
       [['ko', '아국인'], ['vn', '현지인']].forEach(([r, lb]) => {
         const tr = h('tr'); tr.append(h('td', '', lb));
@@ -3785,11 +3830,17 @@
       });
       const tr = h('tr'); tr.append(h('td', '', '합계'));
       cols.forEach((c) => { cs[c.key] = h('td', 'mono'); tr.append(cs[c.key]); });
-      tr.append(all);
+      tr.append(total);
       ht.append(tr);
       calcH();
+      calcs.push(calcH);
     }
     det.append(body);
+    /** 고른 값이나 합친 값을 칸에 다시 적는다 */
+    det.paint = () => {
+      all.forEach(([p, i]) => { const v = String(val(p) ?? (p.startsWith('headcount.') ? 0 : '')); if (i.value !== v) i.value = v; });
+      calcs.forEach((f) => f());
+    };
     return det;
   }
 
@@ -4089,11 +4140,165 @@
   }
 
   /* ==================== Revision History & 1-Click Admin Rollback Modal ==================== */
+  /** 글에서 파트 하나를 예전 줄로 바꾼다. 지금 글에 없으면 예전 글에서 앞에 있던 파트 뒤에 넣는다. 다른 파트의 줄은 그대로다 */
+  function putPart(now, old, k) {
+    const L = normTxt(now).split('\n');
+    const ps = partsOf(normTxt(now));
+    const os = partsOf(normTxt(old));
+    const oi = os.findIndex((x) => x.key === k);
+    const lines = oi < 0 ? [] : os[oi].lines.slice();
+    const cur = ps.find((x) => x.key === k);
+    if (cur) {
+      if (lines.length) { // 파트 사이의 빈 줄은 지금 글의 것을 둔다
+        const tail = (a) => { let n = 0; while (n < a.length && !a[a.length - 1 - n].trim()) n++; return n; };
+        const keep = cur.lines.slice(cur.lines.length - tail(cur.lines));
+        lines.splice(lines.length - tail(lines), Infinity, ...keep);
+      }
+      L.splice(cur.at, cur.lines.length, ...lines);
+      return L.join('\n');
+    }
+    if (!lines.length) return now;
+    if (!ps.length) return lines.join('\n');
+    let at = 0;
+    for (let i = oi - 1; i >= 0; i--) {
+      const p = ps.find((x) => x.key === os[i].key);
+      if (p) { at = p.at + p.lines.length; break; }
+    }
+    L.splice(at, 0, ...lines);
+    return L.join('\n');
+  }
+  /** 예전 판과 지금 글을 파트별로 견준다. put: 그 파트만 예전 것으로 바꾼 snap 을 만든다. gone: 예전 판에는 없던 파트 */
+  function partDiffs(key, old, now) {
+    const out = [];
+    const sc = schemaFor(key) || {};
+    const twin = (a, b) => flatTxt(a) === flatTxt(b);
+    const mark = (s, k) => { s.same = Object.assign({}, s.same); if (old.same && old.same[k]) s.same[k] = true; else delete s.same[k]; };
+    if (now.blocks) {
+      (sc.blocks || []).forEach((b) => {
+        const [o, n] = [old, now].map((x) => (x.blocks || {})[b.key] || { actual: '', plan: '' });
+        out.push({ label: b.label, diff: !twin(o.actual, n.actual) || !twin(o.plan, n.plan), old: [o.actual, o.plan], now: [n.actual, n.plan], put: (s) => { s.blocks[b.key] = clone(o); mark(s, b.key); } });
+      });
+    } else {
+      const F = ['actualText', 'planText'];
+      const has = (t, k) => partsOf(normTxt(t)).some((x) => x.key === k);
+      const of = (t, k) => { const x = partsOf(normTxt(t)).find((y) => y.key === k); return x ? x.lines.join('\n').trimEnd() : ''; };
+      const keys = [...new Set([old, now].flatMap((x) => F.flatMap((f) => partsOf(normTxt(x[f])).map((y) => y.key))))];
+      keys.forEach((k) => {
+        const [o, n] = [old, now].map((x) => F.map((f) => of(x[f], k)));
+        out.push({
+          label: k || (keys.length > 1 ? '맨 앞 글' : '전체'), diff: o.some((t, i) => !twin(t, n[i])), gone: !F.some((f) => has(old[f], k)), old: o, now: n,
+          put: (s) => { F.forEach((f) => { s[f] = putPart(s[f], old[f], k); }); mark(s, k); },
+        });
+      });
+    }
+    if (now.prog && old.prog) {
+      const show = (p) => Object.keys(PROG_LB).filter((k) => sc.hasPlanProgress || !/^plan/.test(k)).map((k) => `${PROG_LB[k]}: ${p[k] === '' ? '(없음)' : Number(p[k])}`).join('\n');
+      const [o, n] = [show(old.prog), show(now.prog)];
+      out.push({ label: '공정률', diff: o !== n, old: [o], now: [n], put: (s) => { s.prog = clone(old.prog); } });
+    }
+    if (now.photos && old.photos) {
+      const sig = (l) => JSON.stringify(l.map((p) => [p.driveFileId || '', normTxt(p.caption)]));
+      out.push({ label: '현장 사진', diff: sig(old.photos) !== sig(now.photos), photos: [old.photos, now.photos], put: (s) => { s.photos = clone(old.photos); mark(s, PHOTO_PART); } });
+    }
+    return out;
+  }
+  /** 이력 한 판을 파트별로 보여 준다. 관리자는 파트 하나만 되돌릴 수 있다. 되돌린 글은 보통 저장과 같은 길로 저장하므로 다른 분이 쓰던 글과 합쳐진다 */
+  function drawRevParts(box, sec, rv, old, canRestore, back) {
+    const key = sec.key;
+    captureCurrent();
+    const list = partDiffs(key, old, currentSnap(key));
+    const dif = list.filter((x) => x.diff);
+    const eq = list.filter((x) => !x.diff);
+    const top = h('div', 'wr-revtop');
+    top.append(btn('', '이력 목록으로', back), h('b', '', `v${rv.version} · ${rv.createdAt || ''} · ${rv.savedBy || '-'}`));
+    box.replaceChildren(top);
+    if (!dif.length) box.append(h('div', 'dbox note', '지금 글과 같습니다. 되돌릴 파트가 없습니다.'));
+    dif.forEach((x) => {
+      const card = h('section', 'wr-revcard');
+      const hd = h('div', 'wr-revcard-h');
+      hd.append(h('b', '', x.label), h('span', 'grow'));
+      if (x.gone) hd.append(h('span', 'wr-sub', '이때는 없던 파트입니다'));
+      else if (canRestore) {
+        const b = btn('', '이 파트만 되돌리기', () => {
+          if (isLocked() || !liveSec(key)) return;
+          captureCurrent();
+          const was = clone(currentSnap(key));
+          const s = clone(was);
+          x.put(s);
+          useSnap(key, s);
+          WR.partUndo[key] = { label: x.label, was, now: clone(s) };
+          refreshChrome();
+          notifyMsg(`[${sec.name}] ${x.label} 파트만 v${rv.version} 내용으로 되돌렸습니다. 다른 파트는 그대로입니다.`);
+          drawRevParts(box, sec, rv, old, canRestore, back);
+        });
+        b.setAttribute('aria-label', `${x.label} 파트만 되돌리기`);
+        hd.append(b);
+      }
+      const g = h('div', 'wr-revgrid');
+      const side = (title, i) => {
+        const d = h('div');
+        d.append(h('b', 'wr-sub', title));
+        if (x.photos) {
+          const w = h('div', 'wr-revph');
+          x.photos[i].forEach((p, n) => {
+            const f = h('figure');
+            const t = h('div', 'wr-pickph');
+            if (p.driveFileId) loadSlotThumb(t, p, key, Number(p.slot ?? n)); else t.textContent = '전주 사진';
+            f.append(t, h('figcaption', '', p.caption || '(설명 없음)'));
+            w.append(f);
+          });
+          d.append(w);
+        } else {
+          const v = i ? x.now : x.old;
+          v.forEach((t, n) => {
+            if (flatTxt(x.old[n]) === flatTxt(x.now[n])) return; // 같은 칸은 아래에 한 줄로 알린다
+            if (v.length > 1) d.append(h('div', 'wr-revcol', n ? '차주 계획' : '금주 실적'));
+            const pre = h('div', 'wr-revtxt');
+            const other = new Set(normTxt((i ? x.old : x.now)[n]).split('\n').map((l) => l.trim()));
+            if (!t.trim()) pre.append(h('span', 'wr-sub', '(비어 있음)'));
+            else normTxt(t).split('\n').forEach((l) => pre.append(h('div', l.trim() && !other.has(l.trim()) ? 'wr-cmpdif' : '', l || ' ')));
+            d.append(pre);
+          });
+        }
+        return d;
+      };
+      g.append(side(`v${rv.version} 내용`, 0), side('지금 내용', 1));
+      card.append(hd, g);
+      const sameCol = x.photos || x.old.length < 2 ? [] : ['금주 실적', '차주 계획'].filter((_, n) => flatTxt(x.old[n]) === flatTxt(x.now[n]));
+      if (sameCol.length) card.append(h('div', 'wr-sub wr-revsame', `${sameCol[0]}은 지금과 같습니다.`));
+      box.append(card);
+    });
+    if (eq.length && dif.length) box.append(h('div', 'wr-sub', `지금과 같은 파트: ${eq.map((x) => x.label).join(', ')}`));
+    box.scrollIntoView({ block: 'nearest' });
+  }
+  function revPrev(t) { const td = h('td', 'note'); td.append(h('div', 'wr-revprev', (t || '(비어 있음)').replace(/\n/g, ' '))); return td; }
+  /** 만들어진 글을 작성 칸에 넣고 바로 저장한다 */
+  function useSnap(key, snap) {
+    WR.draftMap[key] = snap;
+    WR.dirtyMap[key] = true;
+    WR.keepPrev[key] = true; // 바꾸기 전 글을 서버 이력에 남긴다
+    delete WR.undo[key];
+    lastInputAt[key] = Date.now();
+    if (EDT && EDT.key === key) EDT.apply(snap);
+    writeLocal(key);
+    pushDraft(key);
+  }
+  /** 파트 되돌리기를 취소한다. 그사이 쓴 글은 지키고 그 파트만 돌려놓는다 */
+  function undoPart(key) {
+    const u = WR.partUndo[key];
+    if (!u || isLocked()) return;
+    captureCurrent();
+    const mg = mergeSnap(key, [u.now], u.was, currentSnap(key), 'mine');
+    delete WR.partUndo[key];
+    useSnap(key, Object.assign(mg.snap, { kpi: currentSnap(key).kpi || {} }));
+    refreshChrome();
+    notifyMsg(`${u.label} 파트를 되돌리기 전 글로 돌려놓았습니다.`);
+  }
   async function openRevisionsModal(weekStart, sec) {
     const canRestore = WR.isAdmin && !isLocked();
     let dlg = document.getElementById('wr-revdlg');
     if (dlg) dlg.remove();
-    dlg = h('dialog', 'wr-xlsdlg');
+    dlg = h('dialog', 'wr-xlsdlg wr-revdlg');
     dlg.id = 'wr-revdlg';
 
     const hd = h('div', 'mfield-hd');
@@ -4102,7 +4307,7 @@
     hd.append(xb);
 
     const body = h('div', 'mfield-body');
-    body.append(h('div', 'note', canRestore ? '누가 덮어썼거나 실수로 지웠을 때 직전 버전을 즉시 복구할 수 있습니다. (복구 시 현재 내용도 자동 백업됩니다)' : isLocked() ? '마감된 주차라 보기만 됩니다. 복구하려면 관리자가 먼저 마감을 해제해 주세요.' : '보기만 됩니다. 이전 내용으로 되돌리려면 관리자에게 요청해 주세요.'));
+    body.append(h('div', 'note', canRestore ? '[파트 보기]에서 잘못 고친 파트 하나만 되돌릴 수 있습니다. [이 버전 복구]는 구역 전체를 바꿉니다. 바꾸기 전 글은 이력에 남습니다.' : isLocked() ? '마감된 주차라 보기만 됩니다. 복구하려면 관리자가 먼저 마감을 해제해 주세요.' : '보기만 됩니다. 이전 내용으로 되돌리려면 관리자에게 요청해 주세요.'));
     const listBox = h('div', '', '이력을 불러오는 중...');
     body.append(listBox);
 
@@ -4127,7 +4332,19 @@
       const tb = h('tbody');
       revs.forEach((rv) => {
         const tr = h('tr');
-        const tdAct = h('td');
+        const tdAct = h('td', 'wr-revact');
+        const bSee = h('button', 'icon', '파트 보기');
+        bSee.type = 'button';
+        bSee.onclick = async () => {
+          bSee.disabled = true;
+          try {
+            const g = await api('wr_revision_get', { revisionId: rv.id }, { flow: '주간보고 이력' });
+            if (!liveSec(sec.key) || reportWeek() !== weekStart) { dlg.close(); return; }
+            drawRevParts(listBox, sec, rv, snapOf(Object.assign({}, g.section, { key: sec.key, type: sec.type })), canRestore, () => listBox.replaceChildren(tw));
+          } catch (e) { notifyMsg(errKind(e) === 'net' ? '인터넷 연결을 확인한 뒤 다시 눌러 주세요.' : '이력을 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.', true); }
+          bSee.disabled = false;
+        };
+        tdAct.append(bSee);
         if (WR.isAdmin && !isLocked()) {
           const bRest = h('button', 'icon', '이 버전 복구');
           bRest.type = 'button';
@@ -4143,6 +4360,7 @@
               delete WR.pickUndo[sec.key];
               savePicks(sec.key);
               delete WR.undo[sec.key];
+              delete WR.partUndo[sec.key];
               if (rr.section) replaceSec(sec.key, rr.section);
               notifyMsg(`[${sec.name}] v${rv.version} 버전으로 복구했습니다.`);
               dlg.close();
@@ -4159,7 +4377,7 @@
           h('td', 'mono', rv.createdAt || ''),
           h('td', '', rv.savedBy || '-'),
           h('td', 'note', rv.source === 'open' ? '오픈링크' : rv.source === 'restore_backup' ? '복구전백업' : '메인보드'),
-          h('td', 'note', (rv.actualPreview || '(비어 있음)').replace(/\n/g, ' ')),
+          revPrev(rv.actualPreview),
           tdAct
         );
         tb.append(tr);
