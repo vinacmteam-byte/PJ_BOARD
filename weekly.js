@@ -1830,7 +1830,7 @@
   /* ==================== 지난 보고 (읽기 전용, 최근 4개 주차) ==================== */
   function pastLabel(w) {
     const n = Math.round((new Date(`${reportWeek()}T00:00:00Z`) - new Date(`${w.weekStart}T00:00:00Z`)) / 604800000);
-    return n === 1 ? '지난 주차' : n === 2 ? '지지난 주차' : `${n}주 전`;
+    return `${n}주 전`;
   }
   /** 작성 칸은 그대로 두고 위에 띄운다. 구역과 주차를 바꿔 볼 수 있다. */
   function openPast(weekStart, secKey) {
@@ -2810,20 +2810,6 @@
         me.nav.push({ key: s.key, el: it, state: st, sig: '' });
       });
     });
-    if (WR.pastWeeks.length) {
-      const g = h('div', 'wr-past');
-      g.append(h('div', 'wr-nav-grp', '지난 보고'));
-      const l = h('div', 'wr-past-l');
-      WR.pastWeeks.forEach((w) => {
-        const b = h('button', 'wr-pastb');
-        b.type = 'button';
-        b.append(h('span', '', fmtMdRange(w.weekStart, w.weekEnd)), h('small', '', pastLabel(w)));
-        b.onclick = () => openPast(w.weekStart, key);
-        l.append(b);
-      });
-      g.append(l);
-      nav.append(g);
-    }
     const navWrap = h('div', 'wr-navwrap');
     const mob = h('button', 'wr-mobsw');
     mob.type = 'button';
@@ -2832,6 +2818,30 @@
     mob.append(h('b', '', sec.name), h('span', 'grow'), me.mobPill, ico('down'));
     mob.onclick = () => openSheet();
     navWrap.append(mob, nav);
+    /* 지난 보고: 구역 목록과 따로 둔 긴 단추. 휴대폰은 [도구] 안에 있다 */
+    if (WR.pastWeeks.length) {
+      const g = h('section', 'wr-past');
+      g.setAttribute('aria-label', '지난 보고');
+      g.append(h('div', 'wr-past-h', '지난 보고'));
+      WR.pastWeeks.forEach((w) => {
+        const b = h('button', 'wr-pastb');
+        b.type = 'button';
+        b.append(h('b', '', pastLabel(w)), h('span', '', fmtMdRange(w.weekStart, w.weekEnd)));
+        b.onclick = () => openPast(w.weekStart, key);
+        g.append(b);
+      });
+      navWrap.append(g);
+    }
+    /* 왼쪽은 안에서 스크롤하지 않는다. 창보다 길면 화면을 내릴 때 함께 올라가 끝까지 보인다 */
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => {
+        if (!navWrap.isConnected) { ro.disconnect(); return; }
+        const root = document.getElementById('wr-root');
+        const view = Math.min(window.innerHeight, root && root.clientHeight ? root.clientHeight : window.innerHeight);
+        navWrap.style.top = `${Math.min(12, view - navWrap.offsetHeight - 12)}px`;
+      });
+      requestAnimationFrame(() => { if (navWrap.isConnected) { ro.observe(navWrap); ro.observe(document.documentElement); } });
+    }
 
     /* ---------- 제목 · 상태 · 저장 ---------- */
     const edHead = h('div', 'wr-edh');
@@ -2847,8 +2857,8 @@
     me.chip.dataset.n = '0';
     actBox.append(me.chip, me.save, bTools, me.bSave);
     if (isReadOnly) actBox.classList.add('ro');
-    edHead.append(ttl, actBox);
     me.sub = h('div', 'wr-edsub');
+    edHead.append(ttl, me.sub, actBox);
     me.alerts = h('div', 'wr-alerts');
     me.aiBox = h('div', 'wr-aibox');
     // 안내가 화면 밖으로 나갔을 때만 제목 줄에 [확인할 것 N건] 을 보인다
@@ -2873,6 +2883,7 @@
       const act = me.parts.contains(document.activeElement) ? document.activeElement.dataset.part : null;
       const left = ps.filter((x) => x.state === 'left');
       partsN.textContent = left.length && ON_DEMAND.includes(key) ? '바뀐 것이 없다고 확인하면 엑셀에서 회색이 빠집니다.' : left.length ? `${ps.length}개 중 ${left.length}개 남음` : '모두 확인했습니다.';
+      me.parts.classList.toggle('is-long', left.length > 0 && ON_DEMAND.includes(key)); // 안내 글이 길면 제목을 한 줄로 둔다
       const items = [];
       ps.forEach((x) => {
         const li = h('li', 'wr-part s-' + x.state);
@@ -3440,7 +3451,7 @@
       }
     }
 
-    ed.append(edHead, me.sub, me.alerts, me.parts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
+    ed.append(edHead, me.alerts, me.parts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
 
     /* ---------- 매출 · 인원 숫자표 (본사기획 · 본사재무) ---------- */
     if (schema.hasCommonKpi) ed.append(buildKpi(kpiPatch, isReadOnly, markEditing));
