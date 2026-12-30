@@ -1271,6 +1271,24 @@ dialog.coach-dlg::backdrop{background:rgba(15,23,42,.55)}
 dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;border:1px solid var(--rule);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:0 16px 40px rgba(0,0,0,.28);overflow:hidden}
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
+.wr-ta-stack.has-ai .wr-ta-bg,.wr-ta-stack.has-ai .wr-ta-fg{padding-right:80px}
+.wr-ta-stack.has-ai .wr-ta-gutter{width:80px}
+.wr-gadd.wr-gai{right:36px;color:var(--wr-main);border-style:solid;font-size:12px}
+.wr-gadd.wr-gai::after{inset:-2px}
+:root[data-theme="dark"] .wr-gadd.wr-gai{color:var(--wr-mod)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .wr-gadd.wr-gai{color:var(--wr-mod)}}
+@media (max-width:900px){.wr-gadd.wr-gai{right:44px;min-width:34px}.wr-gadd.wr-gai::after{inset:-8px -2px}.wr-ta-stack.has-ai .wr-ta-bg,.wr-ta-stack.has-ai .wr-ta-fg{padding-right:84px}.wr-ta-stack.has-ai .wr-ta-gutter{width:84px}}
+.wr-ai{position:fixed;z-index:120;width:max-content;min-width:320px;max-width:min(620px,calc(100vw - 16px));border:1px solid var(--wr-edge);border-radius:8px;background:var(--surface);color:var(--ink);box-shadow:0 8px 22px rgba(18,60,86,.16);overflow:hidden;font-size:14px}
+.wr-ai[hidden]{display:none}
+.wr-ai-h{padding:8px 12px 4px;font-size:12.5px;font-weight:600;color:var(--wr-sub)}
+.wr-ai-m{padding:4px 12px 12px}
+.wr-ai-i{display:block;width:100%;min-height:40px;padding:7px 12px;border:0;border-radius:0;background:transparent;color:var(--wr-prev);font:inherit;text-align:left;white-space:normal;cursor:pointer;overflow-wrap:anywhere}
+.wr-ai-i[aria-selected="true"]{background:var(--wr-mod-bg);color:var(--ink)}
+.wr-ai-i:hover{background:var(--wr-panel);color:var(--ink)}
+.wr-ai-f{padding:7px 12px;border-top:1px solid var(--wr-line);font-size:12.5px;color:var(--wr-sub)}
+.wr-ai.is-touch{width:100vw;max-width:100vw;min-width:0;border-width:1px 0;border-radius:0}
+.wr-ai.is-touch .wr-ai-i{min-height:46px;font-size:15px}
+.wr-ai-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style>
 <link rel="stylesheet" href="design.css?v=12301400">
 <link rel="stylesheet" href="lessons.css?v=12301400">
@@ -5222,7 +5240,8 @@ document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly.js?v=12302100"></script>
+<script src="weekly_ai.js?v=12302300"></script>
+<script src="weekly.js?v=12302300"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>

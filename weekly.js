@@ -420,8 +420,21 @@
     return out;
   }
   const flatTxt = (t) => normTxt(t).split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  /** 현장 사진도 파트처럼 확인한다. 새 사진이 한 장이라도 있으면 바꾼 것으로 보고, 설명만 고친 것은 아니다 (서버 weekly_parts.js 와 같다) */
+  const PHOTO_PART = '@photo';
+  function photoPart(snap, prev) {
+    const ids = (l) => (Array.isArray(l) ? l : []).map((p) => p && p.driveFileId).filter(Boolean);
+    const old = new Set(ids(prev && prev.photos));
+    const changed = !!(prev && prev.photos) && ids(snap.photos).some((x) => !old.has(x));
+    return { key: PHOTO_PART, label: '현장 사진', state: changed ? 'changed' : snap.same && snap.same[PHOTO_PART] ? 'same' : 'left' };
+  }
   /** 파트별 상태: changed 이번 주에 고침 · same [변동 없음] 누름 · empty 빈 칸 · left 아직 */
   function partStates(key, snap) {
+    const sc = schemaFor(key) || {};
+    const list = textStates(key, snap);
+    return sc.type === 'site' && (sc.photoSlots || []).length ? list.concat(photoPart(snap, WR.prevSections[key])) : list;
+  }
+  function textStates(key, snap) {
     const sc = schemaFor(key) || {};
     const prev = WR.prevSections[key] || null;
     const st = (k, label, a, p, pa, pp) => {
@@ -1302,6 +1315,7 @@
     WR.sections = Array.isArray(d.sections) ? d.sections : [];
     WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
     WR.pastWeeks = Array.isArray(d.pastWeeks) ? d.pastWeeks : [];
+    WR.aiComplete = d.aiComplete === true;
     WR.notes = Array.isArray(d.notes) ? d.notes : [];
     if (Array.isArray(d.schema) && d.schema.length) WR.schema = d.schema;
     if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
@@ -2634,7 +2648,7 @@
     if (info.none.length || info.wip.length) xb.append(h('p', '', [info.none.length ? `미작성 ${info.none.length}곳은 전주 내용으로` : '', info.wip.length ? `파트가 남은 ${info.wip.length}곳은 저장된 내용과 전주 내용으로` : ''].filter(Boolean).join(', ') + ' 들어갑니다.'));
     if (info.over.length) xb.append(h('p', 'bad', `줄이 넘친 곳은 마지막 칸에 합쳐집니다: ${info.over.join(', ')}`));
     if (info.hidden.length) xb.append(h('p', '', `숨긴 구역 ${info.hidden.length}곳은 지금 서버에 있는 내용으로 들어갑니다.`));
-    if (WR.sections.some((s) => !overOf(s.key, snapOf(s)).length && leftParts(s.key, snapOf(s)).length)) xb.append(h('p', '', '지난주 그대로인 파트는 회색으로 표시됩니다. 고치거나 [변동 없음]을 누른 뒤 다시 받으면 원래 모양으로 나옵니다.'));
+    if (WR.sections.some((s) => !overOf(s.key, snapOf(s)).length && leftParts(s.key, snapOf(s)).some((x) => x.key !== PHOTO_PART))) xb.append(h('p', '', '지난주 그대로인 파트는 회색으로 표시됩니다. 고치거나 [변동 없음]을 누른 뒤 다시 받으면 원래 모양으로 나옵니다.'));
     xb.append(h('p', 'wr-ovm', info.none.length || info.wip.length || info.over.length || info.hidden.length ? '모두 작성하면 정본 양식 그대로 완성본을 받습니다.' : '모두 작성했습니다. 정본 양식 그대로 완성본을 받습니다.'));
     side.append(xb);
     grid.append(main, side);
@@ -3046,6 +3060,7 @@
     const markEditing = () => { if (!isReadOnly && EDT === me) touch(key, me.snap()); };
 
     /* ---------- 작성 칸 (글자 층 + 투명 입력 층) ---------- */
+    const aiOn = !!(window.WRAI && WR.aiComplete && !isReadOnly && key !== 'misc'); // 서버가 지원할 때만. 단추를 눌러야 보낸다
     const makeCell = (col, value, max, prevValue, block, blockLabel) => {
       const colLb = col === 'plan' ? '차주 계획' : '금주 실적';
       const fullLb = blockLabel ? `${blockLabel} · ${colLb}` : colLb;
@@ -3114,6 +3129,11 @@
           b.append(h('span', '', '+'));
           out.push(b);
         }
+        if (self.ai && activeLine >= 0 && spans[activeLine] && self.ai.can(activeLine)) {
+          const b = pinBtn('wr-gadd wr-gai', activeLine, spans[activeLine].offsetTop, 'AI 제안받기 (참고용). 누르면 이 구역의 이번 주와 전주 글을 외부 AI 서비스로 보냅니다.', () => self.ai.open(activeLine));
+          b.append(h('span', '', 'AI'));
+          out.push(b);
+        }
         gutter.replaceChildren(...out);
         const over = self.stat.n > max && spans[max];
         cover.hidden = !over;
@@ -3171,6 +3191,7 @@
         tag.textContent = same ? '전주 내용' : mod ? `수정 ${mod}줄` : '줄 지움';
         self.noteLabels.forEach(([nt, el]) => { el.textContent = locOf(nt, self); });
         if (self.pairSync) self.pairSync(); else syncGutter();
+        if (self.ai) self.ai.sync(); // 다른 분의 글이 들어오면 제안 자리도 다시 잡는다
       };
       self.syncText = syncText;
       self.syncGutter = syncGutter;
@@ -3210,6 +3231,19 @@
       });
       ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement === ta) return; activeLine = -1; syncGutter(); hideSelPill(); }, 160); });
 
+      if (aiOn) {
+        stack.classList.add('has-ai');
+        try { self.ai = window.WRAI.attach(ta, {
+          lineEl: lineSpan, bar: () => document.querySelector('.wr-edh-act'),
+          scroll: (dy) => { const r = document.getElementById('wr-root'); const y = r.scrollTop; r.scrollTop += dy; if (r.scrollTop === y) window.scrollBy(0, dy); },
+          ask: async ({ lineNo, now }) => {
+            const pv = block ? prevBlk(block) : { actual: prevSec ? prevSec.actualText : '', plan: prevSec ? prevSec.planText : '' };
+            const other = editors.find((e) => e.block === block && e.col !== col);
+            const r = await wrApi(WR.openMode ? 'wr_public_complete' : 'wr_complete', { weekStart: reportWeek(), sectionKey: key, col, lineNo, now, other: other ? other.ta.value : '', prevActual: pv.actual || '', prevPlan: pv.plan || '' }, { flow: 'AI 제안받기', bg: true, noReauth: true });
+            return Array.isArray(r.items) ? r.items.filter((x) => typeof x === 'string') : [];
+          },
+        }); } catch (e) { self.ai = null; console.error('AI 제안 단추를 붙이지 못했습니다:', e); } // 작성은 그대로 된다
+      }
       self.caretTop = () => { const sp = lineSpan(lineIdxFromPos(ta.value, ta.selectionStart)); return sp ? sp.getBoundingClientRect().top : null; };
       self.lineOf = (note) => resolveNoteLineIdx(note, lines);
       self.showNote = (note) => {
