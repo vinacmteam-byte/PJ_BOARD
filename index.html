@@ -573,7 +573,15 @@ body.wr-open #wr-root{display:block!important;flex:1;min-height:100vh;overflow:a
 .wr-open-bar button.wr-open-xlsx:hover:not(:disabled){background:#15803d;border-color:#4ade80}
 .wr-toast{font-size:12.5px;padding:5px 12px;border-radius:6px;background:var(--done-soft);color:var(--done);font-weight:600}
 .wr-toast.bad{background:var(--late-soft);color:var(--late)}
-.wr-grid.wr-portal{grid-template-columns:224px minmax(0,1fr);gap:14px}
+.wr-grid.wr-portal{grid-template-columns:224px minmax(0,1fr);gap:14px;align-items:stretch}
+body.wr-open .wr-wrap{max-width:none;padding:14px 20px 28px}
+@media (min-width:901px){
+  .wr-grid.wr-portal .wr-ed{min-height:calc(100vh - 96px);margin-bottom:0}
+  .wr-cols2.is-single{flex:1 1 auto;align-items:stretch}
+  .wr-cols2.is-single .wr-tafld{display:flex;flex-direction:column;min-height:0}
+  .wr-cols2.is-single .wr-ta-stack{flex:1 1 auto;display:flex;flex-direction:column}
+  .wr-cols2.is-single .wr-ta-fg{flex:1 1 auto;height:100%}
+}
 .wr-navwrap{min-width:0}
 .wr-mob-nav{display:none}
 @media (max-width:900px){
@@ -942,8 +950,8 @@ dialog.wr-xlsdlg{width:min(760px,calc(100vw - 20px));max-height:85vh;padding:0;b
 dialog.wr-xlsdlg::backdrop{background:rgba(15,23,42,.55)}
 .wr-xlsprev{max-height:42vh;overflow:auto}
 </style>
-<link rel="stylesheet" href="design.css?v=12300725">
-<link rel="stylesheet" href="lessons.css?v=12300725">
+<link rel="stylesheet" href="design.css?v=12300730">
+<link rel="stylesheet" href="lessons.css?v=12300730">
 </head>
 <body class="home">
 <div class="top">
@@ -4887,12 +4895,12 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12300725"></script>
-<script src="wizard.js?v=12300725"></script>
-<script src="lessons.js?v=12300725"></script>
-<script src="field.js?v=12300725"></script>
-<script src="search.js?v=12300725"></script>
-<script src="weekly.js?v=12300725"></script>
-<script src="coach.js?v=12300725"></script>
+<script src="design.js?v=12300730"></script>
+<script src="wizard.js?v=12300730"></script>
+<script src="lessons.js?v=12300730"></script>
+<script src="field.js?v=12300730"></script>
+<script src="search.js?v=12300730"></script>
+<script src="weekly.js?v=12300730"></script>
+<script src="coach.js?v=12300730"></script>
 </body>
 </html>

@@ -1829,20 +1829,29 @@
       };
     };
 
-    const bindPairAutoSize = (aEd, pEd, colsEl) => {
+    const bindPairAutoSize = (aEd, pEd, colsEl, isSingle) => {
       const run = () => {
         const wrRoot = document.getElementById('wr-root');
         const prevRootTop = wrRoot ? wrRoot.scrollTop : 0;
         const prevWinY = window.scrollY;
         const minH = Math.max(110, Math.min(aEd.maxLines || 6, 6) * 21 + 22);
 
+        aEd.ta.style.minHeight = '0px';
+        pEd.ta.style.minHeight = '0px';
         aEd.ta.style.height = 'auto';
         pEd.ta.style.height = 'auto';
 
         if (window.innerWidth > 800) {
           const targetH = Math.max(minH, aEd.ta.scrollHeight + 8, pEd.ta.scrollHeight + 8);
-          aEd.ta.style.height = targetH + 'px';
-          pEd.ta.style.height = targetH + 'px';
+          if (isSingle && window.innerWidth > 900) {
+            aEd.ta.style.minHeight = targetH + 'px';
+            pEd.ta.style.minHeight = targetH + 'px';
+            aEd.ta.style.height = '100%';
+            pEd.ta.style.height = '100%';
+          } else {
+            aEd.ta.style.height = targetH + 'px';
+            pEd.ta.style.height = targetH + 'px';
+          }
         } else {
           aEd.ta.style.height = Math.max(minH, aEd.ta.scrollHeight + 8) + 'px';
           pEd.ta.style.height = Math.max(minH, pEd.ta.scrollHeight + 8) + 'px';
@@ -1891,7 +1900,7 @@
         blockEditors[b.key] = { actual: aEd, plan: pEd };
       });
     } else {
-      const cols = h('div', 'wr-cols2');
+      const cols = h('div', 'wr-cols2 is-single');
       const maxL = schema.maxLines || 20;
       const aVal = draft && draft.actualText !== undefined ? draft.actualText : sec.actualText;
       const pVal = draft && draft.planText !== undefined ? draft.planText : sec.planText;
@@ -1901,7 +1910,7 @@
       const pEd = makeTaWithCounter(plnRangeLb, pVal, maxL, Math.min(Math.max(12, maxL), 18), pvPln, { targetCol: 'plan', blockKey: '', colLabel: '차주 계획' });
       cols.append(aEd.box, pEd.box);
       ed.append(cols);
-      bindPairAutoSize(aEd, pEd, cols);
+      bindPairAutoSize(aEd, pEd, cols, true);
       singleEditors = { actual: aEd, plan: pEd };
     }
 
