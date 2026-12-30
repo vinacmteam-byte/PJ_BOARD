@@ -20,6 +20,7 @@
     prevReport: null,
     sections: [],
     prevSections: {},
+    pastWeeks: [], // 지난 보고: [{ weekStart, weekEnd }] 가까운 것부터 4개까지
     notes: [],
     noteComposerOpen: false,
     noteColor: 'yellow',
@@ -38,8 +39,11 @@
     authorName: '',
     dirtyMap: {}, // secKey -> true when edited in current view
     draftMap: {}, // secKey -> snap { actualText, planText | blocks, prog, photos, kpi: 바꾼 칸만 }
-    conflict: {}, // secKey -> { current: 먼저 저장된 구역, base: 내 글의 판 번호, olds: 합칠 때 기준이 되는 글 }
-    mergeNote: {}, // secKey -> [합치면서 두 글을 모두 남긴 내 줄 { col, block, label, line }]
+    picks: {}, // secKey -> [하나만 남길 수 있는 값이 겹쳐 아직 고르지 않은 내 값 { kind: prog · photo · cap, k, label, mine }]
+    pickUndo: {}, // secKey -> [고르지 않은 쪽의 값]. [저장하기] 까지 되돌릴 수 있다
+    weekMoved: false, // 이 화면을 열어 둔 사이 작성 주차가 바뀌었다
+    mergeNote: {}, // secKey -> [합치면서 두 글을 모두 남긴 내 줄 { col, block, label, line, at, len }]
+    typed: {}, // secKey -> [저장하기] 뒤에 고친 글이 있나
     saveErr: {}, // secKey -> { kind, msg, submit }
     submitting: {},
     undo: {}, // secKey -> 전주 계획 가져오기 전 내용
@@ -254,14 +258,19 @@
 
   /* ==================== 임시 저장 · 제출 엔진 (R11) ====================
      - 고친 내용은 구역별 snap 으로 WR.draftMap 에 두고 0.5초 묶음으로 이 기기 (localStorage) 에도 적는다.
-     - 10초 멈춤 · 구역 이동 · 화면 가림 때 서버에 '작성중' 으로 보낸다. 숫자표는 제출할 때만 보낸다.
+     - 10초 멈춤 · 구역 이동 · 화면 가림 · [저장하기] 때 서버에 '작성중' 으로 보낸다. 숫자표는 [저장하기] 때만 보낸다.
+     - 저장이 구역 완료를 뜻하지 않는다. 파트 (□ 소제목 · 양식 칸) 마다 고쳤거나 [변동 없음] 을 눌렀는지로 완료를 센다 (R12).
      - 한 구역을 여러 명이 동시에 쓴다 (R11.1): 그사이 다른 분이 저장했으면 줄 단위로 자동으로 합친다. 같은 줄을 함께 고쳤으면 두 글을 모두 남기고 알린다.
-       공정률이나 사진처럼 하나만 남길 수 있는 값이 겹칠 때만 고르게 한다. 이미 제출한 구역도 여럿이 이어 쓰므로 고치면 자동 저장한다 (다시 '작성 중' 이 된다).
+       공정률이나 사진처럼 하나만 남길 수 있는 값이 겹칠 때만 고르게 한다. 고르기 전에도 글은 계속 저장한다 (R13).
+     - 20초마다, 그리고 이 화면으로 돌아올 때 새 글이 있는지 묻고, 고치고 있지 않은 구역에만 넣는다 (R13).
      - 한 구역의 요청은 enqueue 로 한 번에 하나만 나간다. 자동 저장 뒤에는 화면을 다시 그리지 않고 상태 글자만 바꾼다.
-     - 이 기기의 글은 그 구역을 제출하면 지우고, 제출하지 않은 글은 마지막 수정부터 3일 뒤 지운다 (D9 확정 2026-12-30).
+     - 이 기기의 글은 서버에 저장되면 지우고, 저장되지 않은 글은 마지막 수정부터 3일 뒤 지운다 (D9 확정 2026-12-30).
        지금 이 창에서 쓰고 있는 글은 창이 열려 있는 동안 지우지 않는다. */
   const LOCAL_MS = 500;
   const AUTOSAVE_MS = 10000;
+  const PULSE_MS = 20000;
+  /** 이 주차부터는 예전 화면이 남긴 '완료' 를 모든 파트를 확인한 것으로 보지 않는다. 서버 src/weekly_parts.js 와 같아야 한다 */
+  const PARTS_FROM = '2027-01-04';
   const COMPOSE_MAX_MS = 30000;
   const RECHECK_WEEK_MS = 10 * 60 * 1000;
   const DRAFT_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
@@ -274,7 +283,7 @@
   const queuedDraft = {};
   const localTimers = {};
   const saveTimers = {};
-  const lastSent = {}; // 결과를 못 받은 전송 [{ s: snap, done: 제출이었나, at: 보낸 때 }]. 결과를 알면 지운다
+  const lastSent = {}; // 결과를 못 받은 전송 [{ s: snap, done: [저장하기] 였나 (숫자표 포함), at: 보낸 때 }]. 결과를 알면 지운다
   /** 결과를 모르는 내 전송 가운데 서버 글과 같은 것 */
   const findSent = (list, srv) => {
     const hit = (Array.isArray(list) ? list : []).filter((x) => x && sameBody(x.s, srv));
@@ -287,6 +296,7 @@
   let composing = false;
   let renderWaiting = false;
   let lastSyncAt = 0;
+  const loadedAt = Date.now();
   let loadSeq = 0;
   let uploading = 0;
 
@@ -345,6 +355,10 @@
       };
     }
     if ((sc.photoSlots || []).length) s.photos = photosOf(sec, sec.photos);
+    s.same = {};
+    const sm = sec.extra && sec.extra.same;
+    if (sm && sm.week === reportWeek() && !sec.carriedOver) Object.keys(sm.parts || {}).forEach((k) => { s.same[k] = true; });
+    if (isDoneSec(sec) && reportWeek() < PARTS_FROM) partStates(sec.key, s).forEach((x) => { s.same[x.key] = true; }); // 예전 화면에서 제출한 구역은 모두 확인한 것으로 본다
     return s;
   }
 
@@ -361,6 +375,7 @@
       o.p = [int(p.elapsedDays), int(p.totalDays), num(p.elapsedPct), num(p.progressPct), num(p.planElapsedPct), num(p.planProgressPct)];
     }
     if (snap.photos) o.f = snap.photos.map((p) => [Number(p.slot), p.driveFileId || '', normTxt(p.caption)]);
+    o.s = Object.keys(snap.same || {}).filter((k) => snap.same[k]).map(normTxt).sort();
     return JSON.stringify(o);
   }
   const sameBody = (a, b) => !!a && !!b && canon(a) === canon(b);
@@ -383,6 +398,53 @@
     }
     return out;
   }
+  /* ---------- 파트: 서버 src/weekly_parts.js 와 같은 규칙이다. 한쪽을 고치면 다른 쪽도 고친다 ---------- */
+  const HEAD_RE = /^\s*[□■◇◆☐▣]\s*(\S.*)$/;
+  /** 글을 □ 소제목 단위로 나눈다. 첫 소제목 앞의 글은 key '' */
+  function partsOf(text) {
+    const out = [];
+    const seen = {};
+    let cur = { key: '', lines: [], at: 0 };
+    const put = () => { if (cur.key || cur.lines.some((x) => x.trim())) out.push(cur); };
+    String(text || '').replace(/\r\n/g, '\n').split('\n').forEach((ln, i) => {
+      const m = normTxt(ln).match(HEAD_RE);
+      if (m) {
+        put();
+        const t = m[1].replace(/\s+/g, ' ').trim();
+        seen['k' + t] = (seen['k' + t] || 0) + 1;
+        cur = { key: seen['k' + t] > 1 ? `${t} (${seen['k' + t]})` : t, lines: [], at: i };
+      }
+      cur.lines.push(ln);
+    });
+    put();
+    return out;
+  }
+  const flatTxt = (t) => normTxt(t).split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  /** 파트별 상태: changed 이번 주에 고침 · same [변동 없음] 누름 · empty 빈 칸 · left 아직 */
+  function partStates(key, snap) {
+    const sc = schemaFor(key) || {};
+    const prev = WR.prevSections[key] || null;
+    const st = (k, label, a, p, pa, pp) => {
+      const [fa, fp, fpa, fpp] = [a, p, pa, pp].map(flatTxt);
+      // 전주 계획을 금주 실적으로 가져오기만 한 것은 아직 고친 것으로 보지 않는다
+      const changed = prev ? fp !== fpp || (fa !== fpa && fa !== fpp) : false;
+      return { key: k, label, state: changed ? 'changed' : snap.same && snap.same[k] ? 'same' : !fa && !fp ? 'empty' : 'left' };
+    };
+    if (sc.blocks && sc.blocks.length) {
+      return sc.blocks.map((b) => {
+        const v = (snap.blocks || {})[b.key] || {};
+        const w = ((prev && prev.extra && prev.extra.blocks) || {})[b.key] || {};
+        return st(b.key, b.label, v.actual, v.plan, w.actual, w.plan);
+      });
+    }
+    const map = (t) => new Map(partsOf(t).map((x) => [x.key, x.lines.join('\n')]));
+    const [a, p, pa, pp] = [snap.actualText, snap.planText, prev && prev.actualText, prev && prev.planText].map(map);
+    const keys = [...new Set([...a.keys(), ...p.keys()])];
+    if (!keys.length) keys.push('');
+    return keys.map((k) => st(k, k || (keys.length > 1 ? '맨 앞 글' : sc.name || '전체'), a.get(k), p.get(k), pa.get(k), pp.get(k)));
+  }
+  const leftParts = (key, snap) => partStates(key, snap).filter((x) => x.state === 'left');
+
   /* ---------- 합치기: 다른 분이 먼저 저장한 글과 내 글 ---------- */
   const mLines = (t) => normTxt(t).split('\n');
   const eqLine = (a, b) => a.trimEnd() === b.trimEnd();
@@ -414,7 +476,6 @@
     const out = [];
     const isIns = (x) => x.s === x.e;
     const hit = (x, y) => (isIns(x) && isIns(y) ? x.s === y.s : x.s < y.e && y.s < x.e); // 맞닿기만 한 것은 겹친 것이 아니다
-    const apply = (lo, hi, eds) => { const r = []; let i = lo; eds.forEach((d) => { r.push(...b.slice(i, d.s), ...d.put); i = d.e; }); return r.concat(b.slice(i, hi)); };
     let i = 0;
     while (A.length || B.length) {
       const x = A[0]; const y = B[0];
@@ -426,7 +487,19 @@
           [[A, as], [B, bs]].forEach(([q, g]) => { while (q.length && q[0].s < hi) { const d = q.shift(); g.push(d); hi = Math.max(hi, d.e); more = true; } });
         }
         out.push(...b.slice(i, lo));
-        const ta = apply(lo, hi, as);
+        const covers = (g, k) => g.some((d) => d.s <= k && k < d.e);
+        const ta = []; // 먼저 저장된 글. 상대가 손대지 않은 줄이라도 내가 지우거나 바꾼 줄은 되살리지 않는다
+        let k0 = lo;
+        const keepTo = (to) => { for (; k0 < to; k0++) if (!covers(bs, k0)) ta.push(b[k0]); };
+        as.forEach((d) => { keepTo(d.s); ta.push(...d.put); k0 = d.e; });
+        keepTo(hi);
+        /** g 쪽이 새로 쓴 줄이 있던 소제목. 상대가 그 소제목을 지웠을 때만 돌려준다 (글이 다른 파트로 넘어가지 않게 소제목도 남긴다) */
+        const lostHead = (g, o) => {
+          const d = g.find((x1) => x1.put.some((z) => z.trim()));
+          if (!d) return null;
+          for (let k = Math.min(d.s, hi - 1); k >= lo; k--) if (HEAD_RE.test(b[k])) return covers(o, k) && !covers(g, k) ? b[k] : null;
+          return null;
+        };
         // 내가 쓴 줄만 덧붙인다. 다른 분이 지우거나 고친 옛 줄은 되살리지 않는다
         let add = bs.flatMap((d) => d.put);
         const same = (p, q) => p.trim() === q.trim();
@@ -435,6 +508,9 @@
         let cut = 0; // 앞머리 (같은 소제목 등) 만 겹치면 한 번만 둔다. 뒤쪽의 같은 줄은 서로 다른 파트의 글일 수 있어 남긴다
         while (cut < add.length && cut < put.length && same(add[cut], put[cut])) cut++;
         add = add.slice(cut).filter((z) => z.trim());
+        const h1 = lostHead(as, bs); const h2 = add.length ? lostHead(bs, as) : null;
+        if (h1 && !ta.some((z) => eqLine(z, h1))) ta.unshift(h1);
+        if (h2 && !ta.some((z) => eqLine(z, h2))) add.unshift(h2);
         out.push(...ta, ...add);
         if (hi > lo) both.push(...add.filter((z) => !b.slice(lo, hi).some((o) => eqLine(o, z)))); // 같은 자리에 새 줄을 넣기만 한 것은 알릴 것이 없다
         i = hi;
@@ -447,6 +523,7 @@
     }
     return out.concat(b.slice(i)).join('\n');
   }
+  const PROG_LB = { elapsedDays: '경과일', totalDays: '전체 공기', elapsedPct: '공기 경과율', progressPct: '실적 공정률', planElapsedPct: '차주 공기 경과율', planProgressPct: '차주 목표 공정률' };
   const textCols = (key) => {
     const sc = schemaFor(key) || {};
     if (!(sc.blocks && sc.blocks.length)) return [['actual', '금주 실적'], ['plan', '차주 계획']].map(([col, label]) => ({ col, block: '', label, get: (s) => (s && s[col + 'Text']) || '', set: (s, v) => { s[col + 'Text'] = v; } }));
@@ -456,53 +533,128 @@
   };
   /**
    * olds: 내 글의 기준이 될 수 있는 글 (처음 읽은 글, 응답을 못 받은 내 저장). 서버 글과 가장 가까운 것을 기준으로 삼는다.
-   * both: 두 글을 모두 남긴 줄. clash: 하나만 남길 수 있는 값이 겹친 곳 (prefer 쪽을 남긴다)
+   * both: 두 글을 모두 남긴 줄. picks: 하나만 남길 수 있는 값이 겹친 곳의 내 값 (글에는 prefer 쪽을 남긴다)
    */
   function mergeSnap(key, olds, mine, theirs, prefer) {
     const cols = textCols(key);
     const far = (o) => cols.reduce((n, c) => n + lineEdits(mLines(c.get(o)), mLines(c.get(theirs))).reduce((a, d) => a + d.e - d.s + d.put.length, 0), 0)
-      + ['prog', 'photos'].reduce((n, k) => n + (JSON.stringify(o[k] || null) === JSON.stringify(theirs[k] || null) ? 0 : 1), 0);
+      + ['prog', 'photos', 'same'].reduce((n, k) => n + (JSON.stringify(o[k] || null) === JSON.stringify(theirs[k] || null) ? 0 : 1), 0);
     const base = olds.map((o) => [far(o), o]).reduce((a, x) => (x[0] < a[0] ? x : a))[1];
     const out = clone(theirs);
-    const both = []; const clash = [];
+    const both = []; const picks = [];
     out.kpi = clone(mine.kpi || {});
+    out.same = Object.assign({}, theirs.same); // [변동 없음]: 내가 누르거나 취소한 파트만 바꾼다
+    const [bs, ms] = [base.same || {}, mine.same || {}];
+    Object.keys(Object.assign({}, bs, ms)).forEach((k) => { if (!bs[k] !== !ms[k]) { if (ms[k]) out.same[k] = true; else delete out.same[k]; } });
     cols.forEach((c) => {
       const b = [];
       c.set(out, mergeText(c.get(base), c.get(mine), c.get(theirs), b));
       b.forEach((line) => both.push({ col: c.col, block: c.block, label: c.label, line }));
     });
-    const one = (b, m, t, label) => {
+    const one = (b, m, t, pick) => {
       if (String(m ?? '') === String(t ?? '') || String(m ?? '') === String(b ?? '')) return t;
       if (String(t ?? '') === String(b ?? '')) return m;
-      if (label && !clash.includes(label)) clash.push(label);
+      if (pick) picks.push(pick);
       return prefer === 'mine' ? m : t;
     };
     if (theirs.prog && mine.prog) {
-      Object.keys(theirs.prog).forEach((k) => { out.prog[k] = one(((base.prog) || {})[k], mine.prog[k], theirs.prog[k], k === 'elapsedPct' ? '' : '공정률'); });
-      const d = Number(out.prog.elapsedDays); const t = Number(out.prog.totalDays); // 경과율은 두 값에서 자동으로 나온다
-      if (d > 0 && t > 0 && (out.prog.elapsedDays !== theirs.prog.elapsedDays || out.prog.totalDays !== theirs.prog.totalDays)) out.prog.elapsedPct = ((d / t) * 100).toFixed(2);
+      Object.keys(theirs.prog).forEach((k) => { out.prog[k] = one(((base.prog) || {})[k], mine.prog[k], theirs.prog[k], k === 'elapsedPct' ? null : { kind: 'prog', k, label: PROG_LB[k], mine: mine.prog[k] }); });
+      if (out.prog.elapsedDays !== theirs.prog.elapsedDays || out.prog.totalDays !== theirs.prog.totalDays) autoPct(out.prog);
     }
     if (theirs.photos && mine.photos) {
       out.photos = theirs.photos.map((p, i) => {
         const at = (s) => ((s && s.photos) || [])[i] || {};
-        const id = one(at(base).driveFileId || '', at(mine).driveFileId || '', p.driveFileId || '', '사진');
+        const id = one(at(base).driveFileId || '', at(mine).driveFileId || '', p.driveFileId || '', { kind: 'photo', k: i, label: `사진 ${i + 1}`, mine: at(mine) });
         const o = Object.assign({}, id === (p.driveFileId || '') ? p : at(mine));
-        o.caption = one(at(base).caption || '', at(mine).caption || '', p.caption || '', '사진 설명');
+        o.caption = one(at(base).caption || '', at(mine).caption || '', p.caption || '', { kind: 'cap', k: i, label: `사진 ${i + 1} 설명`, mine: at(mine).caption || '' });
         return o;
       });
     }
-    return { snap: out, both, clash };
+    return { snap: out, both, picks };
   }
+  /** 경과율은 경과일과 전체 공기에서 자동으로 나온다 */
+  function autoPct(prog) {
+    const d = Number(prog.elapsedDays); const t = Number(prog.totalDays);
+    if (d > 0 && t > 0) prog.elapsedPct = ((d / t) * 100).toFixed(2);
+  }
+
+  /* ---------- 하나만 남길 수 있는 값이 겹쳤을 때: 먼저 저장된 값을 두고 글은 계속 저장한다. 내 값은 고를 때까지 따로 둔다 ---------- */
+  const pickVal = (snap, x) => {
+    if (x.kind === 'prog') return String(((snap && snap.prog) || {})[x.k] ?? '');
+    const p = ((snap && snap.photos) || [])[x.k] || {};
+    return x.kind === 'photo' ? p.driveFileId || '' : p.caption || '';
+  };
+  const pickMine = (x) => (x.kind === 'photo' ? (x.mine || {}).driveFileId || '' : String(x.mine ?? ''));
+  const pickSame = (snap, x) => {
+    const [a, b] = [pickVal(snap, x), pickMine(x)];
+    return a === b || (x.kind === 'prog' && a !== '' && b !== '' && Number(a) === Number(b));
+  };
+  function addPicks(key, list) {
+    if (!list.length) return;
+    const old = (WR.picks[key] || []).filter((x) => !list.some((y) => y.kind === x.kind && y.k === x.k));
+    WR.picks[key] = old.concat(list);
+    delete WR.pickUndo[key];
+    savePicks(key);
+  }
+  /** 이미 같아졌거나 작성자가 직접 고친 값은 묻지 않는다 */
+  function dropPicks(key, gone) {
+    const list = WR.picks[key];
+    if (!list) return;
+    const keep = list.filter((x) => !gone(x));
+    if (keep.length === list.length) return;
+    if (keep.length) WR.picks[key] = keep; else delete WR.picks[key];
+    savePicks(key);
+  }
+  /** 고르지 않은 내 값도 이 기기에 적어 새로 고쳐도 남긴다 */
+  function savePicks(key) {
+    const week = reportWeek();
+    recList(week, key).forEach((r) => { if (r.kind === 'pick') recDel(recKey(r)); });
+    if (WR.picks[key]) recPut({ v: 1, id: 'pick-' + TAB_ID, kind: 'pick', week, sec: key, at: Date.now(), snap: {}, items: clone(WR.picks[key]) });
+  }
+  function setPickVal(snap, x) {
+    if (x.kind === 'prog') {
+      if (!snap.prog) return;
+      snap.prog[x.k] = x.mine;
+      if (x.k === 'elapsedDays' || x.k === 'totalDays') autoPct(snap.prog);
+      return;
+    }
+    const p = (snap.photos || [])[x.k];
+    if (!p) return;
+    if (x.kind === 'cap') p.caption = x.mine;
+    else snap.photos[x.k] = Object.assign({}, x.mine, { slot: p.slot, caption: p.caption });
+  }
+  /** 고른 값을 작성 칸에 넣고 바로 저장한다. 반대쪽 값은 [저장하기] 까지 되돌릴 수 있게 둔다 */
+  function applyPicks(key, list, mine) {
+    captureCurrent();
+    const snap = clone(currentSnap(key));
+    const other = list.map((x) => Object.assign({}, x, mine ? { mine: x.kind === 'photo' ? clone(((snap.photos || [])[x.k]) || {}) : pickVal(snap, x) } : {}));
+    if (mine) {
+      list.forEach((x) => setPickVal(snap, x));
+      WR.draftMap[key] = snap;
+      WR.dirtyMap[key] = true;
+      WR.keepPrev[key] = true;
+      lastInputAt[key] = Date.now();
+      if (EDT && EDT.key === key) EDT.apply(snap);
+      writeLocal(key);
+      pushDraft(key);
+    }
+    WR.pickUndo[key] = other;
+    delete WR.picks[key];
+    savePicks(key);
+    refreshChrome();
+  }
+  const pickNames = (list) => nameList([...new Set(list.map((x) => x.label))], 4);
   /** 기준 글이 없는 예전 기록은 이월된 전주 글을 기준으로 본다 */
   const baseOf = (key, rec) => {
     const l = [rec.base].concat((rec.sent || []).map((x) => x.s)).filter(Boolean);
-    if (!rec.base && WR.prevSections[key]) l.unshift(snapOf(Object.assign({}, WR.prevSections[key], { key })));
+    if (!rec.base && WR.prevSections[key]) l.unshift(Object.assign(snapOf(Object.assign({}, WR.prevSections[key], { key })), { same: {} }));
     return l.length ? l : [snapOf(liveSec(key))];
   };
   /** 합친 글을 작성 칸과 이 기기 기록에 넣는다. 쓰던 칸의 커서는 같은 줄에 둔다 */
   function takeMerged(key, mg, srv) {
     if (WR.undo[key]) delete WR.undo[key]; // 가져오기 되돌리기는 다른 분의 글까지 되돌리므로 남기지 않는다
     if (mg.both.length) WR.mergeNote[key] = (WR.mergeNote[key] || []).concat(mg.both);
+    addPicks(key, mg.picks || []);
     WR.keepPrev[key] = true;
     WR.draftMap[key] = mg.snap;
     WR.dirtyMap[key] = true;
@@ -511,34 +663,48 @@
     else writeLocal(key);
     refreshChrome();
   }
-  /** 합치면서 두 글을 모두 남긴 줄 가운데 아직 그대로 있는 것 */
+  /** 합치면서 두 글을 모두 남긴 줄. 그 줄을 이어서 고치면 따라가고, 줄을 지우면 알림에서 뺀다 */
   function openMergeNotes(key) {
     const list = WR.mergeNote[key];
     if (!list) return [];
     const snap = currentSnap(key);
     const cols = textCols(key);
-    const out = list.map((x) => {
+    const out = list.filter((x) => {
       const c = cols.find((y) => y.col === x.col && y.block === x.block);
-      const n = c ? mLines(c.get(snap)).findIndex((l) => eqLine(l, x.line)) : -1;
-      return n < 0 ? null : Object.assign({ no: n + 1 }, x);
-    }).filter(Boolean);
-    if (!out.length) delete WR.mergeNote[key];
+      if (!c) return false;
+      const L = mLines(c.get(snap));
+      const hits = L.map((l, i) => (eqLine(l, x.line) ? i : -1)).filter((i) => i >= 0);
+      let n = hits.length ? hits.reduce((a, i) => (Math.abs(i - (x.at || 0)) < Math.abs(a - (x.at || 0)) ? i : a)) : -1;
+      if (n < 0 && x.at != null && L.length >= x.len && (L[x.at] || '').trim()) n = x.at; // 같은 자리에서 글만 고쳤다
+      if (n < 0) return false;
+      Object.assign(x, { line: L[n], at: n, len: L.length, no: n + 1 });
+      return true;
+    });
+    if (out.length) WR.mergeNote[key] = out; else delete WR.mergeNote[key];
     return out;
   }
   const currentSnap = (key) => WR.draftMap[key] || snapOf(liveSec(key));
 
-  /** 서버 상태만 본 3종: none 미작성 · wip 작성 중 · done 제출 완료 */
+  /** 이슈가 있을 때만 쓰는 공용 구역. 현황 숫자, 남은 파트, 알림 문구에 넣지 않는다 (서버 weekly_parts.js 의 ON_DEMAND 와 같다) */
+  const ON_DEMAND = ['meetings', 'misc'];
+  const isCounted = (s) => !ON_DEMAND.includes(s.key);
+  /** 파트를 모두 확인했으면 done, 하나라도 시작했으면 wip, 아니면 none. 줄 수를 넘기면 over. 이슈가 있을 때만 쓰는 구역은 고친 것이 없으면 free, 있으면 done */
+  function stateOf(s, snap) {
+    if (overOf(s.key, snap).length) return 'over';
+    const ps = partStates(s.key, snap);
+    if (!ps.some((x) => x.state === 'left')) return 'done';
+    if (!isCounted(s)) return ps.some((x) => x.state === 'changed') ? 'done' : 'free';
+    return (s.status !== '미작성' && !s.carriedOver) || ps.some((x) => x.state === 'changed' || x.state === 'same') ? 'wip' : 'none';
+  }
+  /** 서버에 저장된 것만 본 3종: none 미작성 · wip 작성 중 (줄 수 초과 포함) · done 작성 완료 */
   function srvState(s) {
-    if (isDoneSec(s)) return 'done';
-    return s.status === '작성중' && !s.carriedOver ? 'wip' : 'none';
+    const st = stateOf(s, snapOf(s));
+    return st === 'over' ? 'wip' : st;
   }
   /** 이 화면의 수정까지 본 상태 */
-  function viewState(s) {
-    if (overOf(s.key, currentSnap(s.key)).length) return 'over';
-    return WR.dirtyMap[s.key] ? 'wip' : srvState(s);
-  }
-  const STATE_LABEL = { none: '미작성', wip: '작성 중', done: '제출 완료', over: '줄 수 초과', locked: '마감됨' };
-  const STATE_ICON = { none: 'none', wip: 'half', done: 'check', over: 'warn', locked: 'check' };
+  const viewState = (s) => stateOf(s, currentSnap(s.key));
+  const STATE_LABEL = { none: '미작성', wip: '작성 중', done: '작성 완료', over: '줄 수 초과', locked: '마감됨', free: '이슈 있을 때' };
+  const STATE_ICON = { none: 'none', wip: 'half', done: 'check', over: 'warn', locked: 'lock', free: 'none' };
 
   /* ---------- 이 기기 기록 ---------- */
   const recKey = (r) => `${DRAFT_PREFIX}${r.week}:${r.sec}:${r.id}`;
@@ -565,13 +731,17 @@
       .filter((r) => (!week || r.week === week) && (!sec || r.sec === sec))
       .sort((a, b) => b.at - a.at);
   }
-  /** 제출하지 않은 글: 마지막 수정부터 3일이 지나면 지운다 (이 창에서 쓰거나 남긴 글은 창을 닫을 때까지 제외) */
+  /** 서버에 저장되지 않은 글: 마지막 수정부터 3일이 지나면 지운다 (이 창에서 쓰거나 남긴 글은 창을 닫을 때까지 제외) */
   function purgeOld() {
     recList().forEach((r) => { if (!memRecs.has(recKey(r)) && !(Date.now() - Number(r.at) < DRAFT_KEEP_MS)) recDel(recKey(r)); });
   }
-  /** 제출한 구역: 제출을 누르기 전에 남은 글을 지운다. 이 창에서 그 뒤에 더 쓴 글은 adopt 가 따로 남긴다 */
-  function purgeSubmitted(week, key, before) {
-    recList(week, key).forEach((r) => { if (r.id !== TAB_ID && !(Number(r.at) > before)) recDel(recKey(r)); });
+  /** 저장이 끝난 것과 같은 글은 이 기기에서 지운다. 저장되지 않은 다른 글은 3일까지 남긴다 */
+  function purgeSaved(week, key, snap) {
+    recList(week, key).forEach((x) => { if (x.id !== TAB_ID && x.kind !== 'pick' && sameBody(x.snap, snap) && !hasKpi(x.snap)) recDel(recKey(x)); });
+  }
+  /** [저장하기] 를 눌러 저장했으면 그 전에 고르지 않은 글은 지운다. 다른 창에서 쓰다 만 글은 남긴다 */
+  function purgeAlt(week, key, before) {
+    recList(week, key).forEach((x) => { if (x.kind === 'alt' && !(Number(x.ts || x.at) > before)) recDel(recKey(x)); });
   }
   const ownKey = (week, sec) => recKey({ week, sec, id: TAB_ID });
   /** 지금 쓰는 글 말고 이 기기에 남아 있는 글 */
@@ -579,6 +749,7 @@
     const week = reportWeek();
     const sec = liveSec(key);
     return recList('', key).filter((r) => {
+      if (r.kind === 'pick') return false;
       if (r.week === week && r.id === TAB_ID && WR.dirtyMap[key]) return false;
       if (r.week !== week || !sec) return true;
       return !(sameBody(r.snap, snapOf(sec)) && !Object.keys(pruneKpi(r.snap.kpi)).length);
@@ -603,9 +774,9 @@
     const sec = liveSec(key);
     const snap = WR.draftMap[key];
     if (!sec || !snap || !WR.dirtyMap[key]) return;
-    // 원래대로 되돌려 놓았으면 수정이 없는 것으로 본다 (보내는 중이거나 충돌이면 그대로 둔다)
-    if (!queue[key] && !WR.conflict[key] && !lastSent[key] && !hasKpi(snap) && sameBody(snap, snapOf(sec))) { clearDraft(key); return; }
-    recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: WR.conflict[key] ? WR.conflict[key].base : sec.version, base: WR.conflict[key] ? WR.conflict[key].olds[0] : snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(snap), sent: lastSent[key] || null });
+    // 원래대로 되돌려 놓았으면 수정이 없는 것으로 본다 (보내는 중이면 그대로 둔다)
+    if (!queue[key] && !lastSent[key] && !hasKpi(snap) && sameBody(snap, snapOf(sec))) { clearDraft(key); return; }
+    recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(snap), sent: lastSent[key] || null });
   }
   function writeLocalAll() {
     captureCurrent();
@@ -625,8 +796,11 @@
   }
 
   /** 고친 내용이 생겼을 때 한 곳에서 부른다 */
-  function touch(key, snap) {
+  function touch(key, snap, quiet) {
     if (isLocked()) return;
+    if (!quiet) WR.typed[key] = true; // 저장한 뒤 맞춤법을 볼 글이 있다
+    const was = currentSnap(key);
+    dropPicks(key, (x) => pickVal(was, x) !== pickVal(snap, x)); // 겹친 값을 직접 고쳤으면 고른 것이다
     WR.draftMap[key] = snap;
     WR.dirtyMap[key] = true;
     lastInputAt[key] = Date.now();
@@ -645,7 +819,7 @@
   }
   function canPush(key) {
     const sec = liveSec(key);
-    return !!(sec && WR.dirtyMap[key] && WR.draftMap[key] && !isLocked() && !WR.conflict[key]
+    return !!(sec && WR.dirtyMap[key] && WR.draftMap[key] && !isLocked()
       && !(WR.saveErr[key] && (WR.saveErr[key].kind === 'locked' || WR.saveErr[key].kind === 'week'))
       && (lastSent[key] || !sameBody(WR.draftMap[key], snapOf(sec)))); // 결과를 모르는 전송이 있으면 원래 글이라도 다시 보낸다
   }
@@ -665,32 +839,33 @@
     clearTimeout(saveTimers[key]); delete saveTimers[key];
     queuedDraft[key] = enqueue(key, () => {
       delete queuedDraft[key];
-      return canPush(key) ? pushOnce(key, '작성중') : { ok: false };
+      return canPush(key) ? pushOnce(key, false) : { ok: false };
     });
     refreshChrome();
     return queuedDraft[key];
   }
 
-  function buildPayload(sec, snap, status) {
+  function buildPayload(sec, snap, full) {
     const sc = schemaFor(sec.key) || {};
     const p = {
       weekStart: reportWeek(),
       sectionKey: sec.key,
       authorName: WR.openMode ? '' : (WR.authorName || ''),
       baseVersion: sec.version,
-      status,
+      status: '작성중', // 저장은 구역 완료를 뜻하지 않는다
       photos: snap.photos ? snap.photos : sec.photos,
     };
-    if (WR.keepPrev[sec.key]) p.keepPrev = true; // 충돌에서 다른 분의 글을 덮는다: 서버 이력에 남긴다
-    if (snap.blocks) p.extra = { blocks: snap.blocks };
+    if (full || WR.keepPrev[sec.key]) p.keepPrev = true; // [저장하기] 와 다른 분의 글과 합치는 저장은 바로 앞 내용을 서버 이력에 남긴다
+    p.extra = { same: { week: reportWeek(), parts: Object.assign({}, snap.same) } };
+    if (snap.blocks) p.extra.blocks = snap.blocks;
     else { p.actualText = snap.actualText; p.planText = snap.planText; }
     if (snap.prog) {
       const n = (v) => (v === '' || v == null ? null : Number(v));
       ['elapsedDays', 'totalDays', 'elapsedPct', 'progressPct'].forEach((k) => { p[k] = n(snap.prog[k]); });
       if (sc.hasPlanProgress) ['planElapsedPct', 'planProgressPct'].forEach((k) => { p[k] = n(snap.prog[k]); });
     }
-    // 숫자표는 제출할 때만, 이 화면에서 바꾼 칸만 보낸다 (다른 구역이 고친 칸을 되돌리지 않게)
-    if (status === '완료' && hasKpi(snap)) {
+    // 숫자표는 [저장하기] 를 누를 때만, 이 화면에서 바꾼 칸만 보낸다 (다른 구역이 고친 칸을 되돌리지 않게)
+    if (full && hasKpi(snap)) {
       p.commonKpi = {};
       Object.keys(snap.kpi).forEach((k) => setPath(p.commonKpi, k, snap.kpi[k]));
     }
@@ -708,16 +883,17 @@
     return 'server';
   }
 
-  async function pushOnce(key, status, tries) {
+  /** full: [저장하기] 를 눌렀다 (숫자표까지 보낸다). 아니면 자동 저장 */
+  async function pushOnce(key, full, tries) {
     const n = (tries || 0) + 1; // 여러 명이 잇달아 저장하면 합치고 다시 보내기를 되풀이한다
     const week = reportWeek();
     const sec = liveSec(key);
     const sent = clone(currentSnap(key));
     const before = lastSent[key] || [];
     const setErr = (kind, msg) => {
-      WR.saveErr[key] = { kind, msg: msg || '', submit: status === '완료' };
+      WR.saveErr[key] = { kind, msg: msg || '', submit: full };
       if (WR.dirtyMap[key]) writeLocal(key);
-      if (kind === 'net' && status !== '완료' && (retryCnt[key] = (retryCnt[key] || 0) + 1) <= 5) armSave(key, 30000);
+      if (kind === 'net' && !full && (retryCnt[key] = (retryCnt[key] || 0) + 1) <= 5) armSave(key, 30000);
       return { ok: false, kind, msg };
     };
     try {
@@ -727,20 +903,20 @@
         if (!g.report || g.report.weekStart !== week) return setErr('week');
         lastSyncAt = Date.now();
       }
-      lastSent[key] = before.filter((x) => !sameAll(x.s, sent) || x.done !== (status === '완료')).slice(-19).concat({ s: sent, done: status === '완료', at: Date.now() });
+      lastSent[key] = before.filter((x) => !sameAll(x.s, sent) || x.done !== full).slice(-19).concat({ s: sent, done: full, at: Date.now() });
       if (WR.dirtyMap[key]) writeLocal(key);
-      const body = buildPayload(sec, sent, status);
-      const r = await wrApi(WR.openMode ? 'wr_public_save' : 'wr_section_save', body, { flow: '주간보고 저장', bg: status !== '완료', noReauth: status !== '완료' });
+      const body = buildPayload(sec, sent, full);
+      const r = await wrApi(WR.openMode ? 'wr_public_save' : 'wr_section_save', body, { flow: '주간보고 저장', bg: !full, noReauth: !full });
       lastSyncAt = Date.now();
       delete lastSent[key];
       if (reportWeek() !== week) { // 저장하는 동안 다른 주차로 옮겼다
         const own = memRecs.get(ownKey(week, key));
-        if (own && sameBody(own.snap, sent) && (status === '완료' || !hasKpi(own.snap))) recDel(ownKey(week, key));
+        if (own && sameBody(own.snap, sent) && (full || !hasKpi(own.snap))) recDel(ownKey(week, key));
         return { ok: true, moved: true };
       }
       if (r.commonKpi) learnKpi(r.commonKpi); // 숫자 기준을 먼저 바꿔야 그사이 되돌린 칸이 고친 것으로 남는다
-      adopt(key, r.section, sent, status);
-      if (status === '완료' && WR.draftMap[key]) {
+      adopt(key, r.section, sent, full);
+      if (full && WR.draftMap[key]) {
         WR.draftMap[key].kpi = pruneKpi(WR.draftMap[key].kpi);
         writeLocal(key);
       }
@@ -755,14 +931,14 @@
         const cur = e.resp && e.resp.current;
         if (!cur) return setErr('server');
         const curSnap = snapOf(cur);
+        if (e.resp.commonKpi) learnKpi(e.resp.commonKpi); // 응답을 못 받은 숫자 저장이 들어갔는지 서버 값으로 안다
         if (n > 12) return setErr('server');
         // 응답만 못 받은 내 저장이거나 같은 글이면 그 판 위에서 이어 간다
         const mineSent = findSent(before, curSnap);
         if (sameBody(curSnap, sent) || mineSent) {
           replaceSec(key, cur);
-          if (isDoneSec(cur) && mineSent && mineSent.done) confirmLost(key, week, mineSent);
-          if (status !== '완료' && sameBody(curSnap, sent)) { adopt(key, cur, sent, status); return { ok: true, sent }; }
-          return pushOnce(key, status, n);
+          if ((!full || !hasKpi(sent)) && sameBody(curSnap, sent)) { adopt(key, cur, sent, full); return { ok: true, sent }; }
+          return pushOnce(key, full, n);
         }
         // 다른 분이 먼저 저장했다: 한글 조합이 끝나기를 기다려 합친다
         for (let i = 0; composing && EDT && EDT.key === key && i < 300; i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -772,56 +948,38 @@
         const olds = [snapOf(sec)].concat(before.map((x) => x.s));
         const mg = mergeSnap(key, olds, WR.draftMap[key] || sent, curSnap, 'theirs');
         delete WR.saveErr[key];
-        if (mg.clash.length) {
-          WR.conflict[key] = { current: cur, base: sec.version, olds, clash: mg.clash };
-          if (!WR.dirtyMap[key]) { WR.draftMap[key] = sent; WR.dirtyMap[key] = true; }
-          writeLocal(key);
-          return { ok: false, kind };
-        }
         replaceSec(key, cur);
         takeMerged(key, mg, curSnap);
-        if (!WR.dirtyMap[key] && (status !== '완료' || isDoneSec(cur))) return { ok: true, sent: curSnap };
-        if (status === '완료' && overOf(key, currentSnap(key)).length) { // 합치니 줄 수가 넘었다: 글은 임시 저장해 두고 제출은 멈춘다
-          await pushOnce(key, '작성중', n);
-          return { ok: false, kind: 'over' };
-        }
-        return pushOnce(key, status, n);
+        if (!WR.dirtyMap[key]) return { ok: true, sent: curSnap };
+        return pushOnce(key, full, n);
       }
       return setErr(kind, (e && e.message) || '');
     }
   }
-  function learnKpi(k) { if (WR.report) WR.report.commonKpi = Object.assign(WR.report.commonKpi || {}, k); }
-  /** 응답만 끊긴 제출이 서버에 들어간 것을 알았을 때: 제출 뒤 정리를 여기서 한다 */
-  function confirmLost(key, week, x) {
-    const s = x.s;
-    if (EDT && EDT.key === key && EDT.kpiSent) EDT.kpiSent(s.kpi);
-    if (WR.draftMap[key]) dropSentKpi(WR.draftMap[key].kpi, s.kpi);
-    if (hasKpi(s) && WR.report) {
-      if (!WR.report.commonKpi) WR.report.commonKpi = {};
-      Object.keys(s.kpi).forEach((p) => setPath(WR.report.commonKpi, p, s.kpi[p]));
-      if (WR.draftMap[key]) WR.draftMap[key].kpi = pruneKpi(WR.draftMap[key].kpi);
-    }
-    purgeSubmitted(week, key, x.at);
-    if (!WR.draftMap[key] || sameBody(WR.draftMap[key], s)) { delete WR.undo[key]; delete WR.aiResultBySec[key]; } // 제출 뒤 다시 가져온 것이면 되돌리기를 남긴다
+  function learnKpi(k) {
+    if (!WR.report) return;
+    WR.report.commonKpi = Object.assign(WR.report.commonKpi || {}, k);
+    if (EDT && EDT.kpiPrune) EDT.kpiPrune(); // 서버에 들어간 숫자를 고친 것으로 남겨 두면 나중에 다른 분의 숫자를 덮는다
   }
   function replaceSec(key, sec) {
     const i = WR.sections.findIndex((x) => x.key === key);
     if (i >= 0 && sec) WR.sections[i] = sec;
   }
-  /** 제출이 끝난 숫자 칸을 고친 목록에서 뺀다. 서버가 반올림하거나 다듬어 값이 조금 달라도 끝난 것이다 */
+  /** 저장이 끝난 숫자 칸을 고친 목록에서 뺀다. 서버가 반올림하거나 다듬어 값이 조금 달라도 끝난 것이다 */
   function dropSentKpi(patch, sentKpi) {
     Object.keys(sentKpi || {}).forEach((p) => { if (patch && p in patch && kpiSame(patch[p], sentKpi[p])) delete patch[p]; });
   }
-  function adopt(key, sec, sent, status) {
-    if (status === '완료' && EDT && EDT.key === key && EDT.kpiSent) EDT.kpiSent(sent.kpi);
+  function adopt(key, sec, sent, full) {
+    if (full && EDT && EDT.key === key && EDT.kpiSent) EDT.kpiSent(sent.kpi);
     captureCurrent();
     replaceSec(key, sec);
     delete WR.keepPrev[key];
     delete WR.saveErr[key];
     retryCnt[key] = 0;
     const cur = WR.draftMap[key];
+    purgeSaved(reportWeek(), key, sent);
     if (!cur) return;
-    if (status === '완료') dropSentKpi(cur.kpi, sent.kpi);
+    if (full) dropSentKpi(cur.kpi, sent.kpi);
     cur.kpi = pruneKpi(cur.kpi); // 이미 서버에 있는 숫자는 고친 것이 아니다
     if (sameBody(cur, sent) && !hasKpi(cur)) clearDraft(key);
     else { recPut({ v: 1, id: TAB_ID, kind: 'draft', week: reportWeek(), sec: key, baseVersion: sec.version, base: snapOf(sec), at: lastInputAt[key] || Date.now(), snap: clone(cur), sent: null }); }
@@ -829,61 +987,58 @@
 
   const localNote = () => (localFail ? '쓰던 글은 이 화면에만 있으니 창을 닫지 마세요.' : '쓰던 글은 이 기기에 남아 있습니다.');
   function errText(err) {
-    const again = err.submit ? '[제출하기]를' : '[다시 저장]을';
-    if (err.kind === 'net') return ['서버에 연결하지 못했습니다.', `${localNote()} ${err.submit ? '연결을 확인한 뒤 [제출하기]를 다시 눌러 주세요.' : '연결되면 자동으로 다시 저장합니다. 제출은 연결된 뒤에 하실 수 있습니다.'}`];
-    if (err.kind === 'locked') return ['취합이 마감되어 저장하지 못했습니다.', `${localNote()} 꼭 넣어야 하면 취합자에게 마감 해제를 요청하고, 해제된 뒤 [${err.submit ? '다시 제출' : '다시 저장'}]을 눌러 주세요.`];
+    const again = err.submit ? '[저장하기]를' : '[다시 저장]을';
+    if (err.kind === 'net') return ['서버에 연결하지 못했습니다.', `${localNote()} ${err.submit ? '연결을 확인한 뒤 [저장하기]를 다시 눌러 주세요.' : '연결되면 자동으로 다시 저장합니다.'}`];
+    if (err.kind === 'locked') return ['취합이 마감되어 저장하지 못했습니다.', `${localNote()} 꼭 넣어야 하면 취합자에게 마감 해제를 요청하고, 해제된 뒤 [다시 저장]을 눌러 주세요.`];
     if (err.kind === 'week') return ['작성 주차가 바뀌어 저장하지 않았습니다.', `${localNote()} 더보기의 [새로 고침]을 누르면 지금 주차가 열립니다.`];
     if (err.kind === 'auth') return ['로그인이 끝나 저장하지 못했습니다.', `${localNote()} 다시 로그인한 뒤 ${again} 눌러 주세요.`];
-    if (err.kind === 'bad') return ['제출하지 못했습니다.', `${err.msg || '입력한 내용을 확인해 주세요.'} ${localNote()}`];
+    if (err.kind === 'bad') return ['저장하지 못했습니다.', `${err.msg || '입력한 내용을 확인해 주세요.'} ${localNote()}`];
     return ['서버 문제로 저장하지 못했습니다.', `${localNote()} ${again} 누르시고, 계속 안 되면 취합자에게 알려 주세요.`];
   }
+  const nameList = (arr, max) => (arr.length > max ? `${arr.slice(0, max).join(', ')} 외 ${arr.length - max}개` : arr.join(', '));
 
-  async function submitSection(key, opts) {
+  async function saveSection(key, opts) {
     const o = opts || {};
     if (WR.submitting[key] || isLocked()) return;
-    if (uploading) { notifyMsg('사진을 올리는 중입니다. 다 올라간 뒤 [제출하기]를 눌러 주세요.', true); return; }
+    if (uploading) { notifyMsg('사진을 올리는 중입니다. 다 올라간 뒤 [저장하기]를 눌러 주세요.', true); return; }
     captureCurrent();
-    if (o.noChange && WR.dirtyMap[key]) return; // 고친 내용이 있으면 "변동 없음" 으로 보내지 않는다
     const s0 = liveSec(key);
-    if (WR.conflict[key]) {
-      notifyMsg(`${WR.conflict[key].clash.join(', ')} 값을 다른 분과 함께 고쳤습니다. [비교하고 고르기]에서 하나를 고른 뒤 제출해 주세요.`, true);
-      const b = document.getElementById('wr-cmpbtn');
-      if (b) b.focus();
-      return;
-    }
-    const over = overOf(key, currentSnap(key));
-    if (over.length) { notifyMsg(`${over[0].label}이 ${over[0].n - over[0].max}줄 넘어 제출할 수 없습니다.`, true); refreshChrome(); return; }
-    const other = orphanDraft(key); // 제출하면 이 구역의 남은 글도 지워지므로 (D9) 먼저 묻는다
-    if (other && !confirm(`이 기기에 ${fmtMs(other.at)}에 쓰던 다른 글이 있습니다. 지금 제출하면 그 글은 지워집니다. 제출할까요?\n필요한 글이면 [취소]를 누르고 [이어서 쓰기]를 먼저 눌러 주세요.`)) return;
-    const hadChanges = !!WR.dirtyMap[key] || s0.status === '작성중';
+    const tell = () => {
+      const lf = leftParts(key, currentSnap(key));
+      const ov = overOf(key, currentSnap(key))[0];
+      if (WR.picks[key]) return ` 다른 분과 겹친 값이 있습니다: ${pickNames(WR.picks[key])}. [비교하고 고르기]에서 골라 주세요.`;
+      if (ov) return ` ${ov.label}이 ${ov.n - ov.max}줄 넘었으니 줄여 주세요.`;
+      return lf.length && isCounted(s0) ? ` 아직 확인하지 않은 파트: ${nameList(lf.map((x) => x.label), 3)}` : isCounted(s0) ? ' 모든 파트를 확인했습니다.' : '';
+    };
+    if (!WR.dirtyMap[key] && !queue[key]) { notifyMsg(`[${s0.name}] ${s0.status === '미작성' || s0.carriedOver ? '고친 내용이 없습니다.' : '이미 저장되어 있습니다.'}${tell()}`); return; }
     const week = reportWeek();
     const pressedAt = Date.now();
     WR.submitting[key] = true;
+    delete WR.saveErr[key];
     clearTimeout(saveTimers[key]); delete saveTimers[key];
     refreshChrome();
     const res = await enqueue(key, () => {
-      if (WR.conflict[key]) return { ok: false, kind: 'stale' };
-      if (reportWeek() !== week || overOf(key, currentSnap(key)).length) return { ok: false, kind: 'skip' };
-      return pushOnce(key, '완료');
+      if (reportWeek() !== week) return { ok: false, kind: 'skip' };
+      captureCurrent();
+      return WR.dirtyMap[key] ? pushOnce(key, true) : { ok: true, sent: clone(currentSnap(key)) }; // 앞선 자동 저장이 이미 보냈다
     });
     delete WR.submitting[key];
     if (reportWeek() !== week) { // 결과가 오기 전에 다른 주차로 옮겼다
       const at = `[${fmtMdRange(week, addDays(week, 4))} ${s0.name}]`;
-      if (res.ok) { purgeSubmitted(week, key, pressedAt); notifyMsg(`${at} 제출했습니다.`); }
-      else notifyMsg(`${at} 제출하지 못했습니다. ${localNote()} 그 주차로 돌아가 다시 제출해 주세요.`, true);
+      if (res.ok) notifyMsg(`${at} 저장했습니다.`);
+      else notifyMsg(`${at} 저장하지 못했습니다. ${localNote()} 그 주차로 돌아가 다시 저장해 주세요.`, true);
       return;
     }
     if (!res.ok) {
-      if (res.kind === 'stale') notifyMsg('같은 값을 다른 분과 함께 고쳐 제출을 멈췄습니다. 쓰던 글은 그대로 있습니다. [비교하고 고르기]를 눌러 주세요.', true);
-      else if (res.kind === 'over') notifyMsg('다른 분이 저장한 글과 합치니 줄 수가 넘어 제출하지 못했습니다. 합친 글은 임시 저장했습니다. 줄을 줄인 뒤 다시 제출해 주세요.', true);
-      else if (WR.saveErr[key]) notifyMsg(errText(WR.saveErr[key]).join(' '), true);
+      if (WR.saveErr[key]) notifyMsg(errText(WR.saveErr[key]).join(' '), true);
       refreshChrome();
       return;
     }
-    purgeSubmitted(week, key, pressedAt);
+    purgeAlt(week, key, pressedAt);
+    delete WR.pickUndo[key];
     delete WR.undo[key];
     delete WR.aiResultBySec[key];
-    notifyMsg(WR.dirtyMap[key] ? `[${s0.name}] 제출했습니다. 그 뒤에 고친 내용은 자동으로 저장됩니다.` : `[${s0.name}] 제출했습니다.`);
+    notifyMsg(`[${s0.name}] 저장했습니다.${tell()}`);
     if (!WR.openMode) {
       api('wr_list', {}, { flow: '주간보고 목록', bg: true }).then((lr) => {
         if (lr && Array.isArray(lr.weeks)) WR.weeks = lr.weeks;
@@ -891,7 +1046,16 @@
       }).catch(() => {});
     }
     softRender();
-    if (hadChanges && !o.noChange && !o.skipAutoProofread) autoProofread(key, res.sent, week);
+    if (WR.typed[key] && !o.skipAutoProofread) autoProofread(key, res.sent, week);
+    delete WR.typed[key];
+  }
+  /** 파트의 [변동 없음] 을 누르거나 취소한다. 바로 저장한다 */
+  function markSame(key, partKeys, on) {
+    if (isLocked() || !EDT || EDT.key !== key) return;
+    partKeys.forEach((k) => { if (on) EDT.same[k] = true; else delete EDT.same[k]; });
+    touch(key, EDT.snap(), true);
+    writeLocal(key);
+    pushDraft(key);
   }
 
   /* ---------- 다시 읽기 전 저장 · 읽은 뒤 되살리기 ---------- */
@@ -903,20 +1067,24 @@
   }
   function resetDrafts() {
     [localTimers, saveTimers].forEach((t) => Object.keys(t).forEach((k) => { clearTimeout(t[k]); delete t[k]; }));
-    WR.dirtyMap = {}; WR.draftMap = {}; WR.conflict = {}; WR.saveErr = {}; WR.keepPrev = {};
+    WR.dirtyMap = {}; WR.draftMap = {}; WR.picks = {}; WR.pickUndo = {}; WR.weekMoved = false; WR.saveErr = {}; WR.keepPrev = {};
   }
   function hydrate() {
     lastSyncAt = Date.now();
     purgeOld();
     const week = reportWeek();
     if (!week || isLocked()) return;
-    // 응답만 끊긴 제출이 들어가 있으면 제출 뒤 정리를 한다 (브라우저를 새로 고치면 앞 창의 기록으로 남아 있다)
+    recList(week).filter((r) => r.kind === 'pick' && liveSec(r.sec) && !WR.picks[r.sec]).forEach((r) => {
+      const left = (r.items || []).filter((x) => !pickSame(currentSnap(r.sec), x));
+      if (left.length) WR.picks[r.sec] = left; else recDel(recKey(r));
+    });
+    // 응답만 끊긴 저장이 들어가 있으면 그 글을 지운다 (브라우저를 새로 고치면 앞 창의 기록으로 남아 있다)
     recList(week).forEach((r) => {
       const sec = r.sent && liveSec(r.sec);
-      const lost = sec && isDoneSec(sec) ? findSent(r.sent, snapOf(sec)) : null;
-      if (lost && lost.done) purgeSubmitted(week, r.sec, lost.at);
+      const lost = sec ? findSent(r.sent, snapOf(sec)) : null;
+      if (lost && !(Number(r.at) > lost.at) && !Object.keys(pruneKpi(r.snap.kpi)).length) recDel(recKey(r));
     });
-    [...memRecs.values()].filter((r) => r.week === week && r.id === TAB_ID).forEach((r) => {
+    [...memRecs.values()].filter((r) => r.week === week && r.id === TAB_ID && r.kind === 'draft').forEach((r) => {
       const sec = liveSec(r.sec);
       if (!sec) return;
       const srv = snapOf(sec);
@@ -925,7 +1093,7 @@
       if (sameBody(snap, srv) && !hasKpi(snap)) { recDel(recKey(r)); return; }
       lastInputAt[r.sec] = r.at;
       placeRec(r, sec, snap, srv, !!lost);
-      if (WR.dirtyMap[r.sec] && !WR.conflict[r.sec]) armSave(r.sec, AUTOSAVE_MS);
+      if (WR.dirtyMap[r.sec]) armSave(r.sec, AUTOSAVE_MS);
     });
   }
   /** 이 기기 기록을 지금 서버 글 위에 올린다. 그사이 다른 분이 저장했으면 합친다 */
@@ -934,47 +1102,31 @@
     WR.draftMap[key] = snap;
     WR.dirtyMap[key] = true;
     if (known || rec.baseVersion === sec.version || sameBody(snap, srv)) return;
-    const olds = baseOf(key, rec);
-    const mg = mergeSnap(key, olds, snap, srv, 'theirs');
-    if (mg.clash.length) WR.conflict[key] = { current: sec, base: rec.baseVersion, olds, clash: mg.clash };
-    else takeMerged(key, mg, srv);
+    takeMerged(key, mergeSnap(key, baseOf(key, rec), snap, srv, 'theirs'), srv);
   }
-  /** 이 기기에 남은 글을 작성 칸으로 가져온다 */
+  /** 이 기기에 남은 글을 작성 칸으로 가져온다. 방금 쓰던 글이 있으면 밀어내지 않고 합친다 */
   function resumeRec(rec) {
     const key = rec.sec;
     const sec = liveSec(key);
     if (!sec || isLocked()) return;
     captureCurrent();
     const srv = snapOf(sec);
-    if (WR.dirtyMap[key]) stash(key, WR.draftMap[key], '되살리기 전에 쓰던 글');
+    const now = WR.dirtyMap[key] ? clone(WR.draftMap[key]) : null;
     const snap = Object.assign({}, srv, clone(rec.snap), { kpi: pruneKpi(rec.snap.kpi) });
-    delete WR.conflict[key];
-    lastInputAt[key] = rec.at || Date.now();
     EDT = null; // 작성 칸은 아래에서 새로 그린다
     placeRec(rec, sec, snap, srv, !!findSent(rec.sent, srv));
+    if (now) {
+      const mg = mergeSnap(key, [srv], currentSnap(key), now, 'theirs'); // 겹치는 값은 방금 쓴 것을 두고 고르게 한다
+      mg.snap.kpi = Object.assign({}, mg.snap.kpi, now.kpi);
+      takeMerged(key, mg, srv);
+    }
+    lastInputAt[key] = now ? Date.now() : rec.at || Date.now();
     writeLocal(key);
     if (!localFail) recDel(recKey(rec));
-    armSave(key, AUTOSAVE_MS);
+    if (WR.dirtyMap[key]) armSave(key, AUTOSAVE_MS);
     renderWeekly();
-    if (WR.conflict[key]) openCompareModal(key);
-    else notifyMsg('이 기기에 있던 내용을 불러왔습니다. 이어서 쓰세요.');
-  }
-  function resolveConflict(key, pick) {
-    const c = WR.conflict[key];
-    if (!c) return;
-    captureCurrent();
-    const mine = WR.draftMap[key];
-    replaceSec(key, c.current);
-    delete WR.conflict[key];
-    delete WR.saveErr[key];
-    if (pick === 'mine') stash(key, snapOf(c.current), '먼저 저장된 내용', Date.now());
-    else stash(key, mine, '내가 쓰던 내용', 0, c.olds[0]);
-    if (pick !== 'mine') delete WR.undo[key];
-    EDT = null; // 작성 칸은 아래에서 새로 그린다
-    takeMerged(key, mergeSnap(key, c.olds, mine, snapOf(c.current), pick), snapOf(c.current));
-    if (canPush(key)) pushDraft(key);
-    notifyMsg(`${pick === 'mine' ? '겹친 값은 내가 쓴 것으로 두었습니다.' : '겹친 값은 먼저 저장된 것으로 두었습니다.'} 나머지는 두 분 내용을 합쳤습니다. 다 쓰셨으면 [제출하기]를 눌러 주세요.`);
-    renderWeekly();
+    if (WR.picks[key]) openCompareModal(key);
+    else notifyMsg(now ? '이 기기에 있던 내용을 지금 쓰던 글과 합쳤습니다. 이어서 쓰세요.' : '이 기기에 있던 내용을 불러왔습니다. 이어서 쓰세요.');
   }
   function swapAlt(key) {
     const alt = altRec(key);
@@ -986,7 +1138,7 @@
     const srv = snapOf(liveSec(key));
     const old = Object.assign({}, srv, clone(alt.snap), { kpi: Object.assign({}, alt.snap.kpi, kpi) });
     EDT = null; // 작성 칸은 아래에서 새로 그린다
-    takeMerged(key, alt.baseVersion === liveSec(key).version ? { snap: old, both: [], clash: [] } : mergeSnap(key, baseOf(key, alt), old, srv, 'mine'), srv); // 그사이 다른 분이 쓴 글은 지킨다
+    takeMerged(key, alt.baseVersion === liveSec(key).version ? { snap: old, both: [] } : Object.assign(mergeSnap(key, baseOf(key, alt), old, srv, 'mine'), { picks: [] }), srv); // 그사이 다른 분이 쓴 글은 지킨다
     lastInputAt[key] = Date.now();
     writeLocal(key);
     if (!localFail) recDel(recKey(alt));
@@ -996,7 +1148,7 @@
   }
 
   function wrHasUnsaved() {
-    if (uploading || Object.keys(WR.dirtyMap).length || Object.keys(WR.submitting).length) return true;
+    if (uploading || Object.keys(WR.dirtyMap).length || Object.keys(WR.submitting).length || Object.keys(WR.picks).length) return true;
     if (Object.values(WR.noteDraft).some((v) => String(v).trim())) return true; // 쓰다 만 메모
     return [...memRecs.values()].some((r) => r.kind === 'draft');
   }
@@ -1004,12 +1156,84 @@
     writeLocalAll();
     Object.keys(WR.dirtyMap).filter(canPush).forEach(pushDraft);
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onHide(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onHide(); else pulseSoon(); });
+  window.addEventListener('focus', () => pulseSoon());
   window.addEventListener('pagehide', writeLocalAll);
   window.addEventListener('beforeunload', writeLocalAll);
   window.addEventListener('online', () => {
     Object.keys(WR.saveErr).forEach((k) => { if (WR.saveErr[k].kind === 'net') { retryCnt[k] = 0; pushDraft(k); } });
   });
+
+  /* ---------- 새 글 읽기: 다른 분이 저장한 글, 메모, 마감을 이 화면에 넣는다 ---------- */
+  let pulsing = false;
+  let pulseOff = false; // 새 글 확인을 모르는 예전 서버
+  let pulseAt = 0;
+  let pulseSkip = 0;
+  /** 이 화면에서 고치고 있는 구역은 건드리지 않는다. 저장할 때 합쳐진다 */
+  const busySec = (key) => !!(WR.dirtyMap[key] || queue[key] || WR.submitting[key] || lastSent[key]);
+  const notesSig = (list) => list.slice().sort((a, b) => Number(a.id) - Number(b.id)).map((n) => `${n.id}${n.resolved ? 'x' : ''}`).join(',');
+  const canPulse = () => !pulsing && !pulseOff && !WR.loading && !!WR.report && document.visibilityState === 'visible' && !composing
+    && (WR.openMode || (WR.sub === 'report' && document.body.classList.contains('weekly') && wrAllowed()));
+  async function pulse() {
+    if (!canPulse()) return;
+    const week = reportWeek();
+    const seq = loadSeq;
+    const still = () => seq === loadSeq && reportWeek() === week && !WR.loading;
+    pulsing = true;
+    pulseAt = Date.now();
+    try {
+      const o = { flow: '주간보고 새 글 확인', bg: true, noReauth: true };
+      const p = WR.openMode ? await publicApi('wr_public_pulse', {}) : await api('wr_pulse', { weekStart: week }, o);
+      if (!still()) return;
+      if (p.weekStart !== week) { if (!WR.weekMoved) { WR.weekMoved = true; refreshChrome(); } return; }
+      lastSyncAt = Date.now();
+      takeLock(!!p.isLocked);
+      const isNew = (s) => !busySec(s.key) && Number((p.versions || {})[s.key]) > Number(s.version);
+      if (!WR.sections.some(isNew) && notesSig(WR.notes) === p.notes) return;
+      const d = WR.openMode ? await publicApi('wr_public_get', {}) : await api('wr_get', { weekStart: week }, o);
+      if (!still() || composing || !d.report || d.report.weekStart !== week) return; // 다음 번에 다시 본다
+      takeNews(d);
+    } catch (e) {
+      if (e && (e.code === 'UNKNOWN_ACTION' || (WR.openMode && /^AUTH/.test(e.code || '')))) pulseOff = true;
+    } finally { pulsing = false; }
+  }
+  function pulseSoon() { if (Date.now() - pulseAt > 2000) pulse(); }
+  setInterval(() => {
+    // 10분 넘게 쓰지 않은 화면은 1분에 한 번만 묻는다
+    const idle = Date.now() - Math.max(0, ...Object.values(lastInputAt), loadedAt) > 10 * 60 * 1000;
+    if (idle && ++pulseSkip % 3) return;
+    pulse();
+  }, PULSE_MS);
+  function takeLock(on) {
+    const held = on ? [] : Object.keys(WR.saveErr).filter((k) => WR.saveErr[k].kind === 'locked'); // 마감 때문에 못 보낸 글은 해제되면 보낸다
+    held.forEach((k) => { delete WR.saveErr[k]; if (canPush(k)) pushDraft(k); });
+    if (held.length) refreshChrome();
+    if (on === isLocked()) return;
+    if (on && Object.keys(WR.dirtyMap).length) { Object.keys(WR.dirtyMap).filter(canPush).forEach(pushDraft); return; } // 쓰던 글은 두고, 저장이 거절된 까닭을 알린다
+    WR.report.isLocked = on;
+    softRender();
+  }
+  function takeNews(d) {
+    let redraw = !EDT;
+    const kpi = JSON.stringify(WR.report.commonKpi || {});
+    (d.sections || []).forEach((n) => {
+      const o = liveSec(n.key);
+      if (!o || busySec(n.key) || !(Number(n.version) > Number(o.version))) return;
+      captureCurrent();
+      replaceSec(n.key, n);
+      delete WR.undo[n.key];
+      const snap = snapOf(n);
+      dropPicks(n.key, (x) => pickSame(snap, x));
+      if (EDT && EDT.key === n.key) EDT.apply(snap);
+    });
+    if (d.report.commonKpi) {
+      learnKpi(d.report.commonKpi);
+      if (EDT && (schemaFor(EDT.key) || {}).hasCommonKpi && JSON.stringify(WR.report.commonKpi) !== kpi) redraw = true;
+    }
+    const notes = Array.isArray(d.notes) ? d.notes : [];
+    if (notesSig(notes) !== notesSig(WR.notes)) { WR.notes = notes; redraw = true; }
+    if (redraw) softRender(); else refreshChrome();
+  }
   document.addEventListener('compositionstart', () => { composing = true; });
   const endCompose = () => {
     composing = false;
@@ -1077,6 +1301,7 @@
     WR.prevReport = d.prevReport || null;
     WR.sections = Array.isArray(d.sections) ? d.sections : [];
     WR.prevSections = d.prevSections && typeof d.prevSections === 'object' ? d.prevSections : {};
+    WR.pastWeeks = Array.isArray(d.pastWeeks) ? d.pastWeeks : [];
     WR.notes = Array.isArray(d.notes) ? d.notes : [];
     if (Array.isArray(d.schema) && d.schema.length) WR.schema = d.schema;
     if (Array.isArray(d.headcountColumns) && d.headcountColumns.length) WR.headcountCols = d.headcountColumns;
@@ -1085,8 +1310,7 @@
     // 그사이 다른 사람이 저장한 구역에는 가져오기 되돌리기를 남기지 않는다
     WR.sections.forEach((s) => {
       const mine = reportWeek() === old ? findSent(lastSent[s.key], snapOf(s)) : null; // 응답만 끊긴 내 저장
-      if (mine && mine.done && isDoneSec(s)) { purgeSubmitted(old, s.key, mine.at); delete WR.undo[s.key]; }
-      else if (vers[s.key] !== s.version) delete WR.undo[s.key];
+      if (!mine && vers[s.key] !== s.version) delete WR.undo[s.key];
     });
     Object.keys(lastSent).forEach((k) => { if (!queue[k]) delete lastSent[k]; }); // 서버를 다시 읽었으니 결과를 안다
   }
@@ -1546,6 +1770,8 @@
     none: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2.4 2.3"/>',
     half: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2 A6 6 0 0 1 8 14 Z" fill="currentColor"/>',
     check: '<circle cx="8" cy="8" r="7" fill="currentColor"/><path class="wr-ico-in" d="M4.8 8.2 L7.1 10.5 L11.2 5.9" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    box: '<rect x="2" y="2" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    lock: '<rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5.2 7 V5 A2.8 2.8 0 0 1 10.8 5 V7" fill="none" stroke="currentColor" stroke-width="1.7"/>',
     warn: '<path d="M8 1.2 L15 14.2 L1 14.2 Z" fill="currentColor"/><path class="wr-ico-in" d="M8 5.8 L8 9.6 M8 11.6 L8 12" stroke-width="1.7" stroke-linecap="round"/>',
     cloud: '<path d="M4.6 12.5 H11.6 A2.7 2.7 0 0 0 11.8 7.1 A3.9 3.9 0 0 0 4.3 6.6 A3 3 0 0 0 4.6 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>',
     cols: '<path d="M2.5 3 H7 V13 H2.5 Z M9 3 H13.5 V13 H9 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
@@ -1591,6 +1817,96 @@
     document.body.append(dlg);
     return { dlg, body, ft };
   }
+  /** 줄 번호가 붙은 읽기 전용 글 */
+  const numbered = (t) => {
+    const d = h('div', 'wr-prevnum');
+    const arr = normLines(t);
+    while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
+    if (!arr.length) { d.append(h('span', 'wr-ovm', '(없음)')); return d; }
+    arr.forEach((ln, i) => { const r = h('div', '', ln || ' '); r.dataset.no = String(i + 1); d.append(r); });
+    return d;
+  };
+
+  /* ==================== 지난 보고 (읽기 전용, 최근 4개 주차) ==================== */
+  function pastLabel(w) {
+    const n = Math.round((new Date(`${reportWeek()}T00:00:00Z`) - new Date(`${w.weekStart}T00:00:00Z`)) / 604800000);
+    return n === 1 ? '지난 주차' : n === 2 ? '지지난 주차' : `${n}주 전`;
+  }
+  /** 작성 칸은 그대로 두고 위에 띄운다. 구역과 주차를 바꿔 볼 수 있다. */
+  function openPast(weekStart, secKey) {
+    const weeks = WR.pastWeeks;
+    if (!weeks.length) return;
+    const base = reportWeek();
+    const got = {};
+    let cur = weekStart;
+    let sec = secKey;
+    let seq = 0;
+    const { dlg, body, ft } = openDialog('wr-pastdlg', '지난 보고 보기', 'wr-xlsdlg wr-cmpdlg wr-pastdlg');
+    const tabs = h('div', 'wr-pasttabs');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '주차');
+    const bs = weeks.map((w) => {
+      const b = h('button', 'wr-pasttab');
+      b.type = 'button';
+      b.append(h('b', '', fmtMdRange(w.weekStart, w.weekEnd)), h('span', '', pastLabel(w)));
+      b.onclick = () => { cur = w.weekStart; show(); };
+      tabs.append(b);
+      return [w.weekStart, b];
+    });
+    const sel = h('select', 'wr-wksel');
+    sel.setAttribute('aria-label', '구역');
+    sel.onchange = () => { sec = sel.value; draw(); };
+    const top = h('div', 'wr-pasttop');
+    top.append(tabs, sel);
+    const out = h('div', 'wr-pastout');
+    out.setAttribute('aria-live', 'polite');
+    body.append(top, out);
+    ft.append(h('span', 'wr-sub', '읽기 전용입니다. 글은 끌어서 복사할 수 있습니다.'), h('span', 'grow'), btn('wr-btn', '닫기', () => dlg.close()));
+    const draw = () => {
+      const r = got[cur];
+      const vis = WR.openMode ? getVisibleSectionKeySet() : null;
+      const list = r.sections.filter((s) => !vis || vis.has(s.key));
+      const s = list.find((x) => x.key === sec) || list[0];
+      sel.replaceChildren(...list.map((x) => { const o = h('option', '', x.name); o.value = x.key; return o; }));
+      sel.hidden = !list.length;
+      out.replaceChildren();
+      body.scrollTop = 0;
+      if (!s) { out.append(h('p', 'wr-sub', '이 주차에 볼 수 있는 구역이 없습니다.')); return; }
+      sel.value = s.key;
+      const rg = weekRanges(r.week);
+      const info = [s.progressPct != null ? `공정률 ${s.progressPct}%` : '', s.written ? '' : '이 주차에는 작성하지 않아 그 전 주차의 내용이 남아 있습니다.'].filter(Boolean);
+      if (info.length) out.append(h('p', 'wr-sub', info.join(' · ')));
+      const add = (lb, a, p) => {
+        const g = h('div', 'wr-cmpgrid');
+        [[`금주 실적 ${rg.act}`, a], [`차주 계획 ${rg.plan}`, p]].forEach(([t, x]) => { const c = h('div'); c.append(h('b', '', lb + t), numbered(x)); g.append(c); });
+        out.append(g);
+      };
+      const bl = ((schemaFor(s.key) || {}).blocks || []).filter(() => s.blocks);
+      if (bl.length) bl.forEach((b) => add(`${b.label} · `, (s.blocks[b.key] || {}).actual, (s.blocks[b.key] || {}).plan));
+      else add('', s.actualText, s.planText);
+    };
+    const show = async () => {
+      const me = ++seq;
+      const wk = cur;
+      bs.forEach(([w, b]) => { b.classList.toggle('on', w === wk); b.setAttribute('aria-pressed', String(w === wk)); });
+      if (got[wk]) { draw(); return; }
+      sel.hidden = true;
+      out.replaceChildren(h('p', 'wr-sub', '불러오는 중입니다.'));
+      try {
+        const r = WR.openMode ? await publicApi('wr_public_history', { weekStart: wk }) : await api('wr_history', { weekStart: wk, baseWeek: base }, { flow: '지난 보고 보기', bg: true });
+        got[wk] = r;
+        if (me === seq) draw();
+      } catch (e) {
+        if (me !== seq) return;
+        const net = errKind(e) === 'net';
+        out.replaceChildren(h('p', '', net || e.code !== 'NOT_FOUND' ? `지난 보고를 불러오지 못했습니다. ${net ? '인터넷 연결을 확인한 뒤' : '잠시 뒤'} 다시 눌러 주세요.` : '작성 주차가 바뀌어 이 주차는 볼 수 없습니다. 새로 고침해 주세요.'), btn('wr-btn', '다시 불러오기', show));
+      }
+    };
+    dlg.addEventListener('click', (ev) => { if (ev.target === dlg) dlg.close(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.showModal();
+    show();
+  }
   /** '2027-01-08 14:32' -> 1/8 14:32 (오늘이면 시각만) */
   function fmtStamp(ts, short) {
     const m = String(ts || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
@@ -1622,7 +1938,7 @@
   }
   function countStates(secs) {
     const c = { none: 0, wip: 0, done: 0 };
-    secs.forEach((s) => { c[srvState(s)]++; });
+    secs.filter(isCounted).forEach((s) => { c[srvState(s)]++; });
     return c;
   }
   const isPhone = () => window.innerWidth <= 900;
@@ -1630,11 +1946,11 @@
   /* ==================== 엑셀 받기 (받기 전 구역 상태 확인) ==================== */
   function xlsxInfo(secs) {
     const conf = configuredKeySet();
-    const shown = secs.filter((s) => conf.has(s.key));
+    const shown = secs.filter((s) => conf.has(s.key) && isCounted(s));
     const names = (arr) => arr.map((s) => s.name);
     return {
       none: names(shown.filter((s) => srvState(s) === 'none')),
-      wip: names(shown.filter((s) => srvState(s) === 'wip')),
+      wip: shown.filter((s) => srvState(s) === 'wip' && leftParts(s.key, snapOf(s)).length).map((s) => `${s.name} (${leftParts(s.key, snapOf(s)).map((x) => x.label).join(', ')})`),
       over: secs.map((s) => ({ s, o: overOf(s.key, snapOf(s)) })).filter((x) => x.o.length)
         .map((x) => `${x.s.name} (${x.o.map((o) => `${o.label} ${o.n - o.max}줄`).join(', ')})`),
       hidden: names(secs.filter((s) => !conf.has(s.key) && srvState(s) !== 'done')),
@@ -1642,10 +1958,13 @@
       total: shown.length,
     };
   }
-  function confirmXlsx(info, rep) {
+  /** convert: [변환하기]. 남은 파트가 없어도 한 번 보여 준다. 답: 받을까 */
+  function confirmXlsx(info, rep, convert) {
     return new Promise((resolve) => {
-      const { dlg, body, ft } = openDialog('wr-xlschk', `엑셀 받기 전 확인${rep ? ` (${weekRanges(rep).act})` : ''}`);
-      body.append(h('div', '', '아직 제출이 끝나지 않은 내용이 엑셀에 들어갑니다.'));
+      const { dlg, body, ft } = openDialog('wr-xlschk', `${convert ? '변환하기' : '엑셀 받기 전 확인'}${rep ? ` (${weekRanges(rep).act})` : ''}`);
+      const rest = info.none.length || info.wip.length || info.over.length;
+      if (convert) body.append(h('div', '', `${rest ? '아직 확인하지 않은 파트가 있습니다.' : '모든 파트를 확인했습니다.'} 지금까지 저장된 내용으로 정본 양식 엑셀을 받습니다. 받은 뒤에도 작성은 계속할 수 있고, 내용이 바뀌면 [변환하기]를 다시 눌러 새로 받으시면 됩니다.`));
+      else body.append(h('div', '', '아직 확인이 끝나지 않은 내용이 엑셀에 들어갑니다.'));
       const row = (st, title, arr, note) => {
         if (!arr.length) return;
         const r = h('div', 'wr-xlsrow s-' + st);
@@ -1654,32 +1973,34 @@
         r.append(t, h('div', 'wr-xlsrow-n', arr.join(', ')));
         body.append(r);
       };
-      row('none', '미작성', info.none, '전주 내용이 그대로 들어갑니다.');
-      row('wip', '작성 중', info.wip, '임시 저장된 내용이 들어갑니다.');
+      row('none', '미작성', info.none, '전주 내용이 그대로 들어가고 회색으로 표시됩니다.');
+      row('wip', '파트가 남은 구역', info.wip, '남은 파트는 전주 내용이 들어가고 회색으로 표시됩니다.');
       row('over', '줄 수 초과', info.over, '넘친 줄이 마지막 칸에 합쳐집니다.');
-      row('wip', '이 화면에서 고치는 중', info.local, '아직 제출하지 않은 수정은 빠질 수 있습니다.');
+      row('wip', '이 화면에서 고치는 중', info.local, '아직 저장되지 않은 수정은 빠질 수 있습니다.');
       row('none', '숨긴 구역', info.hidden, '작성 화면에 없는 구역이며 지금 서버 내용이 들어갑니다.');
       let ok = false;
-      ft.append(btn('', '취소', () => dlg.close()), btn('primary', '그대로 받기', () => { ok = true; dlg.close(); }));
+      ft.append(btn('', '취소', () => dlg.close()), btn('primary', convert ? '엑셀 받기' : '그대로 받기', () => { ok = true; dlg.close(); }));
       dlg.addEventListener('close', () => { dlg.remove(); resolve(ok); });
       dlg.showModal();
     });
   }
-  async function requestXlsx() {
+  /** convert: [변환하기]. 남은 파트를 보여 주고 엑셀을 받는다. 주차를 마감하지 않으므로 그 뒤에도 고치고 다시 받을 수 있다 */
+  async function requestXlsx(convert) {
     if (WR.xlsBusy || !WR.report) return;
     WR.xlsBusy = true;
     refreshXlsBtn();
     try {
       await flushAll(5000);
-      // 화면을 연 뒤에 다른 구역이 제출했을 수 있어 지금 상태로 확인한다
+      // 화면을 연 뒤에 다른 구역이 저장했을 수 있어 지금 상태로 확인한다
       let secs = WR.sections;
       let rep = WR.report;
       try {
         const g = WR.openMode ? await publicApi('wr_public_get', {}) : await api('wr_get', { weekStart: WR.curWeek }, { flow: '엑셀 받기 전 확인', bg: true });
         if (g && g.report && Array.isArray(g.sections)) { secs = g.sections; rep = g.report; }
-      } catch (_) {}
+      } catch (_) { /* 이 화면의 상태로 확인한다 */ }
       const info = xlsxInfo(secs);
-      if ((info.none.length || info.wip.length || info.over.length || info.local.length || info.hidden.length) && !(await confirmXlsx(info, rep))) return;
+      const ask = convert || info.none.length || info.wip.length || info.over.length || info.local.length || info.hidden.length ? await confirmXlsx(info, rep, convert) : true;
+      if (!ask) return;
       const r = WR.openMode ? await publicApi('wr_public_export_xlsx', {}) : await api('wr_export_xlsx', { weekStart: WR.curWeek }, { flow: '주간보고 엑셀 생성' });
       b64Download(r.dataB64, r.fileName, r.mime);
       const lost = Array.isArray(r.photoWarnings) ? r.photoWarnings : [];
@@ -1700,60 +2021,46 @@
       b.lastChild.textContent = WR.xlsBusy ? '엑셀 만드는 중' : b.dataset.label;
     });
   }
-  function xlsBtn(cls, label) {
-    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx());
+  function xlsBtn(cls, label, convert) {
+    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(convert));
     b.dataset.label = label;
-    b.title = '정본 8시트 양식(.xlsx)으로 받습니다. 메모는 들어가지 않습니다.';
+    b.title = convert ? '남은 파트를 확인한 뒤 정본 8시트 양식(.xlsx)으로 받습니다. 받은 뒤에도 작성은 계속할 수 있습니다.' : '정본 8시트 양식(.xlsx)으로 받습니다. 메모는 들어가지 않습니다.';
     b.disabled = !!WR.xlsBusy || !WR.report;
     if (WR.xlsBusy) b.lastChild.textContent = '엑셀 만드는 중';
     return b;
   }
 
   /* ==================== 두 내용 비교하고 고르기 ==================== */
-  function lineDiffPre(text, other) {
-    const pre = h('div', 'wr-prevpre wr-cmppre');
-    const set = new Set(normTxt(other).split('\n').map((x) => x.trim()));
-    normTxt(text).split('\n').forEach((ln) => {
-      const r = h('div', ln.trim() && !set.has(ln.trim()) ? 'wr-cmpdif' : '', ln || ' ');
-      pre.append(r);
-    });
-    return pre;
-  }
-  function snapPairs(key, a, b) {
-    const sc = schemaFor(key) || {};
-    const out = [];
-    if (sc.blocks && sc.blocks.length) {
-      sc.blocks.forEach((bk) => ['actual', 'plan'].forEach((c) => {
-        out.push([`${bk.label} ${c === 'plan' ? '차주 계획' : '금주 실적'}`, ((a.blocks || {})[bk.key] || {})[c] || '', ((b.blocks || {})[bk.key] || {})[c] || '']);
-      }));
-    } else out.push(['금주 실적', a.actualText || '', b.actualText || ''], ['차주 계획', a.planText || '', b.planText || '']);
-    const LB = { elapsedDays: '경과일', totalDays: '전체 공기', elapsedPct: '공기 경과율', progressPct: '실적 공정률', planElapsedPct: '차주 공기 경과율', planProgressPct: '차주 목표 공정률' };
-    if (a.prog && b.prog) out.push(['공정률', ...[a, b].map((s) => Object.keys(LB).map((k) => `${LB[k]} ${s.prog[k] === '' ? '(없음)' : Number(s.prog[k])}`).join('\n'))]);
-    if (a.photos && b.photos) out.push(['사진', ...[a, b].map((s) => s.photos.map((p, i) => `${i + 1}번 ${p.driveFileId ? '이번 주 사진' : '전주 사진'}${p.driveFileId ? ' ' + String(p.driveFileId).slice(-6) : ''} : ${p.caption || '(설명 없음)'}`).join('\n'))]);
-    return out.filter((x) => normTxt(x[1]) !== normTxt(x[2]));
+  /** 겹친 값 한쪽을 보여 준다. 사진은 그림으로 */
+  function pickView(key, x, snap) {
+    if (x.kind === 'photo') {
+      const p = snap ? ((snap.photos || [])[x.k] || {}) : x.mine || {};
+      const w = h('div', 'wr-pickph');
+      if (p.driveFileId) loadSlotThumb(w, p, key, Number((((schemaFor(key) || {}).photoSlots || [])[x.k] || {}).slot ?? x.k));
+      else w.textContent = '전주 사진';
+      return w;
+    }
+    const v = snap ? pickVal(snap, x) : pickMine(x);
+    return h('div', 'wr-pickv', x.kind === 'cap' ? v || '(설명 없음)' : v === '' ? '(없음)' : `${Number(v)}${/Pct$/.test(x.k) ? '%' : '일'}`);
   }
   function openCompareModal(key) {
-    const c = WR.conflict[key];
     const sec = liveSec(key);
-    if (!c || !sec) return;
+    const list = WR.picks[key];
+    if (!list || !sec) return;
     captureCurrent();
-    const { dlg, body, ft } = openDialog('wr-cmpdlg', `비교하고 고르기 : ${sec.name}`, 'wr-xlsdlg wr-cmpdlg');
-    const at = fmtStamp(c.current.updatedAt, true);
-    body.append(h('div', '', '노란 줄이 서로 다른 줄입니다. 공정률이나 사진처럼 하나만 남길 수 있는 값만 고른 쪽을 따르고, 글은 두 분 내용을 합칩니다. 고르지 않은 내용은 이 기기에 남아 되돌릴 수 있고, 제출하거나 마지막 수정부터 3일이 지나면 지워집니다.'));
-    const grid = h('div', 'wr-cmpgrid');
-    const pairs = snapPairs(key, WR.draftMap[key], snapOf(c.current));
-    pairs.forEach(([lb, a, b]) => {
-      const l = h('div'); l.append(h('b', '', `내가 쓴 내용 · ${lb}`), lineDiffPre(a, b));
-      const r = h('div'); r.append(h('b', '', `먼저 저장된 내용${at ? ` (${at})` : ''} · ${lb}`), lineDiffPre(b, a));
-      grid.append(l, r);
-    });
-    if (!pairs.length) grid.append(h('div', '', '두 내용이 같습니다. 어느 쪽을 골라도 됩니다.'));
-    body.append(grid);
-    ft.append(
-      btn('', '나중에', () => dlg.close()),
-      btn('', '먼저 저장된 값 쓰기', () => { dlg.close(); resolveConflict(key, 'theirs'); }),
-      btn('primary', '내가 쓴 값으로 저장', () => { dlg.close(); resolveConflict(key, 'mine'); })
-    );
+    const { dlg, body, ft } = openDialog('wr-cmpdlg', `비교하고 고르기 : ${sec.name}`, 'wr-xlsdlg wr-pickdlg');
+    const snap = currentSnap(key);
+    const grid = h('div', 'wr-pickgrid');
+    grid.append(h('span'), h('b', '', '내가 쓴 값'), h('b', '', '먼저 저장된 값'));
+    list.forEach((x) => grid.append(h('div', 'wr-pickl', x.label), pickView(key, x, null), pickView(key, x, snap)));
+    body.append(grid, h('div', 'wr-sub', '하나만 남길 수 있는 값만 고릅니다. 글은 두 분 내용을 이미 합쳐 저장하고 있습니다. 고른 뒤에도 [저장하기]를 누르기 전에는 되돌릴 수 있습니다.'));
+    const done = (mine) => {
+      dlg.close();
+      if (WR.picks[key] !== list) return; // 그사이 값이 같아졌거나 직접 고쳤다
+      applyPicks(key, list, mine);
+      notifyMsg(mine ? '내가 쓴 값으로 바꿔 저장합니다.' : '먼저 저장된 값을 그대로 둡니다.');
+    };
+    ft.append(btn('', '나중에', () => dlg.close()), btn('', '먼저 저장된 값 쓰기', () => done(false)), btn('primary', '내가 쓴 값으로 저장', () => done(true)));
     dlg.showModal();
   }
 
@@ -1781,7 +2088,7 @@
     const sec = liveSec(key);
     const { dlg, body, ft } = openDialog('wr-leftdlg', `이 기기에 남은 글 : ${sec ? sec.name : ''}`);
     const list = leftovers(key);
-    body.append(h('div', '', list.length ? '서버에 저장되지 않았거나 고르지 않은 글입니다. 그 구역을 제출하거나 마지막 수정부터 3일이 지나면 이 기기에서 지워집니다.' : '남은 글이 없습니다.'));
+    body.append(h('div', '', list.length ? '서버에 저장되지 않았거나 고르지 않은 글입니다. 마지막 수정부터 3일이 지나면 이 기기에서 지워집니다.' : '남은 글이 없습니다.'));
     list.forEach((r) => {
       const card = h('div', 'wr-leftcard');
       const hd = h('div', 'wr-leftcard-h');
@@ -1818,14 +2125,13 @@
   function saveStatus(key) {
     const s = liveSec(key);
     if (!s || isLocked()) return null;
-    if (WR.submitting[key]) return ['cloud', '제출 중', ''];
-    if (WR.conflict[key]) return ['warn', '저장 멈춤', 'bad'];
+    if (WR.submitting[key]) return ['cloud', '저장 중', ''];
     if (WR.saveErr[key]) return ['warn', localFail ? '저장되지 않음' : '이 기기에만 저장됨', 'bad'];
     if (WR.dirtyMap[key]) {
       if (localTimers[key] || queue[key] || canPush(key)) return ['cloud', '저장 중', ''];
       return ['cloud', '이 기기에 저장됨', ''];
     }
-    if (srvState(s) === 'wip') { const t = fmtStamp(s.updatedAt, true); return ['cloud', `${t ? t + ' ' : ''}임시 저장됨`, '']; }
+    if (!s.carriedOver && s.status !== '미작성') { const t = fmtStamp(s.updatedAt, true); return ['cloud', `${t ? t + ' ' : ''}저장됨`, '']; }
     return null;
   }
   let chromeWait = false;
@@ -1852,19 +2158,17 @@
       EDT.save.className = 'wr-savest' + (sv && sv[2] ? ' ' + sv[2] : '');
       EDT.save.replaceChildren(...(sv ? [ico(sv[0]), h('span', '', sv[1])] : []));
     }
-    // 제출 단추
+    // 저장 단추
     const busy = !!WR.submitting[key];
-    const showDone = !locked && !dirty && !busy && st === 'done';
-    EDT.bSubmit.hidden = locked || showDone;
-    EDT.bRedo.hidden = !showDone;
-    EDT.bSubmit.disabled = busy || over.length > 0;
-    EDT.bSubmit.lastChild.textContent = busy ? '제출 중' : '제출하기';
-    if (over.length) EDT.bSubmit.setAttribute('aria-describedby', 'wr-over-msg'); else EDT.bSubmit.removeAttribute('aria-describedby');
-    EDT.bNoChange.hidden = locked || dirty || srvState(sec) !== 'none';
-    EDT.bNoChange.disabled = busy || over.length > 0;
-    const sub = locked || over.length || WR.conflict[key] ? '' : srvState(sec) === 'none' && !dirty ? '전주 내용을 그대로 가져왔습니다. 바뀐 줄만 고쳐 주세요.'
-      : isDoneSec(sec) ? (dirty ? '고친 내용은 자동으로 저장됩니다. 다 쓰셨으면 [제출하기]를 다시 눌러 주세요.' : '여러 명이 함께 쓰는 구역이면, 제출 완료여도 내 파트를 바로 고치시면 됩니다.')
-        : '쓰는 동안 자동으로 저장되고 다른 분의 글과 합쳐집니다. 다 쓰셨으면 [제출하기]를 눌러 주세요.';
+    EDT.bSave.hidden = locked;
+    EDT.bSave.disabled = busy;
+    EDT.bSave.lastChild.textContent = busy ? '저장 중' : '저장하기';
+    if (over.length) EDT.bSave.setAttribute('aria-describedby', 'wr-over-msg'); else EDT.bSave.removeAttribute('aria-describedby');
+    const ps = partStates(key, currentSnap(key));
+    const left = ps.filter((x) => x.state === 'left');
+    EDT.paintParts(ps, locked);
+    const sub = locked || over.length ? '' : st === 'free' ? '이슈가 있을 때만 쓰는 구역입니다. 쓸 것이 없으면 그대로 두셔도 됩니다.' : left.length === ps.length ? '전주 내용을 그대로 가져왔습니다. 맡은 파트에서 바뀐 줄만 고치고, 바뀐 것이 없으면 [변동 없음]을 눌러 주세요.'
+      : left.length ? '쓰는 동안 자동으로 저장되고, 여러 명이 함께 써도 글이 합쳐집니다.' : '모든 파트를 확인했습니다. 언제든지 다시 고치실 수 있습니다.';
     const subNew = EDT.sub.textContent !== sub || EDT.sub.hidden !== !sub;
     const back = subNew ? holdPlace() : null;
     if (subNew) { EDT.sub.textContent = sub; EDT.sub.hidden = !sub; }
@@ -1878,17 +2182,17 @@
     EDT.nav.forEach((it) => {
       const s = liveSec(it.key);
       if (!s) return;
-      if (srvState(s) === 'done') done++;
+      if (isCounted(s) && srvState(s) === 'done') done++;
       let v = viewState(s);
-      let lb = { none: '미작성', wip: '작성 중', done: '제출', over: '줄 초과' }[v];
-      if (locked) { v = srvState(s) === 'done' ? 'done' : 'none'; lb = v === 'done' ? '제출' : '제출 안 함'; }
+      let lb = { none: '미작성', wip: `${leftParts(s.key, currentSnap(s.key)).length}개 남음`, done: '완료', over: '줄 초과', free: '이슈 있을 때' }[v];
+      if (locked && isCounted(s)) { v = srvState(s) === 'done' ? 'done' : 'none'; lb = v === 'done' ? '완료' : '미완료'; }
       const sig = v + lb;
       if (it.sig === sig) return;
       it.sig = sig;
       it.el.dataset.st = v;
       it.state.replaceChildren(h('span', 'wr-sst', lb), ico(STATE_ICON[v]));
     });
-    EDT.navCnt.replaceChildren(h('b', '', String(done)), document.createTextNode(` / ${EDT.nav.length}`));
+    EDT.navCnt.replaceChildren(h('b', '', String(done)), document.createTextNode(` / ${EDT.nav.filter(isCounted).length}`));
   }
 
   /** 위쪽 안내가 생기거나 없어져도 쓰고 있던 칸이 화면에서 움직이지 않게 한다. 돌려준 함수를 바꾼 뒤에 부른다 */
@@ -1906,6 +2210,22 @@
     };
   }
 
+  /** 줄 수를 넘긴 칸에서 전주보다 줄이 늘어난 파트. 많이 늘어난 것부터 */
+  function grownParts(key, over) {
+    const prev = WR.prevSections[key];
+    if (!prev) return [];
+    const snap = currentSnap(key);
+    return over.flatMap((o) => {
+      const cnt = (t) => normTxt(t).trimEnd().split('\n').length;
+      if (o.block) {
+        const was = ((((prev.extra || {}).blocks || {})[o.block]) || {})[o.col] || '';
+        const n = o.n - (was.trim() ? cnt(was) : 0);
+        return n > 0 ? [{ col: o.col, block: o.block, at: 0, n, label: o.label }] : [];
+      }
+      const was = new Map(partsOf(prev[o.col + 'Text']).map((x) => [x.key, cnt(x.lines.join('\n'))]));
+      return partsOf(snap[o.col + 'Text']).map((x) => ({ col: o.col, block: '', at: x.at, n: cnt(x.lines.join('\n')) - (was.get(x.key) || 0), label: x.key || '맨 앞 글' })).filter((x) => x.n > 0);
+    }).sort((a, b) => b.n - a.n);
+  }
   function paintAlerts(key, sec, over, locked, held) {
     const box = EDT.alerts;
     const items = [];
@@ -1915,19 +2235,29 @@
       add('info', 'check', '취합이 마감되어 읽기만 가능합니다.', WR.openMode ? '고칠 내용이 있으면 취합자에게 마감 해제를 요청해 주세요.' : '고치려면 관리자가 주차 관리의 [마감 해제]를 누른 뒤 고쳐 주세요.');
       if (orphan) add('warn', 'none', `${fmtMs(orphan.at)}에 쓰던 내용이 이 기기에 남아 있습니다.`, '마감 전에 서버에 저장되지 않은 글입니다. 필요하면 복사해 취합자에게 보내 주세요.', [['내용 보기', () => openLeftoverModal(key)]]);
     } else {
-      const c = WR.conflict[key];
       const err = WR.saveErr[key];
       if (over.length) {
-        const t = over.map((o) => `${o.label}이 ${o.n - o.max}줄 넘어 아직 제출할 수 없습니다.`);
+        const t = over.map((o) => `${o.label}이 ${o.n - o.max}줄 넘었습니다.`);
         const maxes = [...new Set(over.map((o) => o.max))];
-        add('bad', 'warn', t, `${maxes.length === 1 ? `엑셀 칸은 ${maxes[0]}줄입니다. ` : ''}넘친 줄을 지우거나 합쳐 주세요. 임시 저장은 계속됩니다.`, [['넘친 줄로 이동', () => EDT.jumpOver(overOf(key, currentSnap(key))[0])]], 'wr-over-msg');
+        const grown = grownParts(key, over);
+        const btns = [['넘친 줄로 이동', () => EDT.jumpOver(overOf(key, currentSnap(key))[0])]];
+        if (grown.length) btns.unshift(['늘어난 파트로 이동', () => { const g = grownParts(key, overOf(key, currentSnap(key)))[0]; if (g) EDT.goTo(g.col, g.block, g.at); }]);
+        add('bad', 'warn', t, `${maxes.length === 1 ? `엑셀 칸은 ${maxes[0]}줄입니다. ` : ''}${grown.length ? `전주보다 늘어난 파트: ${nameList(grown.map((g) => `${g.label} +${g.n}줄`), 4)}. ` : ''}맡은 파트의 글을 줄여 주세요. 맨 아래 빨간 줄은 다른 분이 쓴 글일 수 있습니다. 저장은 되지만 작성 완료로 세지 않습니다.`, btns, 'wr-over-msg');
       }
       const mn = openMergeNotes(key);
-      if (mn.length) add('warn', 'warn', `같은 줄을 다른 분과 함께 고쳐 두 글을 모두 남겼습니다: ${[...new Set(mn.map((x) => `${x.label} ${x.no}번째 줄`))].slice(0, 4).join(', ')}`, '바로 위의 다른 분 글과 견주어 필요 없는 줄을 지워 주세요.', [['확인했습니다', () => { delete WR.mergeNote[key]; refreshChrome(); }]]);
-      if (c) add('bad', 'warn', `${c.clash.join(', ')} 값을 다른 분이 ${fmtStamp(c.current.updatedAt, true) ? fmtStamp(c.current.updatedAt, true) + '에 ' : ''}먼저 저장했습니다.`, `${localNote()} 어느 값을 남길지 골라 주세요. 나머지 글은 두 분 내용을 합칩니다.`, [['비교하고 고르기', () => openCompareModal(key), 'wr-cmpbtn']]);
-      else if (err) {
+      if (mn.length) {
+        const q = (t) => { const x = t.trim(); return x.length > 20 ? x.slice(0, 20) + '...' : x; };
+        const cnt = [...new Set(mn.map((x) => `${x.label} ${x.no}번째 줄 "${q(x.line)}"`))];
+        add('warn', 'warn', `같은 줄을 다른 분과 함께 고쳐 두 글을 모두 남겼습니다: ${nameList(cnt, 3)}`, '노란 줄이 내가 쓴 줄입니다. 가까이에 있는 다른 분의 줄과 견주어 필요 없는 쪽을 지워 주세요.', [['확인했습니다', () => { delete WR.mergeNote[key]; refreshChrome(); }]]);
+      }
+      const pk = WR.picks[key];
+      if (pk) add('warn', 'warn', `다른 분과 같은 값을 함께 고쳤습니다: ${pickNames(pk)}`, `지금은 먼저 저장된 값이 들어 있습니다. 글은 모두 저장하고 있으니 값만 골라 주세요.${pk.every((x) => x.kind === 'prog') ? ` (${pk.map((x) => `${x.label} 내 값 ${Number(pickMine(x))}, 저장된 값 ${Number(pickVal(currentSnap(key), x))}`).join(' / ')})` : ''}`, [['비교하고 고르기', () => openCompareModal(key), 'wr-cmpbtn']]);
+      const pu = WR.pickUndo[key];
+      if (pu && !pk) add('info', 'none', `고르지 않은 값이 남아 있습니다: ${pickNames(pu)}`, '', [['되돌리기', () => { applyPicks(key, WR.pickUndo[key], true); notifyMsg('고르지 않았던 값으로 바꿨습니다.'); }]]);
+      if (WR.weekMoved && !err) add('info', 'warn', '작성 주차가 바뀌었습니다.', '이 화면은 지난 주차입니다. 새로 고치면 지금 주차가 열립니다.', [['새로 고침', () => loadOpenPortal()]]);
+      if (err) {
         const [t, d] = errText(err);
-        const retry = err.kind === 'locked' ? [err.submit ? ['다시 제출', () => submitSection(key)] : ['다시 저장', () => { delete WR.saveErr[key]; pushDraft(key); refreshChrome(); }]] : !err.submit && canPush(key) ? [['다시 저장', () => { retryCnt[key] = 0; pushDraft(key); }]] : err.kind === 'week' ? [['새로 고침', () => loadOpenPortal()]] : [];
+        const retry = err.kind === 'locked' ? [err.submit ? ['다시 저장', () => saveSection(key)] : ['다시 저장', () => { delete WR.saveErr[key]; pushDraft(key); refreshChrome(); }]] : !err.submit && canPush(key) ? [['다시 저장', () => { retryCnt[key] = 0; pushDraft(key); }]] : err.kind === 'week' ? [['새로 고침', () => loadOpenPortal()]] : [];
         add('bad', 'warn', t, d, retry);
       }
       if (orphan) add('warn', 'none', `${fmtMs(orphan.at)}에 쓰던 내용`, '지난번에 저장하지 못했거나 다른 창에서 쓰고 있는 내용이 이 기기에 있습니다.', [
@@ -1936,9 +2266,12 @@
       ]);
       if (WR.undo[key]) add('info', 'bring', '금주 실적을 전주 계획으로 바꿨습니다.', '', [['되돌리기', () => EDT.undoBring()]]);
       const alt = altRec(key);
-      if (alt && !c && (WR.dirtyMap[key] || !isDoneSec(sec))) add('info', 'none', `고르지 않은 내용이 이 기기에 있습니다${alt.note ? ` (${alt.note})` : ''}.`, '', [['되돌리기', () => swapAlt(key)], ['보기', () => openLeftoverModal(key)]]);
-      if (!WR.dirtyMap[key] && !WR.submitting[key] && isDoneSec(sec) && !over.length) add('ok', 'check', `${fmtStamp(sec.updatedAt) ? fmtStamp(sec.updatedAt) + '에 ' : ''}제출했습니다.`, '마감 전에는 언제든지 고쳐서 다시 제출할 수 있습니다.');
+      if (alt) add('info', 'none', `고르지 않은 내용이 이 기기에 있습니다${alt.note ? ` (${alt.note})` : ''}.`, '', [['되돌리기', () => swapAlt(key)], ['보기', () => openLeftoverModal(key)]]);
     }
+    EDT.paintBoth(locked ? [] : WR.mergeNote[key] || []);
+    const todo = items.filter((x) => x.kind === 'bad' || x.kind === 'warn').length;
+    EDT.chip.dataset.n = String(todo);
+    EDT.chip.lastChild.textContent = `확인할 것 ${todo}건`;
     const sig = JSON.stringify(items.map((x) => [x.kind, x.title, x.text, x.btns.map((b) => b[0])]));
     if (EDT.alSig === sig) return;
     EDT.alSig = sig;
@@ -2080,7 +2413,7 @@
       else if (WR.scope === 'all') ob.append(h('span', 'wr-scopetag all', '전체 12곳'));
       ob.append(h('span', 'grow'));
       if (isLocked()) ob.append(h('span', 'wr-lktag locked', '취합 마감 (읽기 전용)'));
-      else if (fmtDue(WR.dueDate)) ob.append(mk('wr-due', '제출 마감', fmtDue(WR.dueDate)));
+      else if (fmtDue(WR.dueDate)) ob.append(mk('wr-due', '작성 마감', fmtDue(WR.dueDate)));
     }
     const toast = h('span', 'wr-toast' + (WR.toastBad ? ' bad' : ''), WR.toastMsg || '');
     toast.id = 'wr-open-toast';
@@ -2118,10 +2451,7 @@
       const o = h('option', '', '등록된 주차 없음'); o.value = ''; wSel.append(o);
     }
     WR.weeks.forEach((w) => {
-      const cur = w.weekStart === WR.curWeek && WR.sections.length;
-      const done = cur ? WR.sections.filter(isDoneSec).length : w.doneSections;
-      const all = cur ? WR.sections.length : w.totalSections;
-      const o = h('option', '', `${fmtMdRange(w.weekStart, w.weekEnd)}${w.openActive ? ' (작성 중인 주차)' : ''}${w.isLocked ? ' (마감)' : ''} · 전체 제출 ${done}/${all}`);
+      const o = h('option', '', `${fmtMdRange(w.weekStart, w.weekEnd)}${w.openActive ? ' (작성 중인 주차)' : ''}${w.isLocked ? ' (마감)' : ''}`);
       o.value = w.weekStart;
       wSel.append(o);
     });
@@ -2143,23 +2473,24 @@
   /** 남은 구역 알림 문구: 미작성과 작성 중을 나누고, 분모는 표시 구역 수 */
   function nudgeText() {
     const conf = configuredKeySet();
-    const shown = WR.sections.filter((s) => conf.has(s.key));
+    const shown = WR.sections.filter((s) => conf.has(s.key) && isCounted(s));
     const c = countStates(shown);
     const rg = weekRanges(WR.report);
-    const list = (st) => {
-      const by = {};
-      shown.filter((s) => srvState(s) === st).forEach((s) => { const g = (schemaFor(s.key) || {}).group || '공통'; (by[g] = by[g] || []).push(s.name); });
-      return ['본사', '법인', '현장', '공통'].filter((g) => by[g]).map((g) => `- ${g}: ${by[g].join(', ')}`);
-    };
+    const list = (st) => shown.filter((s) => srvState(s) === st).map((s) => {
+      const snap = snapOf(s);
+      const ps = partStates(s.key, snap);
+      const what = [ps.some((x) => x.state !== 'left') ? ps.filter((x) => x.state === 'left').map((x) => x.label).join(', ') : '', overOf(s.key, snap).length ? '줄 수 초과' : ''].filter(Boolean);
+      return `- ${s.name}${st === 'wip' && what.length ? `: ${what.join(', ')}` : ''}`;
+    });
     const out = [
       '[DECV 주간업무보고 작성 요청]',
       `대상 주차: 실적 ${rg.act} / 계획 ${rg.plan}`,
     ];
-    if (WR.report.openActive && fmtDue(WR.dueDate)) out.push(`제출 마감: ${fmtDue(WR.dueDate)}`);
+    if (WR.report.openActive && fmtDue(WR.dueDate)) out.push(`작성 마감: ${fmtDue(WR.dueDate)}`);
     out.push(`진행 현황: ${c.done}/${shown.length} 완료 (작성 중 ${c.wip}곳, 미작성 ${c.none}곳)`);
     if (c.none) out.push('', '미작성 구역:', ...list('none'));
-    if (c.wip) out.push('', '작성 중 구역 (제출 전):', ...list('wip'));
-    out.push('', '작성 링크 (로그인 불필요):', portalLink(), '* 본인 구역을 고르고 바뀐 줄만 고친 뒤 [제출하기]를 눌러 주세요. 질문과 의견은 메모로 남겨 주세요.');
+    if (c.wip) out.push('', '남은 파트:', ...list('wip'));
+    out.push('', '작성 링크 (로그인 불필요):', portalLink(), '* 맡은 파트에서 바뀐 줄만 고치고 [저장하기]를 눌러 주세요. 바뀐 것이 없으면 그 파트의 [변동 없음]을 눌러 주세요. 질문과 의견은 메모로 남겨 주세요.');
     return out.join('\n');
   }
   async function setWeekFlags(flags, okMsg) {
@@ -2172,14 +2503,14 @@
   }
   function weekMenuItems() {
     const conf = configuredKeySet();
-    const left = WR.sections.filter((s) => conf.has(s.key) && srvState(s) !== 'done').length;
+    const left = WR.sections.filter((s) => conf.has(s.key) && isCounted(s) && srvState(s) !== 'done').length;
     const has = !!(WR.report && WR.sections.length);
     return [
-      has && [left ? `알림 문구 복사 (남은 ${left}곳)` : '알림 문구 복사 (모두 제출함)', () => copyOut(nudgeText(), `남은 ${left}곳의 알림 문구를 복사했습니다. Zalo 방에 붙여 넣어 주세요.`), { disabled: !left || isLocked() }],
+      has && [left ? `알림 문구 복사 (남은 ${left}곳)` : '알림 문구 복사 (모두 작성함)', () => copyOut(nudgeText(), `남은 ${left}곳의 알림 문구를 복사했습니다. Zalo 방에 붙여 넣어 주세요.`), { disabled: !left || isLocked() }],
       WR.isAdmin && has && [`표시 구역 설정 (${conf.size}/${WR.sections.length})`, () => openPortalConfigModal(), { title: '작성 링크에 보일 부서와 현장을 켜고 끕니다.' }],
       WR.isAdmin && ['새 주차 만들기', () => openCreateWeekModal()],
       WR.isAdmin && has && !WR.report.openActive && ['작성 주차로 지정', () => setWeekFlags({ openActive: true, isLocked: false }, `${fmtMdRange(WR.curWeek, WR.report.weekEnd)} 을 작성 주차로 지정했습니다.`)],
-      WR.isAdmin && has && [isLocked() ? '마감 해제' : '이 주차 마감', () => setWeekFlags({ isLocked: !isLocked() }, isLocked() ? '마감을 해제했습니다.' : '마감했습니다. 작성 링크는 읽기 전용으로 바뀝니다.'), { cls: isLocked() ? '' : 'danger' }],
+      WR.isAdmin && has && isLocked() && ['마감 해제', () => setWeekFlags({ isLocked: false }, '마감을 해제했습니다.')], // 작성 중인 주차는 잠그지 않는다: 엑셀을 받은 뒤에도 고칠 수 있어야 한다
       ['새로 고침', () => loadWeeklyList(WR.curWeek)],
     ];
   }
@@ -2198,7 +2529,7 @@
           h('span', 'grow'),
           btn('wr-btn', '작성 링크 복사', () => copyOut(portalLink(), '작성 링크를 복사했습니다. Zalo 방에 붙여 넣어 주세요.')),
           menuBtn('wr-btn plain', '주차 관리', weekMenuItems),
-          xlsBtn('primary wr-btn', '엑셀 받기')
+          WR.isAdmin && WR.report && WR.report.openActive && !isLocked() ? xlsBtn('primary wr-btn', '변환하기', true) : xlsBtn('primary wr-btn', '엑셀 받기')
         );
       } else {
         bar.append(btn('wr-btn', '전체 현황으로', () => { leaveEditor(); WR.boardView = 'table'; renderWeekly(); }), weekSelect());
@@ -2238,7 +2569,7 @@
     const next = (WR.zaloToday || []).find((z) => z.state === 'scheduled');
     const left = c.none + c.wip;
     const hid = xlsxInfo(WR.sections).hidden.length;
-    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 제출했습니다.' : '모든 구역이 제출했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 제출 전입니다.` : '엑셀을 받으시면 됩니다.'));
+    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 작성했습니다.' : '모든 구역을 작성했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 남은 파트가 있습니다.` : locked ? '엑셀을 받으시면 됩니다.' : '[변환하기]를 누르시면 마감하고 엑셀을 받습니다.'));
     else {
       tx.append(h('b', '', c.none ? `아직 시작하지 않은 곳: ${shown.filter((s) => srvState(s) === 'none').map((s) => s.name).join(', ')}` : '모두 쓰기 시작했습니다.'));
       tx.append(h('span', '', locked ? '취합이 마감된 주차입니다.' : next && WR.report.openActive ? `작성 중인 곳까지 남은 ${left}곳은 ${next.time} 알림에 들어갈 예정입니다.` : '남은 구역에는 주차 관리의 [알림 문구 복사]로 알릴 수 있습니다.'));
@@ -2248,10 +2579,10 @@
 
     const tbl = h('table', 'wr-ovt');
     const thr = h('tr');
-    ['구역', '상태', '마지막 저장', '엑셀 줄 수', '메모', '보기'].forEach((t) => { const th = h('th', '', t); th.scope = 'col'; thr.append(th); });
+    ['구역', '상태', '남은 파트', '마지막 저장', '엑셀 줄 수', '메모', '보기'].forEach((t) => { const th = h('th', '', t); th.scope = 'col'; thr.append(th); });
     const thd = h('thead'); thd.append(thr);
     const tb = h('tbody');
-    const order = { none: 0, wip: 1, done: 2 };
+    const order = { none: 0, wip: 1, done: 2, free: 3 };
     const sorted = shown.slice().sort((a, b) => order[srvState(a)] - order[srvState(b)]);
     sorted.concat(hidden).forEach((s) => {
       const st = srvState(s);
@@ -2262,13 +2593,16 @@
       if (!conf.has(s.key)) { const t = h('span', 'wr-hidtag', '숨김'); t.title = '작성 링크에 보이지 않고 집계에서도 뺀 구역입니다.'; nm.append(t); }
       const stTd = td('상태', statePill(h('span'), st));
       if (WR.dirtyMap[s.key]) stTd.append(h('span', 'wr-ovg', '이 화면에서 고치는 중'));
-      td('마지막 저장', st === 'none' ? h('span', 'wr-ovm', '없음') : document.createTextNode(fmtStamp(s.updatedAt) || '없음'));
+      const ps = partStates(s.key, snapOf(s));
+      const lf = ps.filter((x) => x.state === 'left');
+      td('남은 파트', !isCounted(s) ? h('span', 'wr-ovm', '세지 않음') : !lf.length ? h('span', 'wr-ovm', '없음') : lf.length === ps.length ? h('span', 'wr-ovm', ps.length > 1 ? `전체 ${ps.length}개` : '전체') : h('span', 'wr-ovleft', lf.map((x) => x.label).join(', ')));
+      td('마지막 저장', s.carriedOver || s.status === '미작성' ? h('span', 'wr-ovm', '없음') : document.createTextNode(fmtStamp(s.updatedAt) || '없음'));
       const over = overOf(s.key, snapOf(s));
       if (over.length) {
         const o = h('span', 'wr-ovbad');
         o.append(ico('warn'), h('span', '', over.map((x) => `${x.label} ${x.n - x.max}줄 초과`).join(', ')));
         td('엑셀 줄 수', o);
-      } else td('엑셀 줄 수', st === 'none' ? h('span', 'wr-ovm', '전주 내용') : document.createTextNode(sc.blocks && sc.blocks.length ? '이상 없음 (칸별 확인)' : `이상 없음 (최대 ${sc.maxLines || 20}줄)`));
+      } else td('엑셀 줄 수', st === 'none' || st === 'free' ? h('span', 'wr-ovm', '전주 내용') : document.createTextNode(sc.blocks && sc.blocks.length ? '이상 없음 (칸별 확인)' : `이상 없음 (최대 ${sc.maxLines || 20}줄)`));
       const n = WR.notes.filter((x) => x.sectionKey === s.key && !x.resolved).length;
       td('메모', n ? document.createTextNode(`${n}건`) : h('span', 'wr-ovm', '없음'));
       const go = btn('wr-link', '열기', () => openSection(s.key));
@@ -2283,7 +2617,7 @@
     if (WR.zaloToday && WR.zaloToday.length) {
       const z = h('section', 'dbox wr-zalo');
       z.append(h('h3', '', '오늘 Zalo 자동 알림'));
-      const what = { '09:00': '작성 요청과 링크', '12:00': '제출 현황과 남은 구역', '15:00': '제출 현황과 남은 구역', '17:00': '마지막 남은 구역 안내' };
+      const what = { '09:00': '작성 요청과 링크', '12:00': '작성 현황과 남은 파트', '15:00': '작성 현황과 남은 파트', '17:00': '마지막 남은 파트 안내' };
       const lb = { sent: '보냄', failed: '보내지 못함', scheduled: '예정', dry_run: '시험 모드 (보내지 않음)' };
       WR.zaloToday.forEach((x) => {
         const r = h('div', 'wr-zrow');
@@ -2297,10 +2631,11 @@
     const info = xlsxInfo(WR.sections);
     const xb = h('section', 'dbox wr-xlsnow');
     xb.append(h('h3', '', '지금 엑셀을 받으면'));
-    if (info.none.length || info.wip.length) xb.append(h('p', '', [info.none.length ? `미작성 ${info.none.length}곳은 전주 내용으로` : '', info.wip.length ? `작성 중 ${info.wip.length}곳은 임시 저장된 내용으로` : ''].filter(Boolean).join(', ') + ' 들어갑니다.'));
+    if (info.none.length || info.wip.length) xb.append(h('p', '', [info.none.length ? `미작성 ${info.none.length}곳은 전주 내용으로` : '', info.wip.length ? `파트가 남은 ${info.wip.length}곳은 저장된 내용과 전주 내용으로` : ''].filter(Boolean).join(', ') + ' 들어갑니다.'));
     if (info.over.length) xb.append(h('p', 'bad', `줄이 넘친 곳은 마지막 칸에 합쳐집니다: ${info.over.join(', ')}`));
     if (info.hidden.length) xb.append(h('p', '', `숨긴 구역 ${info.hidden.length}곳은 지금 서버에 있는 내용으로 들어갑니다.`));
-    xb.append(h('p', 'wr-ovm', info.none.length || info.wip.length || info.over.length || info.hidden.length ? '모두 제출하면 정본 양식 그대로 완성본을 받습니다.' : '모두 제출했습니다. 정본 양식 그대로 완성본을 받습니다.'));
+    if (WR.sections.some((s) => !overOf(s.key, snapOf(s)).length && leftParts(s.key, snapOf(s)).length)) xb.append(h('p', '', '지난주 그대로인 파트는 회색으로 표시됩니다. 고치거나 [변동 없음]을 누른 뒤 다시 받으면 원래 모양으로 나옵니다.'));
+    xb.append(h('p', 'wr-ovm', info.none.length || info.wip.length || info.over.length || info.hidden.length ? '모두 작성하면 정본 양식 그대로 완성본을 받습니다.' : '모두 작성했습니다. 정본 양식 그대로 완성본을 받습니다.'));
     side.append(xb);
     grid.append(main, side);
     wrap.append(grid);
@@ -2317,14 +2652,14 @@
     const r = await wrApi(WR.openMode ? 'wr_public_proofread' : 'wr_proofread', proofPayload(key, snap), { flow: 'AI 맞춤법 검사', bg });
     return { model: r.model || '', summary: r.summary || '', issues: Array.isArray(r.issues) ? r.issues : [], costUsd: Number(r.costUsd || 0), dismissed: false };
   }
-  /** 제출 뒤 자동 검사: 화면을 다시 그리지 않고 카드 자리만 채운다 */
+  /** 저장 뒤 자동 검사: 화면을 다시 그리지 않고 카드 자리만 채운다 */
   function autoProofread(key, snap, week) {
     proofread(key, snap, true).then((res) => {
       if (reportWeek() !== week || !res.issues.length) return;
       WR.aiResultBySec[key] = res;
       paintAiCard();
       const s = liveSec(key);
-      notifyMsg(`[${s ? s.name : ''}] 제출했습니다. 맞춤법 제안이 ${res.issues.length}건 있습니다.`);
+      notifyMsg(`[${s ? s.name : ''}] 저장했습니다. 맞춤법 제안이 ${res.issues.length}건 있습니다.`);
     }).catch(() => {});
   }
   async function runProofread(key) {
@@ -2376,8 +2711,8 @@
     if (!n) { paintAiCard(); notifyMsg('제안한 줄이 이미 바뀌어 반영할 것이 없습니다.'); return; }
     touch(key, snap);
     renderWeekly();
-    if (submitNow) await submitSection(key, { skipAutoProofread: true });
-    else notifyMsg(`맞춤법 제안 ${n}건을 반영했습니다. [제출하기]를 눌러야 제출됩니다.`);
+    if (submitNow) await saveSection(key, { skipAutoProofread: true });
+    else notifyMsg(`맞춤법 제안 ${n}건을 반영했습니다. 자동으로 저장됩니다.`);
   }
   function paintAiCard() {
     if (!EDT) return;
@@ -2387,7 +2722,7 @@
     if (!res || res.dismissed || !res.issues.length || isLocked()) { box.replaceChildren(); return; }
     const card = h('div', 'wr-aicard');
     const hd = h('div', 'wr-aicard-h');
-    hd.append(ico('spell'), h('b', '', `맞춤법 제안 ${res.issues.length}건`), h('span', '', 'AI가 제출한 내용을 확인했습니다. 반영하지 않아도 제출은 유지됩니다.'));
+    hd.append(ico('spell'), h('b', '', `맞춤법 제안 ${res.issues.length}건`), h('span', '', 'AI가 저장한 내용을 확인했습니다. 반영하지 않으셔도 됩니다.'));
     card.append(hd);
     const picks = res.issues.map((it) => {
       const lb = h('label', 'wr-aicard-i');
@@ -2402,7 +2737,7 @@
     });
     const ft = h('div', 'wr-aicard-f');
     ft.append(
-      btn('wr-btn', '반영하고 다시 제출', () => {
+      btn('wr-btn', '반영하고 저장', () => {
         const p = picks.filter((x) => x.cb.checked).map((x) => x.it);
         if (!p.length) { notifyMsg('반영할 항목을 골라 주세요.', true); return; }
         applyIssues(key, p, true);
@@ -2447,7 +2782,7 @@
     nav.setAttribute('aria-label', '구역 목록');
     const navH = h('div', 'wr-navh');
     me.navCnt = h('span', 'wr-navcnt');
-    navH.append(h('span', '', '제출 현황'), me.navCnt);
+    navH.append(h('span', '', '작성 현황'), me.navCnt);
     nav.append(navH);
     groupsOf().forEach(([g, list]) => {
       nav.append(h('div', 'wr-nav-grp', g));
@@ -2475,6 +2810,20 @@
         me.nav.push({ key: s.key, el: it, state: st, sig: '' });
       });
     });
+    if (WR.pastWeeks.length) {
+      const g = h('div', 'wr-past');
+      g.append(h('div', 'wr-nav-grp', '지난 보고'));
+      const l = h('div', 'wr-past-l');
+      WR.pastWeeks.forEach((w) => {
+        const b = h('button', 'wr-pastb');
+        b.type = 'button';
+        b.append(h('span', '', fmtMdRange(w.weekStart, w.weekEnd)), h('small', '', pastLabel(w)));
+        b.onclick = () => openPast(w.weekStart, key);
+        l.append(b);
+      });
+      g.append(l);
+      nav.append(g);
+    }
     const navWrap = h('div', 'wr-navwrap');
     const mob = h('button', 'wr-mobsw');
     mob.type = 'button';
@@ -2484,7 +2833,7 @@
     mob.onclick = () => openSheet();
     navWrap.append(mob, nav);
 
-    /* ---------- 제목 · 상태 · 제출 ---------- */
+    /* ---------- 제목 · 상태 · 저장 ---------- */
     const edHead = h('div', 'wr-edh');
     const ttl = h('div', 'wr-edt');
     me.pill = h('span');
@@ -2492,16 +2841,65 @@
     const actBox = h('div', 'wr-edh-act');
     me.save = h('span', 'wr-savest');
     me.save.setAttribute('role', 'status');
-    me.bNoChange = btn('wr-btn wr-nochg', '변동 없음으로 제출', () => submitSection(key, { noChange: true }));
-    me.bSubmit = btn('primary wr-btn wr-submit', '제출하기', () => submitSection(key));
-    me.bRedo = btn('wr-btn wr-submit', '다시 고치기', () => { const t = editors[0]; if (isPhone()) setCol('actual'); t.ta.focus(); t.ta.setSelectionRange(t.ta.value.length, t.ta.value.length); });
+    me.bSave = btn('primary wr-btn wr-submit', '저장하기', () => saveSection(key));
     const bTools = btn('wr-btn wr-toolbtn', '도구', () => openSheet(true));
-    actBox.append(me.save, me.bNoChange, bTools, me.bSubmit, me.bRedo);
+    me.chip = btn('wr-alchip', '', () => me.alerts.scrollIntoView({ block: 'center' }), 'warn');
+    me.chip.dataset.n = '0';
+    actBox.append(me.chip, me.save, bTools, me.bSave);
     if (isReadOnly) actBox.classList.add('ro');
     edHead.append(ttl, actBox);
     me.sub = h('div', 'wr-edsub');
     me.alerts = h('div', 'wr-alerts');
     me.aiBox = h('div', 'wr-aibox');
+    // 안내가 화면 밖으로 나갔을 때만 제목 줄에 [확인할 것 N건] 을 보인다
+    if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver((es) => { me.chip.classList.toggle('on', !es[es.length - 1].isIntersecting); }).observe(me.alerts);
+
+    /* ---------- 파트 확인: 파트마다 고침 · 변동 없음 · 남음 ---------- */
+    me.same = init.same || (init.same = {});
+    me.parts = h('details', 'wr-parts');
+    me.parts.open = WR.partsOpen == null ? !isPhone() : WR.partsOpen; // 휴대폰에서는 접어 두어 작성 칸이 먼저 보이게 한다
+    const partsH = h('summary', 'wr-parts-h');
+    const partsN = h('span', 'wr-sub');
+    partsH.append(h('b', '', '파트 확인'), partsN, h('span', 'grow'), ico('down'));
+    partsH.onclick = () => { WR.partsOpen = !me.parts.open; };
+    const partsL = h('ul', 'wr-parts-l');
+    me.parts.append(partsH, partsL);
+    let partSig = '';
+    me.paintParts = (ps, locked) => {
+      const sig = JSON.stringify([ps, locked]);
+      if (sig === partSig) return;
+      partSig = sig;
+      const back = holdPlace();
+      const act = me.parts.contains(document.activeElement) ? document.activeElement.dataset.part : null;
+      const left = ps.filter((x) => x.state === 'left');
+      partsN.textContent = left.length && ON_DEMAND.includes(key) ? '바뀐 것이 없다고 확인하면 엑셀에서 회색이 빠집니다.' : left.length ? `${ps.length}개 중 ${left.length}개 남음` : '모두 확인했습니다.';
+      const items = [];
+      ps.forEach((x) => {
+        const li = h('li', 'wr-part s-' + x.state);
+        li.append(h('span', 'wr-part-n', x.label));
+        if (x.state === 'changed') { const t = h('span', 'wr-part-t'); t.append(ico('check'), h('span', '', '고침')); li.append(t); } else if (x.state === 'empty') li.append(h('span', 'wr-part-t', '빈 칸'));
+        else {
+          const on = x.state === 'same';
+          const b = btn('wr-part-b', '변동 없음', () => markSame(key, [x.key], !on), on ? 'check' : 'box');
+          b.dataset.part = 'p:' + x.key;
+          b.setAttribute('aria-pressed', String(on));
+          b.setAttribute('aria-label', `${x.label} 변동 없음`);
+          b.title = on ? '다시 누르면 취소합니다.' : '이번 주에 바뀐 것이 없으면 눌러 주세요.';
+          b.disabled = locked;
+          li.append(b);
+        }
+        items.push(li);
+      });
+      if (!locked && left.length > 1) {
+        const all = btn('wr-link', '남은 파트 모두 변동 없음', () => {
+          if (confirm(`남은 파트 ${left.length}개를 모두 [변동 없음]으로 표시할까요?\n${left.map((x) => `- ${x.label}`).join('\n')}\n다른 분이 맡은 파트가 있으면 [취소]를 눌러 주세요.`)) markSame(key, left.map((x) => x.key), true);
+        });
+        const li = h('li', 'wr-part-all'); li.append(all); items.push(li);
+      }
+      partsL.replaceChildren(...items);
+      if (act) { const b = [...me.parts.querySelectorAll('[data-part]')].find((y) => y.dataset.part === act); if (b) b.focus({ preventScroll: true }); }
+      back();
+    };
 
     /* ---------- 작성 도구 ---------- */
     const canBring = !isReadOnly && !!prevSec;
@@ -2565,6 +2963,7 @@
       };
       add('bring', '전주 계획 가져오기', () => me.bringPlan(), { disabled: !canBring, note: '금주 실적으로' });
       add('cols', '전주와 비교', () => { if (!WR.cmpOpen) toggleCmp(); else cmpBox.scrollIntoView({ block: 'nearest' }); }, { disabled: !prevSec });
+      if (WR.pastWeeks.length) add('cols', '지난 보고 보기', () => openPast(WR.pastWeeks[0].weekStart, key), { note: `최근 ${WR.pastWeeks.length}개 주차` });
       add('spell', 'AI 맞춤법 검사', () => runProofread(key), { disabled: isReadOnly || !!WR.aiCheckingKey });
       add('note', noteLb, toggleNotes, { disabled: isReadOnly && !secNotes.length });
       moreItems().filter(Boolean).forEach(([lb, fn, o]) => add('down', lb, fn, Object.assign({ cls: 'noico' }, o)));
@@ -2617,9 +3016,10 @@
     const prog = {};
     const kpiPatch = init.kpi || {};
     const photos = init.photos || null;
+    me.kpiPrune = () => { const keep = pruneKpi(kpiPatch); Object.keys(kpiPatch).forEach((p) => { if (!(p in keep)) delete kpiPatch[p]; }); };
     me.kpiSent = (sentKpi) => dropSentKpi(kpiPatch, sentKpi);
     me.snap = () => {
-      const s = { kpi: pruneKpi(kpiPatch) };
+      const s = { kpi: pruneKpi(kpiPatch), same: Object.assign({}, me.same) };
       if (blocks) {
         s.blocks = {};
         blocks.forEach((b) => { s.blocks[b.key] = { actual: '', plan: '' }; });
@@ -2888,14 +3288,6 @@
 
     /* ---------- 전주와 비교 ---------- */
     const cmpBox = h('div', 'wr-cmpbox');
-    const numbered = (t) => {
-      const d = h('div', 'wr-prevnum');
-      const arr = normLines(t);
-      while (arr.length && !arr[arr.length - 1].trim()) arr.pop();
-      if (!arr.length) { d.append(h('span', 'wr-ovm', '(없음)')); return d; }
-      arr.forEach((ln, i) => { const r = h('div', '', ln || ' '); r.dataset.no = String(i + 1); d.append(r); });
-      return d;
-    };
     function drawCmp() {
       bCmp.classList.toggle('on', !!WR.cmpOpen);
       bCmp.setAttribute('aria-expanded', String(!!WR.cmpOpen));
@@ -2943,6 +3335,12 @@
       markEditing();
       notifyMsg('가져오기 전 내용으로 되돌렸습니다.');
     };
+    me.goTo = (col, block, line) => { const e = editors.find((x) => x.col === col && x.block === (block || '')); if (e) e.goLine(line); };
+    /** 두 글을 모두 남긴 줄에 노란 표시를 한다 */
+    me.paintBoth = (list) => editors.forEach((e) => {
+      const at = new Set(list.filter((x) => x.col === e.col && x.block === e.block).map((x) => x.at));
+      e.box.querySelectorAll('.wr-ta-bg span[data-ln]').forEach((sp, i) => sp.classList.toggle('wr-ln-both', at.has(i)));
+    });
     me.jumpOver = (o) => {
       if (!o) return;
       const e = editors.find((x) => x.col === o.col && x.block === (o.block || ''));
@@ -3042,7 +3440,7 @@
       }
     }
 
-    ed.append(edHead, me.sub, me.alerts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
+    ed.append(edHead, me.sub, me.alerts, me.parts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
 
     /* ---------- 매출 · 인원 숫자표 (본사기획 · 본사재무) ---------- */
     if (schema.hasCommonKpi) ed.append(buildKpi(kpiPatch, isReadOnly, markEditing));
@@ -3153,6 +3551,8 @@
         if (sel) e.ta.setSelectionRange(sel[0], sel[1]);
         e.syncText();
       });
+      Object.keys(me.same).forEach((k) => { delete me.same[k]; });
+      Object.assign(me.same, snap.same);
       if (init.prog && snap.prog) {
         Object.assign(init.prog, snap.prog);
         Object.keys(prog).forEach((k) => { if (prog[k].value !== snap.prog[k]) prog[k].value = snap.prog[k]; });
@@ -3249,7 +3649,7 @@
         if (p) Object.assign(p, r.photo, { slot: sd.slot, caption: p.caption || r.photo.caption });
         touch(key, snap);
       }
-      notifyMsg(`[${sd.label}] 사진을 올렸습니다. [제출하기]를 눌러야 제출됩니다.`);
+      notifyMsg(`[${sd.label}] 사진을 올렸습니다. 자동으로 저장됩니다.`);
     } catch (e) {
       redraw();
       notifyMsg(`사진을 올리지 못했습니다. ${errKind(e) === 'net' ? '인터넷 연결을 확인한 뒤 ' : ''}다시 올려 주세요.`, true);
@@ -3271,7 +3671,7 @@
     sm.append(h('b', '', '매출 · 인원 숫자표'), h('span', 'wr-sub', '본사기획 · 본사재무가 함께 씁니다. 합계와 달성률은 자동으로 계산됩니다.'), h('span', 'grow'), ico('down'));
     det.append(sm);
     const body = h('div', 'wr-kpi-body');
-    body.append(h('div', 'wr-sub', '고친 숫자는 [제출하기]를 누를 때 저장됩니다.'));
+    body.append(h('div', 'wr-sub', '고친 숫자는 [저장하기]를 누를 때 저장됩니다.'));
     const inp = (p, type, step, ph, recalc) => {
       const i = h('input');
       i.type = type; i.disabled = isReadOnly; i.dataset.fid = 'kpi:' + p;
@@ -3509,7 +3909,7 @@
         dlg.close();
         if (picked.length && onApply) await onApply(picked, false);
       };
-      const bSaveFix = h('button', 'primary', '선택 항목 반영하고 제출');
+      const bSaveFix = h('button', 'primary', '선택 항목 반영하고 저장');
       bSaveFix.type = 'button';
       bSaveFix.onclick = async () => {
         const picked = chkItems.filter((x) => x.cb.checked).map((x) => x.it);
@@ -3694,7 +4094,9 @@
               const rr = await api('wr_revision_restore', { revisionId: rv.id }, { flow: '주간보고 복구' });
               captureCurrent();
               if (WR.dirtyMap[sec.key]) { stash(sec.key, WR.draftMap[sec.key], '복구하기 전에 쓰던 글'); clearDraft(sec.key); }
-              delete WR.conflict[sec.key];
+              delete WR.picks[sec.key];
+              delete WR.pickUndo[sec.key];
+              savePicks(sec.key);
               delete WR.undo[sec.key];
               if (rr.section) replaceSec(sec.key, rr.section);
               notifyMsg(`[${sec.name}] v${rv.version} 버전으로 복구했습니다.`);
