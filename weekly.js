@@ -2251,7 +2251,107 @@
     wrap.append(grid);
   }
 
-  /* ==================== AI Proofread Review Modal (Claude Opus, R10.8) ==================== */
+  /* ==================== AI Proofread Review Modal (Claude Opus, R10.8 / Inline Yellow Diff R10.9) ==================== */
+  function buildInlineDiffFrags(origStr, suggStr) {
+    const a = String(origStr || '');
+    const b = String(suggStr || '');
+    const n = a.length;
+    const m = b.length;
+    const markA = new Uint8Array(n);
+    const markB = new Uint8Array(m);
+    const isWordCh = (ch) => /[0-9A-Za-z가-힣]/.test(ch);
+
+    if (n * m <= 90000) {
+      // Character-level LCS DP for exact multi-spot typo & spacing diffs
+      const cols = m + 1;
+      const dp = new Uint16Array((n + 1) * cols);
+      for (let i = n - 1; i >= 0; i--) {
+        const rowOff = i * cols;
+        const nextRowOff = (i + 1) * cols;
+        for (let j = m - 1; j >= 0; j--) {
+          if (a.charCodeAt(i) === b.charCodeAt(j)) {
+            dp[rowOff + j] = dp[nextRowOff + j + 1] + 1;
+          } else {
+            const down = dp[nextRowOff + j];
+            const right = dp[rowOff + j + 1];
+            dp[rowOff + j] = down >= right ? down : right;
+          }
+        }
+      }
+      let i = 0;
+      let j = 0;
+      while (i < n && j < m) {
+        if (a.charCodeAt(i) === b.charCodeAt(j)) {
+          i++;
+          j++;
+        } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+          markA[i] = 1;
+          if (j > 0 && isWordCh(b[j - 1])) markB[j - 1] = 1;
+          if (j < m && isWordCh(b[j])) markB[j] = 1;
+          i++;
+        } else {
+          markB[j] = 1;
+          if (i > 0 && isWordCh(a[i - 1])) markA[i - 1] = 1;
+          if (i < n && isWordCh(a[i])) markA[i] = 1;
+          j++;
+        }
+      }
+      while (i < n) { markA[i++] = 1; }
+      while (j < m) { markB[j++] = 1; }
+    } else {
+      // Fallback common prefix/suffix for very long lines
+      let p = 0;
+      while (p < n && p < m && a[p] === b[p]) p++;
+      let s = 0;
+      while (s < n - p && s < m - p && a[n - 1 - s] === b[m - 1 - s]) s++;
+      for (let i = p; i < n - s; i++) markA[i] = 1;
+      for (let j = p; j < m - s; j++) markB[j] = 1;
+    }
+
+    // Expand marks outward to whole words so 1-char typos & spacing fixes stand out clearly
+    const expandToWords = (str, arr) => {
+      const out = new Uint8Array(arr);
+      const len = str.length;
+      for (let k = 0; k < len; k++) {
+        if (!arr[k]) continue;
+        let l = k;
+        while (l > 0 && isWordCh(str[l - 1])) { l--; out[l] = 1; }
+        let r = k;
+        while (r + 1 < len && isWordCh(str[r + 1])) { r++; out[r] = 1; }
+      }
+      return out;
+    };
+
+    const expA = expandToWords(a, markA);
+    const expB = expandToWords(b, markB);
+
+    const toFrag = (str, mask, cls) => {
+      const frag = document.createDocumentFragment();
+      let idx = 0;
+      while (idx < str.length) {
+        const isHi = mask[idx] === 1;
+        let end = idx + 1;
+        while (end < str.length && (mask[end] === 1) === isHi) end++;
+        const chunk = str.slice(idx, end);
+        if (isHi) {
+          const mk = document.createElement('mark');
+          mk.className = cls;
+          mk.textContent = chunk;
+          frag.appendChild(mk);
+        } else {
+          frag.appendChild(document.createTextNode(chunk));
+        }
+        idx = end;
+      }
+      return frag;
+    };
+
+    return {
+      origFrag: toFrag(a, expA, 'wr-ai-hl-orig'),
+      suggFrag: toFrag(b, expB, 'wr-ai-hl-sugg'),
+    };
+  }
+
   function openProofreadModal(sec, res, onApply) {
     let dlg = document.getElementById('wr-aidlg');
     if (dlg) dlg.remove();
@@ -2286,8 +2386,15 @@
           h('span', 'wr-ai-loc', `${it.colLabel || (it.col === 'plan' ? '차주 계획' : '금주 실적')} · ${it.lineNo}줄`),
           h('span', 'note', it.reason || '')
         );
+        const { origFrag, suggFrag } = buildInlineDiffFrags(it.original, it.suggested);
         const diff = h('div', 'wr-ai-diff');
-        diff.append(h('del', '', it.original), h('ins', '', it.suggested));
+        const rowOrig = h('div', 'wr-ai-row orig');
+        const txtOrig = h('span', 'wr-ai-rtxt'); txtOrig.appendChild(origFrag);
+        rowOrig.append(h('span', 'wr-ai-rlb orig', '원문'), txtOrig);
+        const rowSugg = h('div', 'wr-ai-row sugg');
+        const txtSugg = h('span', 'wr-ai-rtxt'); txtSugg.appendChild(suggFrag);
+        rowSugg.append(h('span', 'wr-ai-rlb sugg', '수정'), txtSugg);
+        diff.append(rowOrig, rowSugg);
         content.append(meta, diff);
         card.append(cb, content);
         body.append(card);

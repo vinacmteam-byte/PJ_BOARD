@@ -472,6 +472,22 @@
         }
       ],
       "source": "deploy"
+    },
+    {
+      "tag": "R10.9",
+      "status": "deployed",
+      "deployedAt": "2026-12-30T07:25:00+07:00",
+      "server": "CloudRun-R10.8",
+      "front": null,
+      "cache": "12300725",
+      "title": "AI 맞춤법 검사 결과 틀린 단어만 노란 형광펜 강조",
+      "changes": [
+        {
+          "type": "feat",
+          "text": "전체 줄 취소선/초록 배경 제거 : 문자 단위 LCS 비교 + 단어 단위 확장으로 틀린/띄어쓸 부분만 노란 형광펜(원문 빨간 밑줄 · 수정 파란 밑줄)으로 즉시 강조"
+        }
+      ],
+      "source": "deploy"
     }
   ]
 }
