@@ -4780,15 +4780,16 @@ window.addEventListener('popstate',ev=>{
 },true);
 
 /* ---------- 열쇠 관리 (관리자) ---------- */
-const D_ROLES_IN=['관리자','설계파트','사내 담당','견적팀'],D_ROLES_EX=['외부 설계사','외부 협력사'];
+const D_ROLE_SUB='흥옌 주간보고 관리자';   // 법인 서브 관리자 (서버 src/weekly_org.js 의 SUB_ROLES 와 같은 이름)
+const D_ROLES_IN=['관리자','설계파트','사내 담당','견적팀',D_ROLE_SUB],D_ROLES_EX=['외부 설계사','외부 협력사'];
 const D_ROLE_HELP={'관리자':'모든 화면 편집, 계정 관리, 알림 · 백업 관리','설계파트':'설계도서 전체 등록·승인·종결·삭제. 프로젝트 관리는 고른 파트만 편집',
-  '사내 담당':'설계도서 열람과 오류·의견 등록. 프로젝트 관리는 고른 파트만 편집','견적팀':'사내 담당과 같음 (적산 담당 표시용)',
+  '사내 담당':'설계도서 열람과 오류·의견 등록. 프로젝트 관리는 고른 파트만 편집','견적팀':'사내 담당과 같음 (적산 담당 표시용)',[D_ROLE_SUB]:'흥옌 주간보고만 보고 고침. 프로젝트, 설계도서, 계정, 다른 구역은 볼 수 없음',
   '외부 설계사':'고른 현장만: 도면 등록·파일 올리기, 제출도서, 의견 회신과 상태(설계사 확인·수정 예정·부분반영)','외부 협력사':'고른 현장만: 열람, 파일 받기, 의견 회신'};
 async function dCopy(text,okMsg){try{await navigator.clipboard.writeText(text)}catch(e){const t=el('textarea');t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}setSave(okMsg||'복사했습니다.')}
 const dKeyState=(k,today)=>k.status==='중지'?'중지':k.locked?'잠금':k.expiry&&k.expiry<today?'만료':'사용';
 const dIsAccMode=K=>(typeof IS_JWT!=='undefined'&&IS_JWT)||!!(K&&K.keys&&K.keys.length&&K.keys[0].uid&&!K.keys[0].key);
 const dBoardBaseUrl=()=>{try{return location.origin+location.pathname}catch(e){return ''}};
-const dAccMsg=(k,tempPw)=>{const u=dBoardBaseUrl();const lines=['[DECV 프로젝트 관리] '+k.name+'님 로그인 안내입니다.','접속 주소: '+u,'아이디: '+(k.loginId||'(미설정)')];if(tempPw)lines.push('임시 비밀번호: '+tempPw,'첫 로그인 후 비밀번호를 바로 변경해 주세요.');if(k.expiry)lines.push('사용 기간: '+k.expiry+'까지');const st=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');if(st&&st!=='전체'&&st!=='*')lines.push('볼 수 있는 현장: '+st);return lines.join('\n')};
+const dAccMsg=(k,tempPw)=>{const u=dBoardBaseUrl();const sub=k.role===D_ROLE_SUB,lines=[(sub?'[흥옌 주간업무보고] ':'[DECV 프로젝트 관리] ')+k.name+'님 로그인 안내입니다.','접속 주소: '+u,'아이디: '+(k.loginId||'(미설정)')];if(tempPw)lines.push('임시 비밀번호: '+tempPw,'첫 로그인 후 비밀번호를 바로 변경해 주세요.');if(k.expiry)lines.push('사용 기간: '+k.expiry+'까지');const st=Array.isArray(k.sites)?k.sites.join(', '):String(k.sites||'');if(sub)lines.push('작성 링크 (로그인 불필요): '+u+'?wr=weekly&org=hungyen');else if(st&&st!=='전체'&&st!=='*')lines.push('볼 수 있는 현장: '+st);return lines.join('\n')};
 const dKeyMsg=(k,url)=>'[DECV 설계도서] '+k.name+'님 접속 주소입니다.\n'+url+'\n\n이 주소가 곧 열쇠이니 다른 사람과 공유하지 마세요.'+(k.expiry?'\n사용 기간: '+k.expiry+'까지':'')+((k.sites&&k.sites!=='전체')?'\n볼 수 있는 현장: '+k.sites:'');
 async function dKeysPage(box){
   const jwtUi=typeof IS_JWT!=='undefined'&&IS_JWT;
@@ -4911,7 +4912,7 @@ function dKeyForm(k,ext){
         ['expiry','만료일',k.expiry||'기한 없음']);
       if(accMode&&!ext)rows.push(['phone','전화번호 (Zalo ZNS)',k.phone||'-'],['zaloUserId','Zalo User ID (OA)',k.zaloUserId||'-']);
       rows.push(['sites','도서 현장',sitesStr||(ext?'지정 필요':'전체'),true]);
-      if(!ext&&k.role!=='관리자')rows.push(['parts','편집 파트 (프로젝트 관리)',partsStr||'-',true]);
+      if(!ext&&k.role!=='관리자'&&k.role!==D_ROLE_SUB)rows.push(['parts','편집 파트 (프로젝트 관리)',partsStr||'-',true]);
       rows.push(['status','상태',k.status+(ks&&ks!==k.status?' ('+ks+')':'')]);
       rows.push(['last','최근 접속',lastStr||'접속 기록 없음']);
       rows.forEach(([key,lab,val,wide])=>grid.append(dReadField({k:key,l:lab,wide:!!wide},val)));
@@ -4927,7 +4928,8 @@ function dKeyForm(k,ext){
     }
     og=el('input');og.value=k?k.org:'';og.placeholder=ext?'예: A건축':'예: CM팀';fld('org','소속',og);
     rl=el('select');(ext?D_ROLES_EX:D_ROLES_IN).forEach(r=>{const o=el('option');o.value=o.textContent=r;rl.append(o)});rl.value=k?k.role:(ext?'외부 설계사':'사내 담당');rl.disabled=!!me;
-    const rh=fld('role','역할 <i>*</i>',rl,false,D_ROLE_HELP[rl.value]);rl.onchange=()=>{rh.querySelector('small').textContent=D_ROLE_HELP[rl.value];if(pw)pw.style.display=rl.value==='관리자'?'none':''};
+    const rh=fld('role','역할 <i>*</i>',rl,false,D_ROLE_HELP[rl.value]);rl.onchange=()=>{rh.querySelector('small').textContent=D_ROLE_HELP[rl.value];subHide()};
+    const subHide=()=>{const s=rl.value===D_ROLE_SUB;if(pw)pw.style.display=s||rl.value==='관리자'?'none':'';['sites','phone','zaloUserId'].forEach(x=>{const w=F[x]&&F[x].closest('.dff');if(w)w.style.display=s?'none':''})};
     ex=el('input');ex.type='date';ex.disabled=!!me;
     if(k)ex.value=k.expiry||'';else if(ext){const d=new Date(day(today)*864e5);d.setUTCMonth(d.getUTCMonth()+6);ex.value=d.toISOString().slice(0,10)}
     fld('expiry','만료일'+(ext?' <i>*</i>':''),ex,false,ext?'기본 6개월. 계약 기간에 맞추세요.':'비우면 기한 없음');
@@ -4950,7 +4952,8 @@ function dKeyForm(k,ext){
     if(!ext){const pb=el('div','dchk');const curP=new Set((Array.isArray(k&&k.parts)?k.parts:String(k?k.parts:'').split(',')).map(x=>String(x).trim()).filter(Boolean));
       (typeof PARTDEF!=='undefined'?PARTDEF:[]).forEach(p=>{const l=el('label');const c=el('input');c.type='checkbox';c.value=p.name;c.checked=curP.has(p.name);l.append(c,document.createTextNode(' '+p.name));pb.append(l)});
       if(!pb.children.length)pb.append(el('small','note','등록된 파트가 없습니다.'));
-      pw=fld('parts','편집 파트 (프로젝트 관리)',pb,true,'고른 파트의 업무만 고칠 수 있고, 나머지는 보기만 합니다.');if(rl.value==='관리자')pw.style.display='none'}
+      pw=fld('parts','편집 파트 (프로젝트 관리)',pb,true,'고른 파트의 업무만 고칠 수 있고, 나머지는 보기만 합니다.');}
+    subHide();
     ss=el('select');(accMode?['활성','중지']:['사용','중지']).forEach(v=>{const o=el('option');o.value=o.textContent=v;ss.append(o)});ss.value=k?(accMode?(k.status==='중지'?'중지':'활성'):k.status):(accMode?'활성':'사용');ss.disabled=!!me;fld('status','상태',ss);
     dlg.append(f);f0=uiSnap(f);
     if(k)dlg.append(keySec());

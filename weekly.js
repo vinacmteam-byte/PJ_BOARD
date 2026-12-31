@@ -89,6 +89,19 @@
     return !!(typeof PERMS !== 'undefined' && PERMS && PERMS.external);
   }
 
+  /* 따로 운영하는 법인: 전용 링크 (?wr=weekly&org=hungyen) 와 서브 관리자 계정. 무엇을 볼 수 있는지는 서버 (src/weekly_org.js) 가 정한다 */
+  const ORGS = { hungyen: { name: '흥옌', secs: ['corp_tcc'] } };
+  const ORG_SECS = new Set(Object.values(ORGS).flatMap((o) => o.secs));
+  let urlOrg = '';
+  const orgKey = () => (WR.openMode ? urlOrg : (typeof PERMS !== 'undefined' && PERMS && PERMS.weeklyOnly) || '');
+  const isOrg = () => !!orgKey();
+  const brand = () => { const k = orgKey(); return !k ? 'DECV' : (Object.hasOwn(ORGS, k) ? ORGS[k].name : ''); };
+  const orgLink = (k) => `?wr=weekly&org=${encodeURIComponent(k)}`;
+  const xlsWord = () => (isOrg() ? `${brand()} 시트만 정본 양식 그대로` : '정본 8시트 양식(.xlsx)으로');
+
+  const canUndo = () => WR.isAdmin || (!WR.openMode && isOrg()); // 이력 복구: 관리자, 또는 자기 법인의 서브 관리자
+  const hideWhy = (k) => (ORG_SECS.has(k) ? '전용 링크와 서브 관리자로 따로 운영하는 구역입니다. 집계와 알림에서 뺍니다.' : '작성 링크에 보이지 않고 집계에서도 뺀 구역입니다.');
+
   function wrAllowed() {
     return isAuthed() && !isExternal();
   }
@@ -117,7 +130,7 @@
   async function publicApi(action, payload) {
     const base = window.DECV_API || (typeof API !== 'undefined' && API) || (window.BOARD_CONFIG && (window.BOARD_CONFIG.API_URL || window.BOARD_CONFIG.URL)) || '';
     if (!base) throw new Error('API 주소 설정(config.js)이 없습니다.');
-    const body = JSON.stringify(Object.assign({ action }, payload || {}));
+    const body = JSON.stringify(Object.assign({ action }, payload || {}, urlOrg ? { org: urlOrg } : null));
     const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
     // 창을 닫는 순간에 보낸 임시 저장이 끊기지 않게 한다 (브라우저 한도 64KB)
     if (document.visibilityState === 'hidden' && new Blob([body]).size < 60000) init.keepalive = true;
@@ -224,6 +237,11 @@
     if (WR.openMode) return;
     const tb = document.getElementById('tabWR');
     if (tb) tb.hidden = !wrAllowed();
+    const only = isOrg() && wrAllowed();
+    if (document.documentElement.classList.contains('only-weekly') !== only) {
+      document.documentElement.classList.toggle('only-weekly', only);
+      document.querySelectorAll('.h1go').forEach((e) => { if (only) { e.dataset.wrOld = e.textContent; e.textContent = `${brand()} 주간업무보고`; } else if (e.dataset.wrOld) e.textContent = e.dataset.wrOld; });
+    }
     if (!wrAllowed() && typeof view !== 'undefined' && view === 'weekly') {
       document.body.classList.remove('weekly');
       if (typeof showHome === 'function') showHome();
@@ -1344,8 +1362,9 @@
     WR.sub = 'report';
     const qs = new URLSearchParams(location.search);
     const rawScope = String(qs.get('scope') || '').trim().toLowerCase();
-    WR.scope = (rawScope === 'cm' || rawScope === 'all') ? rawScope : '';
-    document.title = WR.scope === 'cm' ? 'DECV 주간업무보고 (CM · 현장)' : 'DECV 주간업무보고 작성';
+    urlOrg = String(qs.get('org') || '').trim().toLowerCase();
+    WR.scope = !urlOrg && (rawScope === 'cm' || rawScope === 'all') ? rawScope : '';
+    document.title = WR.scope === 'cm' ? 'DECV 주간업무보고 (CM · 현장)' : `${brand()} 주간업무보고 작성`;
     document.body.classList.remove('home', 'design', 'lessons', 'admin');
     document.body.classList.add('wr-open', 'weekly');
     const urlSec = qs.get('sec');
@@ -2116,7 +2135,7 @@
   function xlsBtn(cls, label, convert) {
     const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(convert));
     b.dataset.label = label;
-    b.title = convert ? '남은 파트를 확인한 뒤 정본 8시트 양식(.xlsx)으로 받습니다. 받은 뒤에도 작성은 계속할 수 있습니다.' : '정본 8시트 양식(.xlsx)으로 받습니다. 메모는 들어가지 않습니다.';
+    b.title = convert ? '남은 파트를 확인한 뒤 정본 8시트 양식(.xlsx)으로 받습니다. 받은 뒤에도 작성은 계속할 수 있습니다.' : `${xlsWord()} 받습니다. 메모는 들어가지 않습니다.`;
     b.disabled = !!WR.xlsBusy || !WR.report;
     if (WR.xlsBusy) b.lastChild.textContent = '엑셀 만드는 중';
     return b;
@@ -2457,7 +2476,7 @@
 
     if (!WR.openMode) {
       const head = h('div', 'wr-head');
-      head.append(h('h2', '', 'DECV 주간업무보고 취합'));
+      head.append(h('h2', '', `${brand()} 주간업무보고 취합`));
       const subTabs = h('div', 'tabs wr-subtabs');
       [['report', '주간업무보고'], ['scurve', '공정 S-Curve'], ['agenda', '회의 안건']].forEach(([k, lb]) => {
         const b = h('button', '', lb);
@@ -2466,7 +2485,7 @@
         b.onclick = () => { leaveEditor(); WR.sub = k; renderWeekly(); };
         subTabs.append(b);
       });
-      head.append(subTabs);
+      if (!isOrg()) head.append(subTabs);
       wrap.append(head);
     }
 
@@ -2494,13 +2513,13 @@
 
   function renderOpenBar() {
     const ob = h('header', 'wr-open-bar');
-    ob.append(h('h1', '', 'DECV 주간업무보고'));
+    ob.append(h('h1', '', `${brand()} 주간업무보고`));
     if (WR.report) {
       const rg = weekRanges(WR.report);
       const mk = (cls, lb, v) => { const s = h('span', cls, lb + ' '); s.append(h('b', '', v)); return s; };
       ob.append(mk('wr-rng', '금주 실적', rg.act), mk('wr-rng', '차주 계획', rg.plan));
       if (WR.scope === 'cm') ob.append(h('span', 'wr-scopetag', 'CM · 현장 전용'));
-      else if (WR.scope === 'all') ob.append(h('span', 'wr-scopetag all', '전체 12곳'));
+      else if (WR.scope === 'all') ob.append(h('span', 'wr-scopetag all', `전체 ${WR.sections.length}곳`));
       ob.append(h('span', 'grow'));
       if (isLocked()) ob.append(h('span', 'wr-lktag locked', '취합 마감 (읽기 전용)'));
       else if (fmtDue(WR.dueDate)) ob.append(mk('wr-due', '작성 마감', fmtDue(WR.dueDate)));
@@ -2552,7 +2571,7 @@
 
   function portalLink(search) {
     const u = new URL(location.href);
-    u.search = search || '?wr=weekly';
+    u.search = search || (isOrg() ? orgLink(orgKey()) : '?wr=weekly');
     u.hash = '';
     return u.toString();
   }
@@ -2573,7 +2592,7 @@
       return `- ${s.name}${st === 'wip' && what.length ? `: ${what.join(', ')}` : ''}`;
     });
     const out = [
-      '[DECV 주간업무보고 작성 요청]',
+      `[${brand()} 주간업무보고 작성 요청]`,
       `대상 주차: 실적 ${rg.act} / 계획 ${rg.plan}`,
     ];
     if (WR.report.openActive && fmtDue(WR.dueDate)) out.push(`작성 마감: ${fmtDue(WR.dueDate)}`);
@@ -2597,7 +2616,7 @@
     const has = !!(WR.report && WR.sections.length);
     return [
       has && [left ? `알림 문구 복사 (남은 ${left}곳)` : '알림 문구 복사 (모두 작성함)', () => copyOut(nudgeText(), `남은 ${left}곳의 알림 문구를 복사했습니다. Zalo 방에 붙여 넣어 주세요.`), { disabled: !left || isLocked() }],
-      WR.isAdmin && has && [`표시 구역 설정 (${conf.size}/${WR.sections.length})`, () => openPortalConfigModal(), { title: '작성 링크에 보일 부서와 현장을 켜고 끕니다.' }],
+      WR.isAdmin && has && [`표시 구역 설정 (${conf.size}/${WR.sections.filter((s) => !ORG_SECS.has(s.key)).length})`, () => openPortalConfigModal(), { title: '작성 링크에 보일 부서와 현장을 켜고 끕니다.' }],
       WR.isAdmin && ['새 주차 만들기', () => openCreateWeekModal()],
       WR.isAdmin && has && !WR.report.openActive && ['작성 주차로 지정', () => setWeekFlags({ openActive: true, isLocked: false }, `${fmtMdRange(WR.curWeek, WR.report.weekEnd)} 을 작성 주차로 지정했습니다.`)],
       WR.isAdmin && has && isLocked() && ['마감 해제', () => setWeekFlags({ isLocked: false }, '마감을 해제했습니다.')], // 작성 중인 주차는 잠그지 않는다: 엑셀을 받은 뒤에도 고칠 수 있어야 한다
@@ -2680,7 +2699,7 @@
       const tr = h('tr', conf.has(s.key) ? '' : 'hid');
       const td = (lb, ...els) => { const d = h('td'); d.dataset.lb = lb; d.append(...els); tr.append(d); return d; };
       const nm = td('구역', h('b', '', s.name), h('span', 'wr-ovg', sc.group || ''));
-      if (!conf.has(s.key)) { const t = h('span', 'wr-hidtag', '숨김'); t.title = '작성 링크에 보이지 않고 집계에서도 뺀 구역입니다.'; nm.append(t); }
+      if (!conf.has(s.key)) { const t = h('span', 'wr-hidtag', ORG_SECS.has(s.key) ? '따로 운영' : '숨김'); t.title = hideWhy(s.key); nm.append(t); }
       const stTd = td('상태', statePill(h('span'), st));
       if (WR.dirtyMap[s.key]) stTd.append(h('span', 'wr-ovg', '이 화면에서 고치는 중'));
       const ps = partStates(s.key, snapOf(s));
@@ -2884,8 +2903,8 @@
         const nm = h('span', 'wr-sname', s.name);
         const right = h('span', 'wr-siicons');
         if (!WR.openMode && !confSet.has(s.key)) {
-          const hb = h('span', 'wr-hidtag', '숨김');
-          hb.title = '작성 링크에 보이지 않는 구역입니다.';
+          const hb = h('span', 'wr-hidtag', ORG_SECS.has(s.key) ? '따로 운영' : '숨김');
+          hb.title = hideWhy(s.key);
           right.append(hb);
         }
         const nCnt = WR.notes.filter((n) => n.sectionKey === s.key && !n.resolved).length;
@@ -3033,7 +3052,7 @@
     };
     const leftN = leftovers(key).length;
     const moreItems = () => [
-      WR.openMode && ['엑셀 다운로드 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy, title: '정본 8시트 양식으로 받습니다. 메모는 들어가지 않습니다.' }],
+      WR.openMode && ['엑셀 다운로드 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy, title: `${xlsWord()} 받습니다. 메모는 들어가지 않습니다.` }],
       !WR.openMode && ['엑셀 받기 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy }],
       ['새로 고침', () => (WR.openMode ? loadOpenPortal() : loadWeeklyList(WR.curWeek))],
       !WR.openMode && ['이력 · 복구', () => openRevisionsModal(WR.curWeek, liveSec(key))],
@@ -4287,7 +4306,7 @@
     const body = h('div', 'mfield-body');
     body.append(h('div', 'note', '기본 오픈 링크(?wr=weekly)에 보일 부서 · 현장을 켜고 끕니다. 숨긴 구역도 엑셀 다운로드 시 원본 8시트 양식과 기존 내용이 그대로 보존됩니다.'));
 
-    const allKeys = WR.sections.map((s) => s.key);
+    const allKeys = WR.sections.map((s) => s.key).filter((k) => !ORG_SECS.has(k)); // 따로 운영하는 법인은 여기서 켜고 끄지 않는다
     const cmKeys = (WR.portalConfig && WR.portalConfig.presets && Array.isArray(WR.portalConfig.presets.cm))
       ? WR.portalConfig.presets.cm
       : ['hq_cm', 'site_k8hh1', 'site_k8ct1', 'site_tht', 'site_k2ct1'];
@@ -4319,7 +4338,7 @@
     groups.forEach((grp) => {
       const items = orderedKeys
         .map((k) => ({ s: secByKey.get(k), sc: schemaFor(k) }))
-        .filter((x) => x.s && ((x.sc && x.sc.group) || '공통') === grp);
+        .filter((x) => x.s && !ORG_SECS.has(x.s.key) && ((x.sc && x.sc.group) || '공통') === grp);
       if (!items.length) return;
       body.append(h('div', 'wr-vis-grp', grp));
       const gWrap = h('div', 'wr-vis-grid');
@@ -4343,11 +4362,12 @@
       return u.toString();
     };
     const lBox = h('div', 'wr-vis-links');
-    lBox.append(h('b', '', '바로 쓰는 배포 주소 (2개 버전 동시 운영 가능)'));
+    lBox.append(h('b', '', '바로 쓰는 작성 주소'));
     [
       ['설정 연동 기본 링크', '?wr=weekly'],
       ['CM + 현장 전용 고정 링크', '?wr=weekly&scope=cm'],
-      ['전체 12곳 고정 링크', '?wr=weekly&scope=all'],
+      [`전체 ${allKeys.length}곳 고정 링크`, '?wr=weekly&scope=all'],
+      ...Object.keys(ORGS).map((k) => [`${ORGS[k].name} 전용 링크`, orgLink(k)]),
     ].forEach(([lb, qs]) => {
       const url = mkUrl(qs);
       const row = h('div', 'wr-vis-lrow');
@@ -4552,7 +4572,7 @@
     notifyMsg(`${u.label} 파트를 되돌리기 전 글로 돌려놓았습니다.`);
   }
   async function openRevisionsModal(weekStart, sec) {
-    const canRestore = WR.isAdmin && !isLocked();
+    const canRestore = canUndo() && !isLocked();
     let dlg = document.getElementById('wr-revdlg');
     if (dlg) dlg.remove();
     dlg = h('dialog', 'wr-xlsdlg wr-revdlg');
@@ -4602,7 +4622,7 @@
           bSee.disabled = false;
         };
         tdAct.append(bSee);
-        if (WR.isAdmin && !isLocked()) {
+        if (canUndo() && !isLocked()) {
           const bRest = h('button', 'icon', '이 버전 복구');
           bRest.type = 'button';
           bRest.onclick = async () => {
@@ -5096,5 +5116,6 @@
   window.wrSyncTab = wrSyncTab;
   window.wrStartOpenPortal = wrStartOpenPortal;
   window.openDesignExcelUpload = openDesignExcelUpload;
+  window.wrCanShow = wrAllowed;
   window.wrHasUnsaved = wrHasUnsaved; // index.html 의 닫기 전 경고가 부른다
 })();
