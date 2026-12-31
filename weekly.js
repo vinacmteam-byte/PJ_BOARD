@@ -2889,6 +2889,7 @@
         if (!navWrap.isConnected) { ro.disconnect(); return; }
         const root = document.getElementById('wr-root');
         const view = Math.min(window.innerHeight, root && root.clientHeight ? root.clientHeight : window.innerHeight);
+        if (navWrap.parentElement) navWrap.parentElement.style.setProperty('--wr-view', `${view}px`);
         const past = navWrap.querySelector('.wr-past');
         navWrap.classList.toggle('is-fit', Boolean(past) && nav.offsetHeight + past.offsetHeight + 14 + 24 <= view);
         navWrap.style.top = `${Math.min(12, view - navWrap.offsetHeight - 12)}px`;
@@ -2969,8 +2970,19 @@
     const canBring = !isReadOnly && !!prevSec;
     const toggleCmp = () => {
       WR.cmpOpen = !WR.cmpOpen;
+      if (isPhone()) { drawCmp(); if (WR.cmpOpen) cmpBox.scrollIntoView({ block: 'nearest' }); return; }
+      const back = holdPlace(); // 글 칸의 너비가 바뀌어도 보던 줄이 움직이지 않게 한다
       drawCmp();
-      if (WR.cmpOpen) cmpBox.scrollIntoView({ block: 'nearest' });
+      sizers.forEach((f) => f());
+      back();
+      // 페이지 전체가 스크롤되는 작은 창에서는 붙어 있지 않으므로 전처럼 데려간다
+      if (WR.cmpOpen) { const r = cmpBox.getBoundingClientRect(); if (r.top > window.innerHeight - 40 || r.bottom < 80) cmpBox.scrollIntoView({ block: 'nearest' }); }
+      // 창 아래에 붙은 칸이 글 칸을 다 가리면 글 칸이 위에 보이게 내린다
+      if (WR.cmpOpen) {
+        const root = document.getElementById('wr-root');
+        const [b, c, e] = [cmpBox, cells, edHead].map((x) => x.getBoundingClientRect());
+        if (root && b.top < c.bottom && b.left < c.right && b.top - Math.max(c.top, e.bottom) < 200) root.scrollTop += Math.max(0, c.top - e.height - root.getBoundingClientRect().top - 8);
+      }
     };
     const toggleNotes = () => {
       WR.noteComposerOpen = !WR.noteComposerOpen;
@@ -3230,6 +3242,7 @@
         tag.textContent = same ? '전주 내용' : mod ? `수정 ${mod}줄` : '줄 지움';
         self.noteLabels.forEach(([nt, el]) => { el.textContent = locOf(nt, self); });
         if (self.pairSync) self.pairSync(); else syncGutter();
+        if (me.follow) me.follow();
         if (self.ai) self.ai.sync(); // 다른 분의 글이 들어오면 제안 자리도 다시 잡는다
       };
       self.syncText = syncText;
@@ -3256,8 +3269,9 @@
       const updActive = () => {
         const i = lineIdxFromPos(ta.value, ta.selectionStart);
         if (i !== activeLine) { activeLine = i; syncGutter(); }
+        if (me.follow) { me.follow(self, i); keepDock(self, lineSpan(i)); }
       };
-      ta.addEventListener('input', () => { activeLine = lineIdxFromPos(ta.value, ta.selectionStart); syncText(); markEditing(); keepCaret(self, lineSpan(activeLine)); });
+      ta.addEventListener('input', () => { activeLine = lineIdxFromPos(ta.value, ta.selectionStart); syncText(); markEditing(); if (me.follow) me.follow(self, activeLine); keepCaret(self, lineSpan(activeLine)); keepDock(self, lineSpan(activeLine)); });
       ta.addEventListener('scroll', () => { bg.scrollTop = ta.scrollTop; hideSelPill(); });
       ta.addEventListener('click', updActive);
       ta.addEventListener('focus', () => { updActive(); setTimeout(() => keepCaret(self, lineSpan(activeLine)), 350); });
@@ -3340,6 +3354,8 @@
     }
     const prevBlk = (k) => ((prevSec && prevSec.extra && prevSec.extra.blocks) || {})[k] || { actual: '', plan: '' };
     const cells = h('div', 'wr-cells');
+    const work = h('div', 'wr-work');
+    const workL = h('div', 'wr-workl');
     if (blocks) {
       if (!isReadOnly) { const r = h('div', 'wr-blktop'); r.append(bringBtn()); cells.append(r); }
       blocks.forEach((b) => {
@@ -3368,25 +3384,117 @@
     const legend = h('div', 'wr-legend');
     const lg = (cls, a, b) => { const s = h('span'); s.append(h('b', cls, a), document.createTextNode(' ' + b)); return s; };
     if (prevSec) legend.append(lg('', '회색', '전주 내용'), lg('mod', '파란색', '이번 주에 고친 줄'));
-    legend.append(h('span', '', '앞 띄어쓰기는 엑셀에서 자동으로 맞춰집니다.'));
 
-    /* ---------- 전주와 비교 ---------- */
-    const cmpBox = h('div', 'wr-cmpbox');
+    /* ---------- 전주와 비교 ----------
+       넓은 화면은 글 칸 오른쪽에 서고, 노트북은 창 아래에 낮게 붙는다. 커서가 있는 파트의 전주 글만 보여 준다.
+       휴대폰은 글 칸 아래에 전체를 보여 준다. */
+    const cmpBox = h('section', 'wr-cmpbox');
+    cmpBox.setAttribute('aria-label', '전주와 비교');
+    /** 전주 글을 파트(칸이 나뉜 구역은 칸)로 나눈 것 */
+    const cmpUnits = () => {
+      if (blocks) return blocks.map((b) => { const v = prevBlk(b.key); return { key: b.key, block: b.key, label: b.label, actual: normLines(v.actual), plan: normLines(v.plan) }; });
+      const [a, p] = [prevSec.actualText, prevSec.planText].map((t) => new Map(partsOf(t).map((x) => [x.key, x.key ? x.lines.slice(1) : x.lines])));
+      return [...new Set([...a.keys(), ...p.keys()])].map((k) => ({ key: k, block: '', label: k, actual: a.get(k) || [], plan: p.get(k) || [] }));
+    };
+    let cmpSig = '';
     function drawCmp() {
+      const on = !!WR.cmpOpen && !!prevSec;
+      const phone = isPhone();
       bCmp.classList.toggle('on', !!WR.cmpOpen);
       bCmp.setAttribute('aria-expanded', String(!!WR.cmpOpen));
-      cmpBox.replaceChildren();
-      if (!WR.cmpOpen || !prevSec) return;
+      work.classList.toggle('is-cmp', on && !phone);
+      if (!on) { cmpSig = ''; cmpBox.replaceChildren(); return; }
       const pr = WR.prevReport ? weekRanges(WR.prevReport) : { act: '', plan: '' };
-      const add = (lb, a, p) => {
+      if (phone) {
+        cmpSig = '';
+        cmpBox.replaceChildren();
+        const add = (lb, a, p) => {
+          const g = h('div', 'wr-cmpgrid');
+          const l = h('div'); l.append(h('b', '', `${lb}전주 실적 ${pr.act}`), numbered(a));
+          const r = h('div'); r.append(h('b', '', `${lb}전주 계획 ${pr.plan}`), numbered(p));
+          g.append(l, r);
+          cmpBox.append(g);
+        };
+        if (blocks) blocks.forEach((b) => add(`${b.label} · `, prevBlk(b.key).actual, prevBlk(b.key).plan));
+        else add('', prevSec.actualText, prevSec.planText);
+        return;
+      }
+      const units = cmpUnits();
+      const at = WR.cmpAt && WR.cmpAt.sec === key ? WR.cmpAt.key : units.length ? units[0].key : '';
+      const all = !!WR.cmpAll && units.length > 1;
+      const now = {};
+      editors.forEach((e) => { now[`${e.col}:${e.block}`] = new Set(normLines(e.ta.value).map((x) => x.trim()).filter(Boolean)); });
+      const show = (all ? units : units.filter((u) => u.key === at)).map((u) => ({ label: u.label, cols: ['actual', 'plan'].map((c) => {
+        const l = u[c].slice();
+        while (l.length && !l[l.length - 1].trim()) l.pop();
+        const set = now[`${c}:${u.block}`] || new Set();
+        return l.map((x) => [x, !!x.trim() && !set.has(normTxt(x).trim())]);
+      }) }));
+      const sig = JSON.stringify([all, at, pr, show]);
+      if (sig === cmpSig) return;
+      const same = cmpSig && JSON.stringify(JSON.parse(cmpSig).slice(0, 2)) === JSON.stringify([all, at]);
+      cmpSig = sig;
+      const old = cmpBox.querySelector('.wr-cmpb');
+      const y = same && old ? old.scrollTop : 0; // 같은 파트를 쓰는 동안에는 보던 자리를 지킨다
+      const act = cmpBox.contains(document.activeElement) ? document.activeElement.dataset.cmp : '';
+      const hd = h('div', 'wr-cmph');
+      const tt = h('div', 'wr-cmpt');
+      tt.append(h('span', 'wr-sub', '전주 내용'), h('b', '', all ? '전체' : at && (blocks ? (units.find((u) => u.key === at) || {}).label : at) || ''));
+      hd.append(tt, h('span', 'grow'));
+      if (units.length > 1) {
+        const b = btn('wr-link', all ? '이 파트만' : '전체 보기', () => { WR.cmpAll = !WR.cmpAll; drawCmp(); });
+        b.dataset.cmp = 'all';
+        hd.append(b);
+      }
+      const x = h('button', 'icon', '✕');
+      x.type = 'button'; x.dataset.cmp = 'x'; x.title = '비교 닫기';
+      x.setAttribute('aria-label', '비교 닫기');
+      x.onclick = () => { toggleCmp(); bCmp.focus({ preventScroll: true }); };
+      hd.append(x);
+      const body = h('div', 'wr-cmpb');
+      body.tabIndex = 0;
+      body.setAttribute('aria-label', '전주 글');
+      show.forEach((u) => {
+        if (all && u.label) body.append(h('div', 'wr-cmpu', u.label));
         const g = h('div', 'wr-cmpgrid');
-        const l = h('div'); l.append(h('b', '', `${lb}전주 실적 ${pr.act}`), numbered(a));
-        const r = h('div'); r.append(h('b', '', `${lb}전주 계획 ${pr.plan}`), numbered(p));
-        g.append(l, r);
-        cmpBox.append(g);
-      };
-      if (blocks) blocks.forEach((b) => add(`${b.label} · `, prevBlk(b.key).actual, prevBlk(b.key).plan));
-      else add('', prevSec.actualText, prevSec.planText);
+        u.cols.forEach((ls, i) => {
+          const c = h('div');
+          const lb = h('div', 'wr-cmpl');
+          lb.append(h('b', '', i ? '전주 계획' : '전주 실적'), h('span', 'wr-sub', i ? pr.plan : pr.act));
+          const n = ls.filter((l) => l[1]).length;
+          if (n) { const t = h('span', 'wr-cmpn', `고치거나 지운 줄 ${n}`); lb.append(t); }
+          const d = h('div', 'wr-prevnum');
+          if (!ls.length) d.append(h('span', 'wr-ovm', '(없음)'));
+          ls.forEach(([t, dif]) => { const ln = h('div'); ln.append(h('span', dif ? 'wr-cmpdif' : '', t || ' ')); d.append(ln); });
+          c.append(lb, d);
+          g.append(c);
+        });
+        body.append(g);
+      });
+      if (!show.length) body.append(h('p', 'wr-ovm', '전주에는 없던 파트입니다.'));
+      cmpBox.replaceChildren(hd, body);
+      body.scrollTop = y;
+      if (act) { const f = cmpBox.querySelector(`[data-cmp="${act}"]`); if (f) f.focus({ preventScroll: true }); }
+    }
+    /** 커서가 옮겨 간 파트를 따라간다 */
+    me.follow = (cell, line) => {
+      if (cell) {
+        let k = cell.block;
+        if (!blocks) { const p = partsOf(cell.ta.value).filter((x) => x.at <= line).pop(); k = p ? p.key : ''; }
+        const was = WR.cmpAt && WR.cmpAt.sec === key ? WR.cmpAt : {};
+        WR.cmpAt = { sec: key, key: k, col: cell.col };
+        if (!WR.cmpOpen || isPhone()) return;
+        drawCmp();
+        // 오른쪽 칸은 위아래로 놓이므로, 쓰는 쪽(실적 · 계획)의 전주 글이 보이게 올려 준다
+        const b = cmpBox.querySelector('.wr-cmpb');
+        const c = !WR.cmpAll && b && b.querySelectorAll('.wr-cmpgrid>div')[cell.col === 'plan' ? 1 : 0];
+        if (c && (was.key !== k || was.col !== cell.col)) b.scrollTop += c.getBoundingClientRect().top - b.getBoundingClientRect().top;
+      } else if (WR.cmpOpen && !isPhone()) drawCmp();
+    };
+    if (typeof ResizeObserver !== 'undefined') { // 창을 휴대폰 너비로 줄이거나 넓히면 모양을 바꾼다
+      let was = isPhone();
+      const ro = new ResizeObserver(() => { if (!ed.isConnected) { ro.disconnect(); return; } if (isPhone() !== was) { was = isPhone(); if (WR.cmpOpen) drawCmp(); } });
+      requestAnimationFrame(() => { if (ed.isConnected) ro.observe(ed); });
     }
 
     me.bringPlan = () => {
@@ -3524,7 +3632,9 @@
       }
     }
 
-    ed.append(edHead, me.alerts, me.parts, me.aiBox, tools, tabs, cells, legend, cmpBox, noteBox);
+    ed.append(edHead, me.alerts, me.parts, me.aiBox, tools, tabs, work, noteBox);
+    workL.append(cells, legend);
+    work.append(workL, cmpBox);
 
     /* ---------- 매출 · 인원 숫자표 (본사기획 · 본사재무) ---------- */
     if (schema.hasCommonKpi) { const kb = buildKpi(key, kpiPatch, isReadOnly, markEditing); me.kpiPaint = kb.paint; ed.append(kb); }
@@ -3691,6 +3801,15 @@
     return errKind(e) === 'net' ? '서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.' : ((e && e.message) || '메모를 바꾸지 못했습니다.');
   }
   /** 휴대폰: 키보드나 아래 고정 막대가 쓰는 줄을 가리면 그만큼 올린다 */
+  /** 노트북: 창 아래에 붙은 비교 칸이 쓰는 줄을 가리지 않게 한다 */
+  function keepDock(cell, sp) {
+    if (isPhone() || !WR.cmpOpen || !sp || document.activeElement !== cell.ta) return;
+    const box = document.querySelector('.is-cmp>.wr-cmpbox');
+    const root = document.getElementById('wr-root');
+    if (!box || !root) return;
+    const [r, b] = [sp.getBoundingClientRect(), box.getBoundingClientRect()];
+    if (r.left < b.right && r.right > b.left && r.bottom > b.top - 8 && r.top < b.bottom) root.scrollTop += r.bottom - b.top + 16;
+  }
   function keepCaret(cell, sp) {
     if (!isPhone() || !sp || document.activeElement !== cell.ta) return;
     const vv = window.visualViewport;

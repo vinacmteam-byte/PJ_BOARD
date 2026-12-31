@@ -980,6 +980,7 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
 .wr-blk{background:transparent;padding:12px 14px;border-radius:10px}
 .wr-blkh{font-size:15px}
 .wr-legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--wr-sub)}
+.wr-legend:empty{display:none}
 .wr-legend b{color:var(--wr-prev)}
 .wr-legend b.mod{padding:1px 5px;border-radius:4px;background:var(--wr-mod-bg);color:var(--wr-mod)}
 .wr-cmpgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 20px;font-size:14px}
@@ -988,6 +989,29 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
 .wr-prevnum{margin-top:6px;padding:10px 12px;border-radius:8px;background:var(--wr-soft);line-height:24px;color:var(--wr-prev);white-space:pre-wrap;overflow-wrap:anywhere}
 .wr-prevnum>div{position:relative;padding-left:34px}
 .wr-prevnum>div::before{content:attr(data-no);position:absolute;left:0;width:22px;text-align:right;font-size:12px;color:var(--wr-sub)}
+/* 전주와 비교: 넓은 화면은 오른쪽 칸, 노트북은 창 아래의 낮은 칸 */
+.wr-work,.wr-workl{display:contents}
+.wr-cmph{display:flex;align-items:center;gap:8px;flex:none}
+.wr-cmpt{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;min-width:0;font-size:15px}
+.wr-cmpt .wr-sub,.wr-cmpl .wr-sub{font-size:13px}
+.wr-cmpu{margin-bottom:4px;font-size:14px;font-weight:600}
+.wr-cmpl{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px}
+.wr-cmpn{padding:0 6px;border-radius:4px;background:var(--wr-warn-bg);color:var(--wr-warn);font-size:12.5px;font-weight:600}
+@media (min-width:901px){
+  .is-cmp>.wr-cmpbox{gap:6px;padding:8px 8px 10px 16px;border-color:var(--wr-edge);background:var(--surface);position:sticky;bottom:0;z-index:15;height:min(38vh,300px);box-shadow:0 -6px 20px rgba(16,36,54,.16)}
+  .is-cmp .wr-cmpb{min-height:0;overflow-y:auto;padding-right:8px}
+  .is-cmp .wr-cmpb .wr-cmpgrid+.wr-cmpu{margin-top:14px}
+  .is-cmp .wr-prevnum>div{padding-left:0}
+  .is-cmp .wr-prevnum>div::before{content:none}
+  .is-cmp .wr-prevnum{margin-top:4px;padding:8px 10px;line-height:22px}
+}
+@media (min-width:1500px){
+  .wr-work.is-cmp{display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,26%,520px);gap:20px;flex:1 1 auto;align-items:start}
+  .is-cmp>.wr-workl{display:flex;flex-direction:column;gap:14px;min-width:0;align-self:stretch}
+  .is-cmp>.wr-cmpbox{top:80px;bottom:auto;z-index:1;height:auto;max-height:calc(var(--wr-view,100vh) - 142px);background:var(--wr-soft);box-shadow:none}
+  .is-cmp .wr-cmpgrid{grid-template-columns:minmax(0,1fr)}
+  .is-cmp .wr-prevnum{background:var(--surface)}
+}
 /* 메모 */
 .wr-postits{grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))}
 .wr-notes .wr-postit{border-radius:10px;border-width:1px;box-shadow:none;gap:4px;padding:12px 14px}
@@ -5265,8 +5289,8 @@ document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly_ai.js?v=12310900"></script>
-<script src="weekly.js?v=12310900"></script>
+<script src="weekly_ai.js?v=12311100"></script>
+<script src="weekly.js?v=12311100"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>
