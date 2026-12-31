@@ -1889,6 +1889,7 @@
     spell: '<path d="M2 11 L5 3.5 L8 11 M3.1 8.6 H6.9 M8.5 11.2 L10.6 13.2 L14.4 7.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
     note: '<path d="M2.5 2.5 H13.5 V9.5 L9.5 13.5 H2.5 Z M9.5 13.5 V9.5 H13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
     bring: '<path d="M2.5 8 H11 M8 4.5 L11.5 8 L8 11.5 M13.8 3 V13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    xls: '<path d="M8 2 V10 M4.8 7 L8 10.2 L11.2 7 M3 13.5 H13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
     down: '<path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   };
   function ico(name) {
@@ -2054,12 +2055,13 @@
   }
   const isPhone = () => window.innerWidth <= 900;
 
-  /* ==================== 엑셀 받기 (받기 전 구역 상태 확인) ==================== */
+  /* ==================== 엑셀 받기 ==================== */
   function xlsxInfo(secs) {
     const conf = configuredKeySet();
     const shown = secs.filter((s) => conf.has(s.key) && isCounted(s));
     const names = (arr) => arr.map((s) => s.name);
     return {
+      left: shown.filter((s) => srvState(s) !== 'done').reduce((n, s) => n + leftParts(s.key, snapOf(s)).length, 0),
       none: names(shown.filter((s) => srvState(s) === 'none')),
       wip: shown.filter((s) => srvState(s) === 'wip' && leftParts(s.key, snapOf(s)).length).map((s) => `${s.name} (${leftParts(s.key, snapOf(s)).map((x) => x.label).join(', ')})`),
       over: secs.map((s) => ({ s, o: overOf(s.key, snapOf(s)) })).filter((x) => x.o.length)
@@ -2069,34 +2071,21 @@
       total: shown.length,
     };
   }
-  /** convert: [변환하기]. 남은 파트가 없어도 한 번 보여 준다. 답: 받을까 */
-  function confirmXlsx(info, rep, convert) {
-    return new Promise((resolve) => {
-      const { dlg, body, ft } = openDialog('wr-xlschk', `${convert ? '변환하기' : '엑셀 받기 전 확인'}${rep ? ` (${weekRanges(rep).act})` : ''}`);
-      const rest = info.none.length || info.wip.length || info.over.length;
-      if (convert) body.append(h('div', '', `${rest ? '아직 확인하지 않은 파트가 있습니다.' : '모든 파트를 확인했습니다.'} 지금까지 저장된 내용으로 정본 양식 엑셀을 받습니다. 받은 뒤에도 작성은 계속할 수 있고, 내용이 바뀌면 [변환하기]를 다시 눌러 새로 받으시면 됩니다.`));
-      else body.append(h('div', '', '아직 확인이 끝나지 않은 내용이 엑셀에 들어갑니다.'));
-      const row = (st, title, arr, note) => {
-        if (!arr.length) return;
-        const r = h('div', 'wr-xlsrow s-' + st);
-        const t = h('div', 'wr-xlsrow-t');
-        t.append(ico(STATE_ICON[st]), h('b', '', `${title} ${arr.length}곳`), h('span', '', note));
-        r.append(t, h('div', 'wr-xlsrow-n', arr.join(', ')));
-        body.append(r);
-      };
-      row('none', '미작성', info.none, '전주 내용이 그대로 들어가고 회색으로 표시됩니다.');
-      row('wip', '파트가 남은 구역', info.wip, '남은 파트는 전주 내용이 들어가고 회색으로 표시됩니다.');
-      row('over', '줄 수 초과', info.over, '넘친 줄이 마지막 칸에 합쳐집니다.');
-      row('wip', '이 화면에서 고치는 중', info.local, '아직 저장되지 않은 수정은 빠질 수 있습니다.');
-      row('none', '숨긴 구역', info.hidden, '작성 화면에 없는 구역이며 지금 서버 내용이 들어갑니다.');
-      let ok = false;
-      ft.append(btn('', '취소', () => dlg.close()), btn('primary', convert ? '엑셀 받기' : '그대로 받기', () => { ok = true; dlg.close(); }));
-      dlg.addEventListener('close', () => { dlg.remove(); resolve(ok); });
-      dlg.showModal();
-    });
+  /** 받은 뒤 알림 (사용자 요청: 받기 전에 묻지 않는다). 답: [글, 확인이 필요한가] */
+  function xlsxDone(info, lost) {
+    const out = ['엑셀을 받았습니다.'];
+    const bad = [];
+    if (info.left) out.push(`남은 파트 ${info.left}개는 전주 내용(회색)입니다.`);
+    if (info.local.length) bad.push(`저장되지 않은 수정은 빠졌습니다: ${info.local.join(', ')}.`);
+    if (info.over.length) bad.push(`줄이 넘쳐 마지막 칸에 합쳐졌습니다: ${info.over.join(', ')}.`);
+    if (lost.length) {
+      const names = [...new Set(lost.map((w) => `${w.sectionName || w.sectionKey} ${(Number(w.slot) || 0) + 1}번`))].join(', ');
+      bad.push(`사진 ${lost.length}장을 불러오지 못해 전주 사진이나 빈칸으로 들어갔을 수 있습니다: ${names}.`);
+    }
+    return [[...out, ...bad].join(' '), bad.length > 0];
   }
-  /** convert: [변환하기]. 남은 파트를 보여 주고 엑셀을 받는다. 주차를 마감하지 않으므로 그 뒤에도 고치고 다시 받을 수 있다 */
-  async function requestXlsx(convert) {
+  /** 묻지 않고 바로 받는다. 주차를 마감하지 않으므로 그 뒤에도 고치고 다시 받을 수 있다 */
+  async function requestXlsx() {
     if (WR.xlsBusy || !WR.report) return;
     WR.xlsBusy = true;
     refreshXlsBtn();
@@ -2104,21 +2093,14 @@
       await flushAll(5000);
       // 화면을 연 뒤에 다른 구역이 저장했을 수 있어 지금 상태로 확인한다
       let secs = WR.sections;
-      let rep = WR.report;
       try {
-        const g = WR.openMode ? await publicApi('wr_public_get', {}) : await api('wr_get', { weekStart: WR.curWeek }, { flow: '엑셀 받기 전 확인', bg: true });
-        if (g && g.report && Array.isArray(g.sections)) { secs = g.sections; rep = g.report; }
+        const g = WR.openMode ? await publicApi('wr_public_get', {}) : await api('wr_get', { weekStart: WR.curWeek }, { flow: '엑셀 구역 상태 확인', bg: true });
+        if (g && g.report && Array.isArray(g.sections)) secs = g.sections;
       } catch (_) { /* 이 화면의 상태로 확인한다 */ }
       const info = xlsxInfo(secs);
-      const ask = convert || info.none.length || info.wip.length || info.over.length || info.local.length || info.hidden.length ? await confirmXlsx(info, rep, convert) : true;
-      if (!ask) return;
       const r = WR.openMode ? await publicApi('wr_public_export_xlsx', {}) : await api('wr_export_xlsx', { weekStart: WR.curWeek }, { flow: '주간보고 엑셀 생성' });
       b64Download(r.dataB64, r.fileName, r.mime);
-      const lost = Array.isArray(r.photoWarnings) ? r.photoWarnings : [];
-      if (lost.length) {
-        const names = [...new Set(lost.map((w) => `${w.sectionName || w.sectionKey} ${(Number(w.slot) || 0) + 1}번`))].join(', ');
-        notifyMsg(`엑셀은 받았지만 사진 ${lost.length}장을 불러오지 못했습니다 (${names}). 전주 사진이나 빈칸으로 들어갔을 수 있으니 확인해 주세요.`, true);
-      } else notifyMsg(`엑셀을 받았습니다: ${r.fileName}`);
+      notifyMsg(...xlsxDone(info, Array.isArray(r.photoWarnings) ? r.photoWarnings : []));
     } catch (e) {
       notifyMsg(`엑셀을 만들지 못했습니다. ${errKind(e) === 'net' ? '인터넷 연결을 확인한 뒤 다시 눌러 주세요.' : '잠시 뒤 다시 눌러 주세요.'}`, true);
     } finally {
@@ -2132,10 +2114,10 @@
       b.lastChild.textContent = WR.xlsBusy ? '엑셀 만드는 중' : b.dataset.label;
     });
   }
-  function xlsBtn(cls, label, convert) {
-    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(convert));
+  function xlsBtn(cls, label) {
+    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(), cls === 'wr-tool' ? 'xls' : '');
     b.dataset.label = label;
-    b.title = convert ? '남은 파트를 확인한 뒤 정본 8시트 양식(.xlsx)으로 받습니다. 받은 뒤에도 작성은 계속할 수 있습니다.' : `${xlsWord()} 받습니다. 메모는 들어가지 않습니다.`;
+    b.title = `${xlsWord()} 받습니다. 받은 뒤에도 계속 쓸 수 있고, 메모는 들어가지 않습니다.`;
     b.disabled = !!WR.xlsBusy || !WR.report;
     if (WR.xlsBusy) b.lastChild.textContent = '엑셀 만드는 중';
     return b;
@@ -2638,7 +2620,7 @@
           h('span', 'grow'),
           btn('wr-btn', '작성 링크 복사', () => copyOut(portalLink(), '작성 링크를 복사했습니다. Zalo 방에 붙여 넣어 주세요.')),
           menuBtn('wr-btn plain', '주차 관리', weekMenuItems),
-          WR.isAdmin && WR.report && WR.report.openActive && !isLocked() ? xlsBtn('primary wr-btn', '변환하기', true) : xlsBtn('primary wr-btn', '엑셀 받기')
+          WR.isAdmin && WR.report && WR.report.openActive && !isLocked() ? xlsBtn('primary wr-btn', '변환하기') : xlsBtn('primary wr-btn', '엑셀 받기')
         );
       } else {
         bar.append(btn('wr-btn', '전체 현황으로', () => { leaveEditor(); WR.boardView = 'table'; renderWeekly(); }), weekSelect());
@@ -2678,7 +2660,7 @@
     const next = (WR.zaloToday || []).find((z) => z.state === 'scheduled');
     const left = c.none + c.wip;
     const hid = xlsxInfo(WR.sections).hidden.length;
-    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 작성했습니다.' : '모든 구역을 작성했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 남은 파트가 있습니다.` : locked ? '엑셀을 받으시면 됩니다.' : '[변환하기]를 누르시면 마감하고 엑셀을 받습니다.'));
+    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 작성했습니다.' : '모든 구역을 작성했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 남은 파트가 있습니다.` : locked ? '엑셀을 받으시면 됩니다.' : '[변환하기]로 엑셀을 받으시면 됩니다. 받아도 마감되지 않습니다.'));
     else {
       tx.append(h('b', '', c.none ? `아직 시작하지 않은 곳: ${shown.filter((s) => srvState(s) === 'none').map((s) => s.name).join(', ')}` : '모두 쓰기 시작했습니다.'));
       tx.append(h('span', '', locked ? '취합이 마감된 주차입니다.' : next && WR.report.openActive ? `작성 중인 곳까지 남은 ${left}곳은 ${next.time} 알림에 들어갈 예정입니다.` : '남은 구역에는 주차 관리의 [알림 문구 복사]로 알릴 수 있습니다.'));
@@ -2740,6 +2722,7 @@
     const info = xlsxInfo(WR.sections);
     const xb = h('section', 'dbox wr-xlsnow');
     xb.append(h('h3', '', '지금 엑셀을 받으면'));
+    if (!locked) xb.append(h('p', 'wr-xlsany', '마감 전에도 언제든 받을 수 있습니다. 받아도 마감되지 않습니다.'));
     if (info.none.length || info.wip.length) xb.append(h('p', '', [info.none.length ? `미작성 ${info.none.length}곳은 전주 내용으로` : '', info.wip.length ? `파트가 남은 ${info.wip.length}곳은 저장된 내용과 전주 내용으로` : ''].filter(Boolean).join(', ') + ' 들어갑니다.'));
     if (info.over.length) xb.append(h('p', 'bad', `줄이 넘친 곳은 마지막 칸에 합쳐집니다: ${info.over.join(', ')}`));
     if (info.hidden.length) xb.append(h('p', '', `숨긴 구역 ${info.hidden.length}곳은 지금 서버에 있는 내용으로 들어갑니다.`));
@@ -3052,8 +3035,7 @@
     };
     const leftN = leftovers(key).length;
     const moreItems = () => [
-      WR.openMode && ['엑셀 다운로드 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy, title: `${xlsWord()} 받습니다. 메모는 들어가지 않습니다.` }],
-      !WR.openMode && ['엑셀 받기 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy }],
+      isPhone() && ['엑셀 받기 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy }], // 넓은 화면에는 단추가 따로 있다
       ['새로 고침', () => (WR.openMode ? loadOpenPortal() : loadWeeklyList(WR.curWeek))],
       !WR.openMode && ['이력 · 복구', () => openRevisionsModal(WR.curWeek, liveSec(key))],
       ['이 기기에 남은 글', () => openLeftoverModal(key)],
@@ -3066,7 +3048,7 @@
     const bNote = btn('wr-tool' + (WR.noteComposerOpen ? ' on' : ''), noteLb, toggleNotes, 'note');
     bNote.setAttribute('aria-expanded', String(!!WR.noteComposerOpen));
     bNote.disabled = isReadOnly && !secNotes.length;
-    tools.append(bCmp, mkAi('wr-tool'), bNote, h('span', 'grow'), menuBtn('wr-tool', leftN ? `더보기 (남은 글 ${leftN})` : '더보기', moreItems));
+    tools.append(bCmp, mkAi('wr-tool'), bNote, xlsBtn('wr-tool', '엑셀 받기'), h('span', 'grow'), menuBtn('wr-tool', leftN ? `더보기 (남은 글 ${leftN})` : '더보기', moreItems));
 
     /* ---------- 휴대폰: 구역 · 도구 화면 ---------- */
     function openSheet(toTools) {
