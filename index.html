@@ -804,7 +804,8 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
 .wr-sname{font-size:14px;font-weight:500}
 .wr-sitem.on .wr-sname{font-weight:600}
 .wr-nav.wr-navy .wr-smeta{font-size:12px;color:#c3d9e7}
-.wr-past{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.wr-pastbox{padding-top:14px}
+.wr-past{display:flex;flex-direction:column;gap:6px}
 .wr-past-h{padding:0 4px;font-size:13px;font-weight:600;color:var(--wr-sub)}
 .wr-pastb{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#dce3e9;color:#18222d;font-size:14px;text-align:left;white-space:nowrap}
 .wr-pastb span{font-size:13px;color:#46535f}
@@ -816,7 +817,8 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
   .wr-nav.wr-navy .wr-navh{padding:2px 8px}
   .wr-nav-grp{padding:4px 8px 0}
   .wr-nav.wr-navy .wr-sitem{min-height:32px;padding:2px 10px;line-height:1.3}
-  .wr-past{gap:4px;margin-top:8px}
+  .wr-pastbox{padding-top:8px}
+  .wr-past{gap:4px}
   .wr-pastb{min-height:30px}
 }
 .wr-nav.wr-navy .wr-sitem.on .wr-smeta{color:#52606d}
@@ -912,6 +914,13 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
   /* 아래까지 내려가도 저장 단추와 확인할 것이 보이게 한다 */
   .wr-ed>.wr-edh{position:sticky;top:0;z-index:20;margin:-18px -24px 0;padding:12px 24px;border-bottom:1px solid var(--wr-line);border-radius:10px 10px 0 0;background:var(--surface)}
   .wr-navwrap{position:sticky;top:12px;align-self:start}
+  /* 한 화면에 들어가면 구역 목록은 위, 지난 보고는 창 맨 아래에 붙인다. 사이는 구역이 늘어날 자리 */
+  @media (min-width:981px) and (min-height:561px){
+    .wr-navwrap.is-fit{position:static;align-self:stretch;display:flex;flex-direction:column}
+    .is-fit>.wr-nav.wr-navy{position:sticky;top:12px;flex:none}
+    .is-fit>.wr-pastbox{flex:1 0 auto;display:flex;flex-direction:column}
+    .is-fit .wr-past{position:sticky;bottom:12px;margin-top:auto}
+  }
   body.weekly #wr-root{scroll-padding-top:80px}
   /* 작성 칸이 첫 화면에서 넓게 보이도록 위쪽을 줄인다: 안내는 제목 옆, 파트 확인은 제목과 단추를 한 줄로 */
   .wr-edh>.wr-edsub{flex:1 1 180px;min-width:0;margin:0;font-size:13px;line-height:1.4}
@@ -1111,7 +1120,7 @@ dialog.wr-xlsdlg.wr-pastdlg{width:min(1180px,calc(100vw - 20px))}
   .wr-head,.wr-bar,.wr-ov,.wr-wrap>.dbox{margin-left:14px;margin-right:14px}
   .wr-head{padding-top:12px}
   .wr-navwrap{padding:10px 14px 12px;background:#123c56}
-  .wr-nav.wr-navy,.wr-past{display:none}
+  .wr-nav.wr-navy,.wr-pastbox{display:none}
   .wr-mobsw{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 14px;border:0;border-radius:10px;background:var(--surface);font-size:16px;text-align:left}
   .wr-mobsw .grow{flex:1}
   .wr-ed{padding:14px;border:0;border-radius:0;background:transparent}
@@ -5256,8 +5265,8 @@ document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly_ai.js?v=12310100"></script>
-<script src="weekly.js?v=12310100"></script>
+<script src="weekly_ai.js?v=12310900"></script>
+<script src="weekly.js?v=12310900"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>

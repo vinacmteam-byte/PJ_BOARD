@@ -2879,7 +2879,9 @@
         b.onclick = () => openPast(w.weekStart, key);
         g.append(b);
       });
-      navWrap.append(g);
+      const box = h('div', 'wr-pastbox');
+      box.append(g);
+      navWrap.append(box);
     }
     /* 왼쪽은 안에서 스크롤하지 않는다. 창보다 길면 화면을 내릴 때 함께 올라가 끝까지 보인다 */
     if (window.ResizeObserver) {
@@ -2887,9 +2889,11 @@
         if (!navWrap.isConnected) { ro.disconnect(); return; }
         const root = document.getElementById('wr-root');
         const view = Math.min(window.innerHeight, root && root.clientHeight ? root.clientHeight : window.innerHeight);
+        const past = navWrap.querySelector('.wr-past');
+        navWrap.classList.toggle('is-fit', Boolean(past) && nav.offsetHeight + past.offsetHeight + 14 + 24 <= view);
         navWrap.style.top = `${Math.min(12, view - navWrap.offsetHeight - 12)}px`;
       });
-      requestAnimationFrame(() => { if (navWrap.isConnected) { ro.observe(navWrap); ro.observe(document.documentElement); } });
+      requestAnimationFrame(() => { if (navWrap.isConnected) { ro.observe(navWrap); ro.observe(nav); ro.observe(document.documentElement); } });
     }
 
     /* ---------- 제목 · 상태 · 저장 ---------- */
