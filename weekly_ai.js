@@ -49,7 +49,7 @@
       let items = []; let msg = '';
       let late = 0;
       try {
-        items = await Promise.race([opt.ask({ lineNo: i, now: ta.value }), new Promise((_, no) => { late = setTimeout(() => no(new Error('시간 초과')), window.WRAI.waitMs || WAIT_MS); })]); if (!items.length) msg = '이 줄에 드릴 제안이 없습니다. 몇 글자 더 쓰고 다시 눌러 주세요.'; } catch (e) { msg = WHY[e && e.code] || '제안을 받지 못했습니다. 쓰던 글은 그대로 있습니다.'; }
+        items = await Promise.race([opt.ask({ lineNo: i, now: ta.value }), new Promise((_, no) => { late = setTimeout(() => no(new Error('시간 초과')), window.WRAI.waitMs || WAIT_MS); })]); if (!items.length) msg = '지난 글에서 이 줄에 이어 쓸 내용을 찾지 못했습니다.'; } catch (e) { msg = WHY[e && e.code] || '제안을 받지 못했습니다. 쓰던 글은 그대로 있습니다.'; }
       clearTimeout(late);
       if (cur !== me) return; // 그사이 더 썼거나 닫았다
       me.items = items; me.msg = msg; draw();
@@ -61,7 +61,7 @@
       if (n) {
         const list = el('div'); list.setAttribute('role', 'listbox'); list.id = 'wr-ai-l'; list.setAttribute('aria-label', 'AI 제안 (참고용)');
         cur.items.forEach((it, i) => {
-          const b = el('button', 'wr-ai-i', it); b.type = 'button'; b.tabIndex = -1; b.id = 'wr-ai-' + i; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === cur.on));
+          const b = el('button', 'wr-ai-i', it); const why = cur.items.why && cur.items.why[i]; if (why) b.append(el('span', 'wr-ai-w', why)); b.type = 'button'; b.tabIndex = -1; b.id = 'wr-ai-' + i; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(i === cur.on));
           b.addEventListener('click', () => take(it)); list.append(b);
         });
         kids.push(list, el('div', 'wr-ai-f', '고른 문장이 이 줄을 대신합니다. 사실과 맞는지 확인해 주세요.')); ta.setAttribute('aria-controls', 'wr-ai-l');
@@ -69,9 +69,10 @@
       box.replaceChildren(...kids); box.hidden = false;
       if (cur.on >= 0) ta.setAttribute('aria-activedescendant', 'wr-ai-' + cur.on); else ta.removeAttribute('aria-activedescendant');
       const say = cur.msg || `제안 ${n}개. 아래 화살표로 고르고 Enter로 넣습니다.`; if (live.textContent !== say) live.textContent = say;
-      place();
+      box.style.maxHeight = ''; place();
       const sp = isTouch() && opt.lineEl(cur.line); // 휴대폰: 목록이 쓰는 줄을 가리면 그만큼 올린다
-      if (sp) { const dy = sp.getBoundingClientRect().bottom + 6 - box.getBoundingClientRect().top; if (dy > 0) opt.scroll(dy); }
+      if (sp) { const dy = sp.getBoundingClientRect().bottom + 6 - box.getBoundingClientRect().top; if (dy > 0) opt.scroll(dy);
+        const over = sp.getBoundingClientRect().bottom + 6 - box.getBoundingClientRect().top; if (over > 0) { box.style.maxHeight = Math.max(140, box.offsetHeight - over) + 'px'; place(); } } // 더 올릴 수 없으면 목록 안에서 넘긴다
     }
     function place() {
       if (!ta.isConnected) { close(); return; }

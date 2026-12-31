@@ -3335,7 +3335,9 @@
             const pv = block ? prevBlk(block) : { actual: prevSec ? prevSec.actualText : '', plan: prevSec ? prevSec.planText : '' };
             const other = editors.find((e) => e.block === block && e.col !== col);
             const r = await wrApi(WR.openMode ? 'wr_public_complete' : 'wr_complete', { weekStart: reportWeek(), sectionKey: key, col, lineNo, now, other: other ? other.ta.value : '', prevActual: pv.actual || '', prevPlan: pv.plan || '' }, { flow: 'AI 제안받기', bg: true, noReauth: true });
-            return Array.isArray(r.items) ? r.items.filter((x) => typeof x === 'string') : [];
+            const items = Array.isArray(r.items) ? r.items.filter((x) => typeof x === 'string') : [];
+            if (Array.isArray(r.why) && r.why.length === items.length) items.why = r.why.map((x) => (typeof x === 'string' ? x : '')); // 제안마다 어디서 나왔는지
+            return items;
           },
         }); } catch (e) { self.ai = null; console.error('AI 제안 단추를 붙이지 못했습니다:', e); } // 작성은 그대로 된다
       }
