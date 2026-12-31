@@ -349,6 +349,36 @@
     });
   }
 
+  /* ---------- 무재해 현황 표 (K8CT1 · K2CT1). 서버 src/weekly_safety.js 와 같은 규칙이다 ---------- */
+  const SAF_COLS = [['inj', '부상재해'], ['fat', '중대재해'], ['mh', 'Man Hours'], ['ltir', 'LTIR']];
+  /** 저장된 표 -> { '줄.칸': 글자 }. 저장한 적이 없는 줄은 처음 값 */
+  function safOf(t, src) {
+    const o = {};
+    t.rows.forEach((r) => { const v = (src && src[r.key]) || r.first; SAF_COLS.forEach(([k]) => { o[`${r.key}.${k}`] = v[k] == null ? '' : String(v[k]); }); });
+    return o;
+  }
+  const safNum = (k, v) => { const t = String(v ?? '').replace(/[,\s]/g, ''); const n = Number(t); return t === '' || !(n >= 0) ? null : k === 'ltir' ? Math.round(n * 100) / 100 : Math.round(n); };
+  /** 보낼 모양: { 줄: { 칸: 숫자 또는 null } } */
+  function safOut(saf) {
+    const o = {};
+    Object.keys(saf || {}).forEach((p) => { const [r, k] = p.split('.'); (o[r] = o[r] || {})[k] = safNum(k, saf[p]); });
+    return o;
+  }
+  /** "무재해 ... (12/31일 기준)" 줄의 날짜만 오늘 (베트남) 로 바꾼다. keys 를 주면 그 파트의 줄만. 다른 글은 건드리지 않는다 */
+  function stampSafety(text, keys) {
+    const L = String(text || '').split('\n');
+    const [m, d] = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', month: 'numeric', day: 'numeric' }).format(new Date()).split('/');
+    const parts = keys ? partsOf(text) : [];
+    L.forEach((l, i) => {
+      if (!l.includes('무재해')) return;
+      const at = parts.filter((x) => x.at <= i).at(-1);
+      if (keys && !(at && keys.includes(at.key))) return;
+      L[i] = l.replace(/(\(\s*)\d{1,2}(\s*[/.]\s*)\d{1,2}(?=\s*일?\s*(?:기준|현재))/, (x, a, sep) => `${a}${m}${sep}${d}`);
+    });
+    return L.join('\n');
+  }
+  const safLabel = (key, p) => { const [r, k] = p.split('.'); const t = (schemaFor(key) || {}).safety || {}; return `무재해 현황 ${((t.rows || []).find((x) => x.key === r) || {}).name || r} ${(SAF_COLS.find((c) => c[0] === k) || [])[1] || k}`; };
+
   /** 서버 구역 -> 작성 칸과 같은 모양의 snap */
   function snapOf(sec) {
     const sc = schemaFor(sec.key) || {};
@@ -368,6 +398,7 @@
         progressPct: n(sec.progressPct), planElapsedPct: n(sec.planElapsedPct), planProgressPct: n(sec.planProgressPct),
       };
     }
+    if (sc.safety && sc.safety.rows) s.saf = safOf(sc.safety, sec.extra && sec.extra.safety);
     if ((sc.photoSlots || []).length) s.photos = photosOf(sec, sec.photos);
     s.same = {};
     const sm = sec.extra && sec.extra.same;
@@ -388,11 +419,14 @@
       const int = (v) => (num(v) == null ? null : Math.round(num(v)));
       o.p = [int(p.elapsedDays), int(p.totalDays), num(p.elapsedPct), num(p.progressPct), num(p.planElapsedPct), num(p.planProgressPct)];
     }
+    if (snap.saf) o.a = safOut(snap.saf);
     if (snap.photos) o.f = snap.photos.map((p) => [Number(p.slot), p.driveFileId || '', normTxt(p.caption)]);
     o.s = Object.keys(snap.same || {}).filter((k) => snap.same[k]).map(normTxt).sort();
     return JSON.stringify(o);
   }
-  const sameBody = (a, b) => !!a && !!b && canon(a) === canon(b);
+  /** 표가 생기기 전에 이 기기에 남은 글에는 표가 없다. 그때는 표를 빼고 견준다 */
+  const noSaf = (x) => Object.assign({}, x, { saf: null });
+  const sameBody = (a, b) => !!a && !!b && (a.saf && b.saf ? canon(a) === canon(b) : canon(noSaf(a)) === canon(noSaf(b)));
   const sameAll = (a, b) => sameBody(a, b) && JSON.stringify(a.kpi || {}) === JSON.stringify(b.kpi || {});
 
   /** 줄 수를 넘긴 칸 목록 */
@@ -565,7 +599,7 @@
   function mergeSnap(key, olds, mine, theirs, prefer) {
     const cols = textCols(key);
     const far = (o) => cols.reduce((n, c) => n + lineEdits(mLines(c.get(o)), mLines(c.get(theirs))).reduce((a, d) => a + d.e - d.s + d.put.length, 0), 0)
-      + ['prog', 'photos', 'same'].reduce((n, k) => n + (JSON.stringify(o[k] || null) === JSON.stringify(theirs[k] || null) ? 0 : 1), 0);
+      + ['prog', 'photos', 'same', 'saf'].reduce((n, k) => n + (JSON.stringify(o[k] || null) === JSON.stringify(theirs[k] || null) ? 0 : 1), 0);
     const base = olds.map((o) => [far(o), o]).reduce((a, x) => (x[0] < a[0] ? x : a))[1];
     const out = clone(theirs);
     const both = []; const picks = [];
@@ -588,6 +622,7 @@
       Object.keys(theirs.prog).forEach((k) => { out.prog[k] = one(((base.prog) || {})[k], mine.prog[k], theirs.prog[k], k === 'elapsedPct' ? null : { kind: 'prog', k, label: PROG_LB[k], mine: mine.prog[k] }); });
       if (out.prog.elapsedDays !== theirs.prog.elapsedDays || out.prog.totalDays !== theirs.prog.totalDays) autoPct(out.prog);
     }
+    if (theirs.saf && mine.saf) Object.keys(theirs.saf).forEach((k) => { out.saf[k] = one((base.saf || {})[k], mine.saf[k], theirs.saf[k], { kind: 'saf', k, label: safLabel(key, k), mine: mine.saf[k] }); });
     if (theirs.photos && mine.photos) {
       out.photos = theirs.photos.map((p, i) => {
         const at = (s) => ((s && s.photos) || [])[i] || {};
@@ -610,13 +645,14 @@
   const pickVal = (snap, x) => {
     if (x.kind === 'kpi') { const k = (snap && snap.kpi) || {}; return String((x.k in k ? k[x.k] : kpiNow(x.k)) ?? ''); }
     if (x.kind === 'prog') return String(((snap && snap.prog) || {})[x.k] ?? '');
+    if (x.kind === 'saf') return String(((snap && snap.saf) || {})[x.k] ?? '');
     const p = ((snap && snap.photos) || [])[x.k] || {};
     return x.kind === 'photo' ? p.driveFileId || '' : p.caption || '';
   };
   const pickMine = (x) => (x.kind === 'photo' ? (x.mine || {}).driveFileId || '' : String(x.mine ?? ''));
   const pickSame = (snap, x) => {
     const [a, b] = [pickVal(snap, x), pickMine(x)];
-    return a === b || ((x.kind === 'prog' || (x.kind === 'kpi' && !(x.k in KPI_TEXT))) && a !== '' && b !== '' && Number(a) === Number(b));
+    return a === b || ((x.kind === 'prog' || x.kind === 'saf' || (x.kind === 'kpi' && !(x.k in KPI_TEXT))) && a !== '' && b !== '' && Number(a) === Number(b));
   };
   function addPicks(key, list) {
     if (!list.length) return;
@@ -653,6 +689,7 @@
       if (x.k === 'elapsedDays' || x.k === 'totalDays') autoPct(snap.prog);
       return;
     }
+    if (x.kind === 'saf') { if (snap.saf) snap.saf[x.k] = x.mine; return; }
     const p = (snap.photos || [])[x.k];
     if (!p) return;
     if (x.kind === 'cap') p.caption = x.mine;
@@ -893,6 +930,7 @@
     };
     if (full || WR.keepPrev[sec.key]) p.keepPrev = true; // [저장하기] 와 다른 분의 글과 합치는 저장은 바로 앞 내용을 서버 이력에 남긴다
     p.extra = { same: { week: reportWeek(), parts: Object.assign({}, snap.same) } };
+    if (snap.saf) p.extra.safety = safOut(snap.saf);
     if (snap.blocks) p.extra.blocks = snap.blocks;
     else { p.actualText = snap.actualText; p.planText = snap.planText; }
     if (snap.prog) {
@@ -1102,6 +1140,7 @@
   function markSame(key, partKeys, on) {
     if (isLocked() || !EDT || EDT.key !== key) return;
     partKeys.forEach((k) => { if (on) EDT.same[k] = true; else delete EDT.same[k]; });
+    if (on && EDT.stampSafety) EDT.stampSafety(partKeys);
     touch(key, EDT.snap(), true);
     writeLocal(key);
     pushDraft(key);
@@ -2095,6 +2134,7 @@
     }
     const v = snap ? pickVal(snap, x) : pickMine(x);
     if (x.kind === 'kpi') return h('div', 'wr-pickv', x.k in KPI_TEXT ? v || '(비어 있음)' : Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }));
+    if (x.kind === 'saf') return h('div', 'wr-pickv', v === '' ? '(없음)' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }));
     return h('div', 'wr-pickv', x.kind === 'cap' ? v || '(설명 없음)' : v === '' ? '(없음)' : `${Number(v)}${/Pct$/.test(x.k) ? '%' : '일'}`);
   }
   function openCompareModal(key) {
@@ -2129,6 +2169,7 @@
     Object.keys(kpi).forEach((p) => out.push(`${kpiLabel(p)}: ${kpi[p]}`));
     const P = { elapsedDays: '경과일', totalDays: '총 공사일', elapsedPct: '경과율', progressPct: '실적 공정률', planElapsedPct: '차주 경과율', planProgressPct: '차주 공정률' };
     Object.keys(r.snap.prog || {}).forEach((k) => { if (r.snap.prog[k] !== '' && (!srv || !srv.prog || srv.prog[k] !== r.snap.prog[k])) out.push(`${P[k] || k}: ${r.snap.prog[k]}`); });
+    Object.keys(r.snap.saf || {}).forEach((k) => { if (r.snap.saf[k] !== '' && srv && srv.saf && srv.saf[k] !== r.snap.saf[k]) out.push(`${safLabel(r.sec, k)}: ${r.snap.saf[k]}`); });
     (r.snap.photos || []).forEach((p, i) => { const q = srv && srv.photos && srv.photos[i]; if (p.caption && (!q || q.caption !== p.caption)) out.push(`사진 ${i + 1} 설명: ${p.caption}`); });
     return out.length ? `\n\n[숫자 · 사진 설명]\n${out.join('\n')}` : '';
   }
@@ -3105,6 +3146,7 @@
         s.prog = Object.assign({}, init.prog);
         Object.keys(prog).forEach((k) => { s.prog[k] = prog[k].value; });
       }
+      if (init.saf) s.saf = Object.assign({}, init.saf);
       if (photos) s.photos = photos.map((p) => Object.assign({}, p));
       return s;
     };
@@ -3639,6 +3681,16 @@
     /* ---------- 매출 · 인원 숫자표 (본사기획 · 본사재무) ---------- */
     if (schema.hasCommonKpi) { const kb = buildKpi(key, kpiPatch, isReadOnly, markEditing); me.kpiPaint = kb.paint; ed.append(kb); }
 
+    /* ---------- 무재해 현황 표 ---------- */
+    if (init.saf) me.stampSafety = (keys) => editors.forEach((e) => { const v = stampSafety(e.ta.value, keys); if (v !== e.ta.value) { e.ta.value = v; e.syncText(); } });
+    if (init.saf) ed.append(buildSafety(schema.safety, init.saf, prevSec, me, isReadOnly, markEditing));
+    else if (schema.safety && schema.safety.at && displaySections.some((s) => s.key === schema.safety.at)) {
+      const to = (schemaFor(schema.safety.at) || {}).name || '';
+      const row = h('div', 'wr-saf wr-saflink');
+      row.append(h('span', '', `${schema.safety.title} 표는 ${to}과 함께 쓰는 표입니다.`), btn('wr-btn', `${to}에서 적기`, () => { WR.goSafety = true; openSection(schema.safety.at); }));
+      ed.append(row);
+    }
+
     /* ---------- 공정률 ---------- */
     if (init.prog) {
       const pb = h('div', 'wr-progsec');
@@ -3756,6 +3808,7 @@
         Object.assign(init.prog, snap.prog);
         Object.keys(prog).forEach((k) => { if (prog[k].value !== snap.prog[k]) prog[k].value = snap.prog[k]; });
       }
+      if (init.saf && snap.saf) { Object.assign(init.saf, snap.saf); if (me.safPaint) me.safPaint(); }
       if (photos && snap.photos) snap.photos.forEach((p, i) => { if (JSON.stringify(p) !== JSON.stringify(photos[i])) me.swapPhoto(p); });
       if (seen != null) {
         const dy = act.caretTop() - seen;
@@ -3865,6 +3918,81 @@
   }
 
   /** 매출 · 인원 숫자표: 이 화면에서 바꾼 칸만 patch 에 담는다 */
+  /** 무재해 현황 표: 숫자만 고친다. 계는 자동으로 더하고, 계의 LTIR 은 Man Hours 로 가중 평균한다. 엑셀의 같은 자리에 들어간다 */
+  function buildSafety(t, saf, prevSec, me, isReadOnly, onEdit) {
+    const box = h('div', 'wr-saf');
+    const hd = h('div', 'wr-phhd');
+    hd.append(h('h4', '', '무재해 현황 표'), h('span', 'wr-sub', '숫자를 고치면 기준일이 오늘로 바뀝니다.'));
+    const wrapT = h('div', 'wr-safwrap');
+    const tbl = h('table', 'wr-saftbl');
+    const tr0 = h('tr');
+    ['구분'].concat(SAF_COLS.map((c) => c[1])).forEach((x) => { const th = h('th', '', x); th.scope = 'col'; tr0.append(th); });
+    const thead = h('thead'); thead.append(tr0);
+    const tb = h('tbody');
+    const inputs = {};
+    const fmt = (k, v) => { const n = safNum(k, v); return n == null ? '' : k === 'ltir' ? n.toFixed(2) : n.toLocaleString('en-US'); };
+    t.rows.forEach((r) => {
+      const tr = h('tr');
+      const th = h('th', '', r.name); th.scope = 'row';
+      tr.append(th);
+      SAF_COLS.forEach(([k, lb]) => {
+        const p = `${r.key}.${k}`;
+        const td = h('td');
+        const i = h('input');
+        i.type = 'text'; i.inputMode = k === 'ltir' ? 'decimal' : 'numeric'; i.maxLength = 14; i.disabled = isReadOnly; i.dataset.fid = 'saf:' + p;
+        i.setAttribute('aria-label', `${r.name} ${lb}`);
+        i.value = fmt(k, saf[p]);
+        i.oninput = () => {
+          const bad = i.value.trim() !== '' && safNum(k, i.value) == null;
+          i.classList.toggle('bad', bad);
+          i.setAttribute('aria-invalid', String(bad));
+          if (bad) return; // 숫자가 아니면 앞의 값을 둔다
+          const n = safNum(k, i.value);
+          if (n === safNum(k, saf[p])) return;
+          saf[p] = n == null ? '' : String(n);
+          me.stampSafety();
+          sum();
+          onEdit();
+        };
+        i.onblur = () => { i.value = fmt(k, saf[p]); i.classList.remove('bad'); i.removeAttribute('aria-invalid'); };
+        inputs[p] = [k, i];
+        td.append(i);
+        tr.append(td);
+      });
+      tb.append(tr);
+    });
+    const tot = {};
+    if (t.sum) {
+      const tr = h('tr', 'sum');
+      const th = h('th', '', '계'); th.scope = 'row';
+      tr.append(th);
+      SAF_COLS.forEach(([k]) => { tot[k] = h('td', ''); tr.append(tot[k]); });
+      tb.append(tr);
+    }
+    const note = h('p', 'wr-safnote');
+    const prev = prevSec && prevSec.extra && prevSec.extra.safety ? safOut(safOf(t, prevSec.extra.safety)) : null;
+    const sum = () => {
+      const v = Object.values(safOut(saf));
+      if (t.sum) {
+        const add = (k) => (v.every((r) => r[k] == null) ? null : v.reduce((n, r) => n + (r[k] || 0), 0));
+        const mh = add('mh');
+        const known = v.every((r) => r.ltir != null && r.mh != null);
+        const lt = !known ? null : v.every((r) => !r.ltir) ? 0 : mh ? v.reduce((n, r) => n + r.ltir * r.mh, 0) / mh : null;
+        ['inj', 'fat', 'mh'].forEach((k) => { tot[k].textContent = fmt(k, add(k)); });
+        tot.ltir.textContent = fmt('ltir', lt);
+      }
+      const old = !!prev && JSON.stringify(safOut(saf)) === JSON.stringify(prev);
+      note.textContent = `${old ? '지난주 숫자 그대로입니다. 이번 숫자로 고쳐 주세요. ' : ''}* LTIR : Lost Time Incident Record`;
+      note.classList.toggle('old', old);
+    };
+    me.safPaint = () => { Object.keys(inputs).forEach((p) => { const [k, i] = inputs[p]; if (i !== document.activeElement || safNum(k, i.value) !== safNum(k, saf[p])) i.value = fmt(k, saf[p]); }); sum(); };
+    sum();
+    tbl.append(thead, tb);
+    wrapT.append(tbl);
+    box.append(hd, wrapT, note);
+    if (WR.goSafety) { WR.goSafety = false; setTimeout(() => { box.scrollIntoView({ block: 'center' }); const [, i] = Object.values(inputs)[2] || []; if (i) i.focus({ preventScroll: true }); }, 60); }
+    return box;
+  }
   function buildKpi(key, patch, isReadOnly, onEdit) {
     const base = WR.report.commonKpi = WR.report.commonKpi || {};
     const val = (p) => (p in patch ? patch[p] : getPath(base, p));
@@ -4318,6 +4446,10 @@
       const show = (p) => Object.keys(PROG_LB).filter((k) => sc.hasPlanProgress || !/^plan/.test(k)).map((k) => `${PROG_LB[k]}: ${p[k] === '' ? '(없음)' : Number(p[k])}`).join('\n');
       const [o, n] = [show(old.prog), show(now.prog)];
       out.push({ label: '공정률', diff: o !== n, old: [o], now: [n], put: (s) => { s.prog = clone(old.prog); } });
+    }
+    if (now.saf && old.saf) {
+      const show = (v) => Object.keys(v).map((k) => `${safLabel(key, k).replace('무재해 현황 ', '')}: ${v[k] === '' ? '(없음)' : v[k]}`).join('\n');
+      out.push({ label: '무재해 현황 표', diff: JSON.stringify(safOut(old.saf)) !== JSON.stringify(safOut(now.saf)), old: [show(old.saf)], now: [show(now.saf)], put: (s) => { s.saf = clone(old.saf); } });
     }
     if (now.photos && old.photos) {
       const sig = (l) => JSON.stringify(l.map((p) => [p.driveFileId || '', normTxt(p.caption)]));

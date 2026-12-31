@@ -1047,6 +1047,22 @@ button.wr-pi-loc{min-height:32px;text-decoration:underline;text-underline-offset
 .wr-progsec{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:10px;background:var(--wr-soft)}
 .wr-progbox{padding:0;border:0;background:transparent;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
 .wr-pfld{font-size:13px;font-weight:400;color:var(--wr-sub)}
+.wr-saf{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:10px;background:var(--wr-soft)}
+.wr-saf h4{margin:0}
+.wr-saflink{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;font-size:14px}
+.wr-safwrap{overflow-x:auto}
+.wr-saftbl{border-collapse:collapse;width:100%;max-width:680px;table-layout:fixed;font-size:14px;background:var(--surface)}
+.wr-saftbl th,.wr-saftbl td{border:1px solid var(--wr-edge);padding:0;height:40px;text-align:center;font-weight:400}
+.wr-saftbl thead th{background:var(--wr-edge);font-weight:600}
+.wr-saftbl tr>:nth-child(4){width:27%}
+.wr-saftbl tr>td:nth-child(4),.wr-saftbl tr>td:nth-child(4) input{text-align:right}
+.wr-saftbl .sum td,.wr-saftbl .sum th{font-weight:600;background:var(--wr-soft)}
+.wr-saftbl .sum td:nth-child(4){padding-right:10px}
+.wr-saftbl input{width:100%;height:40px;min-height:40px;padding:0 10px;border:0;border-radius:0;background:transparent;text-align:center;font-size:14px;color:inherit;font-family:inherit}
+.wr-saftbl input:focus{outline:2px solid var(--primary,#2563eb);outline-offset:-2px;background:var(--surface)}
+.wr-saftbl input.bad{outline:2px solid #dc2626;outline-offset:-2px}
+.wr-safnote{margin:0;font-size:13px;color:var(--wr-sub)}
+.wr-safnote.old{color:var(--ink);font-weight:600}
 .wr-pfld input{min-height:44px;padding:8px 12px;border-radius:8px;border-color:var(--wr-edge);font-size:14px}
 .wr-ed input:disabled{color:var(--wr-prev);-webkit-text-fill-color:var(--wr-prev);opacity:1}
 .wr-phsec{border:0;padding:0;gap:10px}
@@ -1182,6 +1198,11 @@ dialog.wr-xlsdlg.wr-pastdlg{width:min(1180px,calc(100vw - 20px))}
   .wr-cmpbox,.wr-progsec,.wr-aicard{background:var(--surface)}
   .wr-progbox{grid-template-columns:1fr 1fr}
   .wr-pfld{justify-content:flex-end}
+  .wr-saf{background:var(--surface);padding:14px 10px}
+  .wr-saftbl thead th{font-size:12px;letter-spacing:-.03em}
+  .wr-saftbl th{font-size:13px}
+  .wr-saftbl tr>:nth-child(4){width:33%}
+  .wr-saftbl input{padding:0 6px}
   .wr-ed input,.wr-ed .wr-note-ta,.wr-lpop input,.wr-lpop textarea{font-size:16px;min-height:44px}
   .wr-ed input[type=checkbox]{min-height:0;width:24px;height:24px}
   .wr-kpitbl input{width:104px}.wr-kpitbl.hc input{width:70px}
@@ -5289,8 +5310,8 @@ document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly_ai.js?v=12311100"></script>
-<script src="weekly.js?v=12311100"></script>
+<script src="weekly_ai.js?v=12311200"></script>
+<script src="weekly.js?v=12311200"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>
