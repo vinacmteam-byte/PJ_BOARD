@@ -843,7 +843,8 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
 .wr-edt{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
 .wr-edh h3{font-size:21px}
 .wr-edh-act{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto}
-.wr-submit{min-width:114px}
+.wr-submit,.wr-getxls{min-width:114px;white-space:nowrap}
+.wr-getxls>.wr-ico{color:var(--accent)}
 .wr-edh-act [hidden]{display:none}
 .wr-edh-act .wr-alchip{display:none;min-height:36px;padding:4px 12px;border:1px solid var(--wr-warn);border-radius:999px;background:var(--wr-warn-bg);color:var(--wr-warn);font-size:13px;font-weight:600}
 .wr-edh-act .wr-alchip.on:not([data-n="0"]){display:inline-flex;align-items:center;gap:6px}
@@ -925,6 +926,7 @@ select.wr-wksel{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid
   /* 작성 칸이 첫 화면에서 넓게 보이도록 위쪽을 줄인다: 안내는 제목 옆, 파트 확인은 제목과 단추를 한 줄로 */
   .wr-edh>.wr-edsub{flex:1 1 180px;min-width:0;margin:0;font-size:13px;line-height:1.4}
   .wr-edh>.wr-edh-act{flex:none}
+  @media (max-width:1100px){.wr-edh>.wr-edsub{flex-basis:130px}}
   .wr-parts{position:relative;padding:6px 12px 6px 16px}
   .wr-parts[open]:not(.is-long)>summary{position:absolute;left:16px;top:6px;width:128px;display:grid;grid-template-columns:auto 1fr;gap:0 6px;align-content:center;min-height:38px;line-height:1.35}
   .wr-parts[open]:not(.is-long)>summary .grow{display:none}
@@ -1167,12 +1169,14 @@ dialog.wr-xlsdlg.wr-pastdlg{width:min(1180px,calc(100vw - 20px))}
   body.has-mbar .wr-edh-act{bottom:calc(62px + env(safe-area-inset-bottom,0px));padding-bottom:8px}
   .wr-savest{flex:1 1 100%}
   .wr-savest:empty{display:none}
+  .wr-edh-act .wr-alchip.on:not([data-n="0"]){flex:1 1 100%;justify-content:center} /* 단추 셋이 한 줄에 들어가게 윗줄에 둔다 */
   .wr-parts{background:var(--surface);padding:8px 12px}
   .wr-parts>summary{min-height:44px}
   .wr-parts-l>li{flex:1 1 100%}
   .wr-parts-l>.wr-part{justify-content:space-between}
   .wr-toolbtn{display:inline-flex}
-  .wr-submit{flex:1 1 0;min-height:48px;font-size:16px}
+  .wr-submit,.wr-getxls{flex:1 1 0;min-width:0;min-height:48px;padding:8px;font-size:16px}
+  .wr-toolbtn{min-height:48px;padding:8px 12px}
   .wr-coltabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:10px;background:var(--wr-line)}
   .wr-coltab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-height:52px;padding:6px;border:0;border-radius:8px;background:transparent;white-space:normal;font-size:14px;line-height:1.35}
   .wr-coltab[aria-selected="true"]{background:var(--surface)}
@@ -5305,13 +5309,13 @@ applyBar2Mode();
 renderPanelEmpty('불러오는 중','잠시만 기다리세요.');
 document.addEventListener("DOMContentLoaded",load);   // design.js까지 읽은 뒤 시작 (두 데이터를 동시에 불러옴)
 </script>
-<script src="design.js?v=12312100"></script>
+<script src="design.js?v=12312220"></script>
 <script src="wizard.js?v=12301400"></script>
 <script src="lessons.js?v=12301400"></script>
 <script src="field.js?v=12301400"></script>
 <script src="search.js?v=12301400"></script>
-<script src="weekly_ai.js?v=12312100"></script>
-<script src="weekly.js?v=12312100"></script>
+<script src="weekly_ai.js?v=12312220"></script>
+<script src="weekly.js?v=12312220"></script>
 <script src="coach.js?v=12301400"></script>
 </body>
 </html>

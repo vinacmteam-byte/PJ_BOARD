@@ -2115,7 +2115,7 @@
     });
   }
   function xlsBtn(cls, label) {
-    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(), cls === 'wr-tool' ? 'xls' : '');
+    const b = btn(cls + ' wr-xlsbtn', label, () => requestXlsx(), /wr-getxls/.test(cls) ? 'xls' : '');
     b.dataset.label = label;
     b.title = `${xlsWord()} 받습니다. 받은 뒤에도 계속 쓸 수 있고, 메모는 들어가지 않습니다.`;
     b.disabled = !!WR.xlsBusy || !WR.report;
@@ -2660,7 +2660,7 @@
     const next = (WR.zaloToday || []).find((z) => z.state === 'scheduled');
     const left = c.none + c.wip;
     const hid = xlsxInfo(WR.sections).hidden.length;
-    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 작성했습니다.' : '모든 구역을 작성했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 남은 파트가 있습니다.` : locked ? '엑셀을 받으시면 됩니다.' : '[변환하기]로 엑셀을 받으시면 됩니다. 받아도 마감되지 않습니다.'));
+    if (!left) tx.append(h('b', '', hid ? '표시한 구역은 모두 작성했습니다.' : '모든 구역을 작성했습니다.'), h('span', '', hid ? `숨긴 구역 ${hid}곳은 아직 남은 파트가 있습니다.` : locked ? '엑셀을 받으시면 됩니다.' : `[${WR.isAdmin && WR.report && WR.report.openActive ? '변환하기' : '엑셀 받기'}]로 엑셀을 받으시면 됩니다. 받아도 마감되지 않습니다.`));
     else {
       tx.append(h('b', '', c.none ? `아직 시작하지 않은 곳: ${shown.filter((s) => srvState(s) === 'none').map((s) => s.name).join(', ')}` : '모두 쓰기 시작했습니다.'));
       tx.append(h('span', '', locked ? '취합이 마감된 주차입니다.' : next && WR.report.openActive ? `작성 중인 곳까지 남은 ${left}곳은 ${next.time} 알림에 들어갈 예정입니다.` : '남은 구역에는 주차 관리의 [알림 문구 복사]로 알릴 수 있습니다.'));
@@ -2952,7 +2952,7 @@
     const bTools = btn('wr-btn wr-toolbtn', '도구', () => openSheet(true));
     me.chip = btn('wr-alchip', '', () => me.alerts.scrollIntoView({ block: 'center' }), 'warn');
     me.chip.dataset.n = '0';
-    actBox.append(me.chip, me.save, bTools, me.bSave);
+    actBox.append(me.chip, me.save, bTools, xlsBtn('wr-btn wr-getxls', '엑셀 받기'), me.bSave);
     if (isReadOnly) actBox.classList.add('ro');
     me.sub = h('div', 'wr-edsub');
     edHead.append(ttl, me.sub, actBox);
@@ -3035,7 +3035,6 @@
     };
     const leftN = leftovers(key).length;
     const moreItems = () => [
-      isPhone() && ['엑셀 받기 (.xlsx)', () => requestXlsx(), { disabled: !!WR.xlsBusy }], // 넓은 화면에는 단추가 따로 있다
       ['새로 고침', () => (WR.openMode ? loadOpenPortal() : loadWeeklyList(WR.curWeek))],
       !WR.openMode && ['이력 · 복구', () => openRevisionsModal(WR.curWeek, liveSec(key))],
       ['이 기기에 남은 글', () => openLeftoverModal(key)],
@@ -3048,7 +3047,7 @@
     const bNote = btn('wr-tool' + (WR.noteComposerOpen ? ' on' : ''), noteLb, toggleNotes, 'note');
     bNote.setAttribute('aria-expanded', String(!!WR.noteComposerOpen));
     bNote.disabled = isReadOnly && !secNotes.length;
-    tools.append(bCmp, mkAi('wr-tool'), bNote, xlsBtn('wr-tool', '엑셀 받기'), h('span', 'grow'), menuBtn('wr-tool', leftN ? `더보기 (남은 글 ${leftN})` : '더보기', moreItems));
+    tools.append(bCmp, mkAi('wr-tool'), bNote, h('span', 'grow'), menuBtn('wr-tool', leftN ? `더보기 (남은 글 ${leftN})` : '더보기', moreItems));
 
     /* ---------- 휴대폰: 구역 · 도구 화면 ---------- */
     function openSheet(toTools) {
